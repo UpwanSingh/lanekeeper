@@ -7,8 +7,8 @@ Running log for the build. Read this first every session. Plan: `docs/plan/PLAN.
 | #   | Milestone                         | Status      | Evidence |
 | --- | --------------------------------- | ----------- | -------- |
 | M0  | Foundation                        | done        | `pnpm check` green locally (protocol 19 tests); CI matrix workflow written, not run (no push) |
-| M1  | Git layer                         | in progress |          |
-| M2  | Parsing                           | todo        |          |
+| M1  | Git layer                         | done        | 24 git tests (worktrees incl. detached/unicode, uncommitted+untracked, renames, submodules ignored, merge-tree clean/conflict, snapshot leaves index/stash/refs/HEAD byte-identical, hostile config/env/paths/refs) |
+| M2  | Parsing                           | in progress |          |
 | M3  | Change model + rules              | todo        |          |
 | M4  | Store + daemon + CLI (v0.1)       | todo        |          |
 | M5  | Bench suite                       | todo        |          |
@@ -46,5 +46,7 @@ Running log for the build. Read this first every session. Plan: `docs/plan/PLAN.
 - M0: the 3-OS CI matrix has not run — pushing is not authorized in this build. Local macOS arm64 only.
 
 ## Follow-ups
+
+- M3: build the lane change set from `diff base..snapshotCommit` (untracked files become ordinary adds, snapshot oid is the cache fingerprint) and read file contents with one batched `git cat-file --batch` instead of one process per file.
 
 - M10: define `Synced*` schemas as the base shape and have local schemas extend them, so sync is `Synced*.parse()` (zod drops local-only keys) instead of field-by-field stripping.

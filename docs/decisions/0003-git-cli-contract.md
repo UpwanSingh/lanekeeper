@@ -1,0 +1,38 @@
+# 0003 — Git CLI contract
+
+- Status: accepted
+- Date: 2026-11-25
+- Milestone: M1
+
+## Context
+
+PLAN.md §7: shell out to `git` ≥ 2.38, never libgit2, never touch the user's index, stash or refs.
+Docs read: `git help merge-tree`, `git help worktree`, `git help diff` from git 2.56.0 (2026-11-25), and
+https://git-scm.com/docs/git-merge-tree.
+
+## Contract
+
+- Every call: `-c core.quotepath=off -c color.ui=false`, env `LC_ALL=C GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0`,
+  10 s default timeout.
+- `git worktree list --porcelain -z`: records of NUL-terminated `key value` fields, a blank field ends a record;
+  keys `worktree`, `HEAD`, `branch refs/heads/…`, `detached`, `bare`, `locked [reason]`, `prunable [reason]`.
+  The first record is the main worktree.
+- `git diff --name-status -M -z <base>` compares the **working tree** to `<base>` (so committed, staged and
+  unstaged changes all show). Rename records are `R<score>\0old\0new\0`; copies `C<score>\0src\0dst\0`.
+  Untracked files come from `git ls-files --others --exclude-standard -z` (entries ending in `/` are nested repos).
+- `git diff -U0 --src-prefix=a/ --dst-prefix=b/`: hunk headers `@@ -a[,b] +c[,d] @@` (omitted count = 1).
+  Header paths with a space get a trailing TAB; paths with `"`, `\` or control characters are C-quoted even
+  with `core.quotepath=off`.
+- `git merge-tree --write-tree --name-only --messages -z A B`: exit 0 clean, 1 conflicted, other = error.
+  Output: `<tree-oid>\0`, then conflicted paths each `\0`-terminated, then `\0`, then message records
+  `<n>\0<path1>\0…<pathN>\0<type>\0<message>\0`. Conflict types like `CONFLICT (content)` are stable strings;
+  message text is not.
+- Snapshots of uncommitted lanes: copy the worktree's index (`git rev-parse --git-path index`) to a temp file,
+  run `git add -A -- :/`, `git write-tree`, `git commit-tree -p HEAD` with `GIT_INDEX_FILE=<temp>` and a fixed
+  identity/date. The result is a dangling commit; objects land in the shared object store, nothing else changes.
+  `git stash create` is not used (it writes to the shared stash machinery's object graph and is forbidden by the plan).
+
+## Consequences
+
+- Snapshot commit ids are a pure function of (tree, parent), so they double as cache keys.
+- Dangling snapshot objects are reclaimed by the user's normal `git gc`.
