@@ -6,8 +6,8 @@ Running log for the build. Read this first every session. Plan: `docs/plan/PLAN.
 
 | #   | Milestone                         | Status      | Evidence |
 | --- | --------------------------------- | ----------- | -------- |
-| M0  | Foundation                        | in progress |          |
-| M1  | Git layer                         | todo        |          |
+| M0  | Foundation                        | done        | `pnpm check` green locally (protocol 19 tests); CI matrix workflow written, not run (no push) |
+| M1  | Git layer                         | in progress |          |
 | M2  | Parsing                           | todo        |          |
 | M3  | Change model + rules              | todo        |          |
 | M4  | Store + daemon + CLI (v0.1)       | todo        |          |
@@ -30,6 +30,8 @@ Running log for the build. Read this first every session. Plan: `docs/plan/PLAN.
 
 ## Decisions
 
+- (D0) TypeScript 5.9.3 (plan pins 5.x); workspace packages export TS source, Node ≥ 23.6 runs it directly. ADR 0001.
+
 - (D1) Local SQLite on Node uses the built-in `node:sqlite` module instead of `better-sqlite3` (no native
   builds; Node 26 has no better-sqlite3 prebuilds guaranteed). Minimum Node raised from 20 to 22.13
   (first release with `node:sqlite` unflagged). `bun:sqlite` stays the adapter for compiled binaries.
@@ -41,8 +43,8 @@ Running log for the build. Read this first every session. Plan: `docs/plan/PLAN.
 
 ## Unverified in this environment
 
-- (filled in per milestone)
+- M0: the 3-OS CI matrix has not run — pushing is not authorized in this build. Local macOS arm64 only.
 
 ## Follow-ups
 
-- (filled in per milestone)
+- M10: define `Synced*` schemas as the base shape and have local schemas extend them, so sync is `Synced*.parse()` (zod drops local-only keys) instead of field-by-field stripping.
