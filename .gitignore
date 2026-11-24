@@ -1,0 +1,15 @@
+node_modules/
+dist/
+coverage/
+.turbo/
+*.log
+.DS_Store
+.env
+.env.*
+!.env.example
+.wrangler/
+.dev.vars
+.astro/
+playwright-report/
+test-results/
+.context/
