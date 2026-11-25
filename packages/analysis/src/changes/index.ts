@@ -171,20 +171,31 @@ export async function computeChangeSet(
   ctx: ChangeContext,
 ): Promise<ChangeSetResult> {
   const snap = await snapshotWorktree(worktree);
-  const key = `${ctx.baseCommit}|${snap.commit}`;
-  const hit = ctx.laneCache.get(laneId);
-  if (hit?.key === key) return { changeSet: hit.changeSet, snapshot: snap.commit, cached: true };
+  return computeCommitChangeSet(laneId, worktree, snap.commit, ctx);
+}
 
-  const base = await mergeBase(worktree, snap.head, ctx.baseCommit);
-  const files = (await diffNameStatus(worktree, base, snap.commit)).filter((f) =>
-    included(ctx.config, f.path),
-  );
+/**
+ * Change set of a commit (a worktree snapshot, a pull request head) relative to its merge base with the
+ * context's base. `worktree` is any directory of the repository. Cached per commit.
+ */
+export async function computeCommitChangeSet(
+  laneId: string,
+  worktree: string,
+  commit: string,
+  ctx: ChangeContext,
+): Promise<ChangeSetResult> {
+  const key = `${ctx.baseCommit}|${commit}`;
+  const hit = ctx.laneCache.get(laneId);
+  if (hit?.key === key) return { changeSet: hit.changeSet, snapshot: commit, cached: true };
+
+  const base = await mergeBase(worktree, commit, ctx.baseCommit);
+  const files = (await diffNameStatus(worktree, base, commit)).filter((f) => included(ctx.config, f.path));
   const hunkPaths = files.flatMap((f) => (f.oldPath ? [f.oldPath, f.path] : [f.path]));
   const [hunks, blobs] = await Promise.all([
-    diffTreeHunks(worktree, base, snap.commit, hunkPaths),
+    diffTreeHunks(worktree, base, commit, hunkPaths),
     catFileBatch(worktree, [
       ...files.filter((f) => f.status !== "A").map((f) => `${base}:${f.oldPath ?? f.path}`),
-      ...files.filter((f) => f.status !== "D").map((f) => `${snap.commit}:${f.path}`),
+      ...files.filter((f) => f.status !== "D").map((f) => `${commit}:${f.path}`),
     ]),
   ]);
   const version = async (spec: string, path: string): Promise<Version> => {
@@ -204,7 +215,7 @@ export async function computeChangeSet(
     const oldPath = f.oldPath ?? f.path;
     const none: Version = { parsed: null, content: undefined };
     const b = f.status === "A" ? none : await version(`${base}:${oldPath}`, oldPath);
-    const a = f.status === "D" ? none : await version(`${snap.commit}:${f.path}`, f.path);
+    const a = f.status === "D" ? none : await version(`${commit}:${f.path}`, f.path);
     before.set(oldPath, b.content);
     after.set(f.path, a.content);
     if (f.oldPath) overlay.set(f.oldPath, null);
@@ -238,7 +249,7 @@ export async function computeChangeSet(
     if (blob) baseBlobs.set(f.oldPath ?? f.path, blob);
   }
   ctx.laneCache.set(laneId, { key, changeSet, overlay, baseBlobs });
-  return { changeSet, snapshot: snap.commit, cached: false };
+  return { changeSet, snapshot: commit, cached: false };
 }
 
 export interface PendingEdit {

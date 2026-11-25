@@ -1,4 +1,10 @@
-import { type Clash, type MergePlan, RULE_NAMES, type RuleId } from "@lanekeeper/protocol";
+import {
+  type Clash,
+  type LaneChangeSet,
+  type MergePlan,
+  RULE_NAMES,
+  type RuleId,
+} from "@lanekeeper/protocol";
 
 export interface PlanItem {
   /** Lane id locally, PR number in CI. */
@@ -6,6 +12,11 @@ export interface PlanItem {
   /** Size of the change (e.g. changed symbols + files); smaller merges first when nothing else decides. */
   size: number;
   createdAt: string;
+}
+
+/** Size of a lane's change for merge ordering: changed symbols plus changed files. */
+export function planItemSize(cs: Pick<LaneChangeSet, "symbolChanges" | "files">): number {
+  return cs.symbolChanges.length + cs.files.length;
 }
 
 /** Rules where the first lane changes an API the second lane uses: the changer merges first. */

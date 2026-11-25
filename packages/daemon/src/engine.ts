@@ -42,6 +42,7 @@ import {
   detectClashes,
   type LaneInfo,
   pairKey,
+  planItemSize,
   planMerge,
   rulesConfigFrom,
 } from "@lanekeeper/rules";
@@ -94,11 +95,14 @@ export type ClaimResult =
 const LANE_IDLE_MS = 15 * 60_000;
 const LANE_STALE_MS = 24 * 60 * 60_000;
 
-/** Loads `.lanekeeper/config.yml`; an invalid file falls back to defaults and reports why (fail open). */
-export function loadConfig(repoRoot: string): { config: LanekeeperConfig; error: string | null } {
+/** Loads `.lanekeeper/config.yml` (or `path`); an invalid file falls back to defaults and reports why (fail open). */
+export function loadConfig(
+  repoRoot: string,
+  path = join(repoRoot, ".lanekeeper", "config.yml"),
+): { config: LanekeeperConfig; error: string | null } {
   let text: string;
   try {
-    text = readFileSync(join(repoRoot, ".lanekeeper", "config.yml"), "utf8");
+    text = readFileSync(path, "utf8");
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return { config: DEFAULT_CONFIG, error: null };
     return { config: DEFAULT_CONFIG, error: String(err) };
@@ -713,7 +717,7 @@ export class Engine {
       .filter((l) => (this.changeSets.get(l.id)?.files.length ?? 0) > 0)
       .map((l) => {
         const cs = this.changeSets.get(l.id)!;
-        return { id: l.id, size: cs.symbolChanges.length + cs.files.length, createdAt: l.lastActivityAt };
+        return { id: l.id, size: planItemSize(cs), createdAt: l.lastActivityAt };
       });
     const plan = planMerge(items, this.store.listClashes());
     return { ...plan, labels: Object.fromEntries([...this.lanes.values()].map((l) => [l.id, l.label])) };

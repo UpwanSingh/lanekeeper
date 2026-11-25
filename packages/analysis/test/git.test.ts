@@ -17,6 +17,7 @@ import {
   listWorktrees,
   lsTree,
   mergeBase,
+  mergeCommit,
   mergeTree,
   repoRoot,
   snapshotWorktree,
@@ -198,6 +199,28 @@ describe("mergeTree", () => {
     expect(res.clean).toBe(false);
     expect(res.conflictedPaths).toEqual(["a b.ts"]);
     expect(res.messages.some((m) => m.type.startsWith("CONFLICT"))).toBe(true);
+  });
+});
+
+describe("mergeCommit", () => {
+  it("commits a clean merge without moving any ref, and gives up on conflicts", async () => {
+    const r = repo({ "a.ts": "1\n2\n3\n", "b.ts": "b\n" });
+    const x = r.addWorktree("x");
+    x.write({ "a.ts": "X\n2\n3\n" });
+    x.commit("x");
+    const y = r.addWorktree("y");
+    y.write({ "b.ts": "B\n" });
+    y.commit("y");
+    const refs = r.git("for-each-ref");
+    const merged = await mergeCommit(r.dir, "x", "y");
+    expect(r.git("show", `${merged}:a.ts`)).toBe("X\n2\n3");
+    expect(r.git("show", `${merged}:b.ts`)).toBe("B");
+    expect(r.git("rev-list", "--parents", "-n", "1", merged!).split(" ")).toHaveLength(3);
+    expect(r.git("for-each-ref")).toBe(refs);
+    const z = r.addWorktree("z");
+    z.write({ "a.ts": "Z\n2\n3\n" });
+    z.commit("z");
+    expect(await mergeCommit(r.dir, "x", "z")).toBeNull();
   });
 });
 

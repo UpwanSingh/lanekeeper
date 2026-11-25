@@ -1,0 +1,133 @@
+// Everything the Action reads from its environment: inputs (INPUT_<NAME>), the workflow context (GITHUB_*) and
+// the event payload. All of it is validated here; the rest of the Action works on these typed values.
+import { readFileSync } from "node:fs";
+import { z } from "zod";
+
+const optional = z
+  .string()
+  .optional()
+  .transform((v) => (v?.trim() ? v.trim() : undefined));
+
+export const InputsSchema = z.object({
+  token: z.string().min(1, "the token input is empty (pass github.token)"),
+  mode: z.enum(["comment", "check", "both"]).default("both"),
+  testCommand: optional,
+  buildCommand: optional,
+  /** Defaults to the config file's `ci.maxPairs` (6). */
+  maxPairs: z.coerce.number().int().min(0).max(50).optional(),
+  failOn: z.enum(["high", "warn", "never"]).default("high"),
+  cloudToken: optional,
+  config: optional,
+  includeDrafts: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((v) => v === "true"),
+  /** Per command run (build or test) in the combined check. */
+  commandTimeoutMinutes: z.coerce.number().min(1).max(360).default(20),
+});
+export type Inputs = z.infer<typeof InputsSchema>;
+
+/** Input names as declared in action.yml, mapped to their option keys. */
+const NAMES: Record<keyof Inputs, string> = {
+  token: "token",
+  mode: "mode",
+  testCommand: "test-command",
+  buildCommand: "build-command",
+  maxPairs: "max-pairs",
+  failOn: "fail-on",
+  cloudToken: "cloud-token",
+  config: "config",
+  includeDrafts: "include-drafts",
+  commandTimeoutMinutes: "command-timeout-minutes",
+};
+
+/** The runner passes input `x-y` as `INPUT_X-Y` (upper-cased, spaces as underscores, hyphens kept). */
+export function readInputs(env: NodeJS.ProcessEnv): Inputs {
+  const raw: Record<string, string | undefined> = {};
+  for (const [key, name] of Object.entries(NAMES)) {
+    const value = env[`INPUT_${name.replaceAll(" ", "_").toUpperCase()}`];
+    if (value !== undefined && value.trim() !== "") raw[key] = value;
+  }
+  return InputsSchema.parse(raw);
+}
+
+const PullSchema = z.object({
+  number: z.number().int(),
+  title: z.string().default(""),
+  draft: z.boolean().default(false),
+  created_at: z.string().default(""),
+  user: z.object({ login: z.string() }).nullable().default(null),
+  head: z.object({
+    sha: z.string(),
+    ref: z.string(),
+    repo: z.object({ full_name: z.string() }).nullable().default(null),
+  }),
+  base: z.object({ ref: z.string(), sha: z.string().optional() }),
+});
+export type PullPayload = z.infer<typeof PullSchema>;
+export { PullSchema };
+
+export interface Pull {
+  number: number;
+  title: string;
+  draft: boolean;
+  createdAt: string;
+  author: string;
+  headSha: string;
+  headRef: string;
+  baseRef: string;
+  /** False when the head lives in a fork: its code is never run here. */
+  sameRepo: boolean;
+}
+
+export function toPull(p: PullPayload, repository: string): Pull {
+  return {
+    number: p.number,
+    title: p.title,
+    draft: p.draft,
+    createdAt: p.created_at,
+    author: p.user?.login ?? "",
+    headSha: p.head.sha,
+    headRef: p.head.ref,
+    baseRef: p.base.ref,
+    sameRepo: p.head.repo?.full_name === repository,
+  };
+}
+
+const EventSchema = z.looseObject({
+  pull_request: PullSchema.optional(),
+  ref: z.string().optional(),
+});
+
+export interface Context {
+  /** `owner/name`. */
+  repository: string;
+  apiUrl: string;
+  eventName: string;
+  workspace: string;
+  /** The pull request this run is about (pull_request events). */
+  pull: Pull | null;
+  /** Branch pushed to (push events). */
+  pushedBranch: string | null;
+  stepSummary: string | null;
+  output: string | null;
+}
+
+export function readContext(env: NodeJS.ProcessEnv): Context {
+  const repository = z
+    .string()
+    .regex(/^[\w.-]+\/[\w.-]+$/, "GITHUB_REPOSITORY must be owner/name")
+    .parse(env.GITHUB_REPOSITORY);
+  const eventPath = env.GITHUB_EVENT_PATH;
+  const event = EventSchema.parse(eventPath ? JSON.parse(readFileSync(eventPath, "utf8")) : {});
+  return {
+    repository,
+    apiUrl: (env.GITHUB_API_URL ?? "https://api.github.com").replace(/\/+$/, ""),
+    eventName: env.GITHUB_EVENT_NAME ?? "",
+    workspace: env.GITHUB_WORKSPACE ?? process.cwd(),
+    pull: event.pull_request ? toPull(event.pull_request, repository) : null,
+    pushedBranch: event.ref?.startsWith("refs/heads/") ? event.ref.slice("refs/heads/".length) : null,
+    stepSummary: env.GITHUB_STEP_SUMMARY ?? null,
+    output: env.GITHUB_OUTPUT ?? null,
+  };
+}

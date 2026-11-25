@@ -1,0 +1,54 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`Lanekeeper GitHub Action > comments, annotates and fails a pull request that breaks against another one 1`] = `
+"<!-- lanekeeper:report -->
+### Lanekeeper
+
+❌ **Breaks with #1**: 1 high-severity clash.
+
+| Severity | Clash | With | Where |
+|---|---|---|---|
+| high | **R2 SIGNATURE_BREAK**: login's signature is changing in lane #1; the new call at src/report.ts:4 in lane #2 uses the old form. | #1 | \`src/report.ts:4\` |
+
+**Merge order:** #1 → **#2** (this)
+- #1 before #2: R2 SIGNATURE_BREAK: login's signature is changing in lane #1; the new call at src/report.ts:4 in lane #2 uses the old form.
+
+**Built and tested together:**
+- with #1: passes
+
+<details><summary>How to fix</summary>
+
+- **R2** (#1): Update the call at src/report.ts:4 to the new signature of login, or coordinate with lane #1 before merging.
+
+</details>
+
+<sub>Lanekeeper checked <sha> against 5 open pull requests. Code never left this workflow.</sub>
+<!-- lanekeeper:state <hash> -->"
+`;
+
+exports[`Lanekeeper GitHub Action > reports R10 when two pull requests fail together but each passes alone, and never runs fork code 1`] = `
+"<!-- lanekeeper:report -->
+### Lanekeeper
+
+❌ **Breaks with #3**: 1 high-severity clash.
+
+| Severity | Clash | With | Where |
+|---|---|---|---|
+| high | **R10 COMBINED_FAILURE**: #4 + #3 fail together: \`node check.js\` failed (exit 1): Error: min 6 is above max 5 | #3 | — |
+
+**Merge order:** #3 → **#4** (this) → #5
+- #3 before #5: R4 TEXT_OVERLAP: Lanes #3 and #5 are editing the same lines in limits.txt.
+- #3 before #4: R10 COMBINED_FAILURE: #4 + #3 fail together: \`node check.js\` failed (exit 1): Error: min 6 is above max 5
+
+**Built and tested together:**
+- with #3: **fails together** (each passes alone): \`'node check.js' failed (exit 1): Error: min 6 is above max 5\`
+
+<details><summary>How to fix</summary>
+
+- **R10** (#3): Merge one, rebase the other onto it, and fix the failure before merging.
+
+</details>
+
+<sub>Lanekeeper checked <sha> against 5 open pull requests. Code never left this workflow.</sub>
+<!-- lanekeeper:state <hash> -->"
+`;

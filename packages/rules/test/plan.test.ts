@@ -1,6 +1,6 @@
 import type { Clash, RuleId, Severity } from "@lanekeeper/protocol";
 import { describe, expect, it } from "vitest";
-import { decide, planMerge } from "../src/index.ts";
+import { decide, planItemSize, planMerge } from "../src/index.ts";
 
 function clash(
   rule: RuleId,
@@ -65,6 +65,10 @@ describe("decide", () => {
 });
 
 describe("planMerge", () => {
+  it("sizes a lane by its changed symbols and files", () => {
+    expect(planItemSize({ symbolChanges: [{} as never, {} as never], files: [{} as never] })).toBe(3);
+  });
+
   const items = [
     { id: "A", size: 10, createdAt: "2026-11-25T09:00:00Z" },
     { id: "B", size: 3, createdAt: "2026-11-25T10:00:00Z" },

@@ -1,0 +1,55 @@
+name: Lanekeeper
+description: Checks a pull request against the other open pull requests - breaking API changes, merge conflicts, and pairs that fail to build or test together.
+author: Lanekeeper
+branding:
+  icon: git-merge
+  color: gray-dark
+
+inputs:
+  token:
+    description: Token for the GitHub API (pull requests, comments, check runs).
+    required: false
+    default: ${{ github.token }}
+  mode:
+    description: "comment, check, or both: a sticky pull request comment, a check run with annotations, or both."
+    required: false
+    default: both
+  build-command:
+    description: Command that builds the project (run in a temporary checkout of each risky pair, and of each pull request alone). Include the dependency install.
+    required: false
+  test-command:
+    description: Command that tests the project, run after build-command. Without build or test commands no combined check runs.
+    required: false
+  max-pairs:
+    description: Most pairs to build and test together (riskiest first). Defaults to ci.maxPairs in .lanekeeper/config.yml (6).
+    required: false
+  fail-on:
+    description: "Fail the job on high clashes (high), on warnings too (warn), or never."
+    required: false
+    default: high
+  include-drafts:
+    description: Compare against draft pull requests too.
+    required: false
+    default: "false"
+  command-timeout-minutes:
+    description: Time limit for each build or test command.
+    required: false
+    default: "20"
+  config:
+    description: Path to the Lanekeeper config file (default .lanekeeper/config.yml).
+    required: false
+  cloud-token:
+    description: Lanekeeper Team token to show results on the dashboard (team plan; ignored until v1).
+    required: false
+
+outputs:
+  verdict:
+    description: "safe, coordinate, or breaks."
+  clashes:
+    description: Number of clashes between this pull request and the others.
+  state:
+    description: Fingerprint of the result (changes when the clashes or merge order change).
+
+runs:
+  using: node24
+  main: dist/index.js

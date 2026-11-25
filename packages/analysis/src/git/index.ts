@@ -365,6 +365,22 @@ const SNAPSHOT_ENV = {
   GIT_COMMITTER_DATE: "@0 +0000",
 };
 
+/**
+ * A dangling commit whose tree is the three-way merge of `a` and `b` (parents a, b), or null when git can't
+ * merge them cleanly. Never moves a ref; used to build pull requests together in CI.
+ */
+export async function mergeCommit(cwd: string, a: string, b: string): Promise<string | null> {
+  const r = await mergeTree(cwd, a, b);
+  if (!r.clean) return null;
+  return gitLine(
+    ["commit-tree", r.treeOid, "-p", assertRef(a), "-p", assertRef(b), "-m", "lanekeeper: merge"],
+    {
+      cwd,
+      env: SNAPSHOT_ENV,
+    },
+  );
+}
+
 const snapshotQueues = new Map<string, Promise<unknown>>();
 
 /**

@@ -1,0 +1,206 @@
+// The Action end to end on a GitHub-like fixture: real git (bare origin, refs/pull/N/head, shallow checkout),
+// the real REST client against a local fake API, real build/test commands for the combined check.
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { type GitHubFixture, githubFixture } from "../../../e2e/fixtures/github.ts";
+import { makeRepo } from "../../../e2e/fixtures/make-repo.ts";
+import { MARKER, run } from "../src/index.ts";
+
+const AUTH = "export function login(user: string): boolean {\n  return user.length > 0;\n}\n";
+const LIMITS = "min=1\n# keep\n# these\n# apart\n# so git\n# merges\nmax=10\n";
+// Fails when the limits contradict each other: neither pull request alone causes it.
+const CHECK = `const t = require("node:fs").readFileSync("limits.txt", "utf8");
+const n = (k) => Number(new RegExp(k + "=(\\\\d+)").exec(t)[1]);
+if (n("min") > n("max")) { console.error("Error: min " + n("min") + " is above max " + n("max")); process.exit(1); }
+console.log("limits ok");
+`;
+
+let cleanups: (() => Promise<void> | void)[] = [];
+afterEach(async () => {
+  for (const c of cleanups.reverse()) await c();
+  cleanups = [];
+});
+
+async function setup(opts: { denyChecks?: boolean } = {}) {
+  const repo = makeRepo({
+    "src/auth.ts": AUTH,
+    "src/app.ts": 'import { login } from "./auth";\nexport const main = () => login("x");\n',
+    "limits.txt": LIMITS,
+    "check.js": CHECK,
+  });
+  cleanups.push(() => repo.cleanup());
+  const branch = (name: string, files: Record<string, string>) => {
+    const wt = repo.addWorktree(name);
+    wt.write(files);
+    wt.commit(name);
+  };
+  branch("remember-me", {
+    "src/auth.ts": AUTH.replace("login(user: string)", "login(user: string, opts: { remember: boolean })"),
+  });
+  branch("weekly-report", {
+    "src/report.ts":
+      'import { login } from "./auth";\n\nexport function report() {\n  return login("admin");\n}\n',
+  });
+  branch("lower-max", { "limits.txt": LIMITS.replace("max=10", "max=5") });
+  branch("raise-min", { "limits.txt": LIMITS.replace("min=1", "min=6") });
+  branch("fork-limits", { "limits.txt": LIMITS.replace("max=10", "max=0") });
+  branch("docs", { "README.md": "# app\n\nHow to run it.\n" });
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "lk-action-")));
+  cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+  const gh = await githubFixture(
+    repo,
+    [
+      { number: 1, title: "Remember me", branch: "remember-me" },
+      { number: 2, title: "Weekly report", branch: "weekly-report" },
+      { number: 3, title: "Lower max", branch: "lower-max" },
+      { number: 4, title: "Raise min", branch: "raise-min" },
+      { number: 5, title: "Fork tweak", branch: "fork-limits", fork: true },
+      { number: 6, title: "Docs", branch: "docs" },
+    ],
+    root,
+  );
+  gh.denyChecks = opts.denyChecks ?? false;
+  cleanups.push(() => gh.close());
+  return { gh, root };
+}
+
+async function action(
+  gh: GitHubFixture,
+  root: string,
+  event: { name: string; payload: Record<string, unknown> },
+  inputs: Record<string, string> = {},
+) {
+  const eventPath = join(root, `event-${event.name}.json`);
+  writeFileSync(eventPath, JSON.stringify(event.payload));
+  const summary = join(root, "summary.md");
+  const output = join(root, "output.txt");
+  writeFileSync(summary, "");
+  writeFileSync(output, "");
+  const env: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(process.env))
+    if (!k.startsWith("INPUT_") && !k.startsWith("GITHUB_")) env[k] = v;
+  Object.assign(env, {
+    GITHUB_REPOSITORY: gh.repository,
+    GITHUB_API_URL: gh.apiUrl,
+    GITHUB_EVENT_NAME: event.name,
+    GITHUB_EVENT_PATH: eventPath,
+    GITHUB_WORKSPACE: gh.workspace,
+    GITHUB_STEP_SUMMARY: summary,
+    GITHUB_OUTPUT: output,
+    RUNNER_TEMP: root,
+    INPUT_TOKEN: "test-token",
+    ...Object.fromEntries(Object.entries(inputs).map(([k, v]) => [`INPUT_${k.toUpperCase()}`, v])),
+  });
+  const log: string[] = [];
+  const code = await run(env, { write: (l) => log.push(l), now: () => "2026-02-01T00:00:00.000Z" });
+  return { code, log, summary: readFileSync(summary, "utf8"), output: readFileSync(output, "utf8") };
+}
+
+const prEvent = (gh: GitHubFixture, n: number) => ({
+  name: "pull_request",
+  payload: { pull_request: gh.pull(n) },
+});
+const stable = (body: string) =>
+  body.replace(/checked [0-9a-f]{7}/, "checked <sha>").replace(/state [0-9a-f]+/, "state <hash>");
+
+describe("Lanekeeper GitHub Action", () => {
+  it("comments, annotates and fails a pull request that breaks against another one", async () => {
+    const { gh, root } = await setup();
+    const r = await action(gh, root, prEvent(gh, 2), { "test-command": "node check.js" });
+    expect(r.code).toBe(1);
+    const [comment, ...rest] = gh.comments.get(2) ?? [];
+    expect(rest).toEqual([]);
+    expect(stable(comment!.body)).toMatchSnapshot();
+    expect(comment!.body.startsWith(MARKER)).toBe(true);
+    const [check] = gh.checkRuns;
+    expect(check?.body).toMatchObject({ name: "Lanekeeper", status: "completed", conclusion: "failure" });
+    expect((check!.body.output as { annotations: unknown[] }).annotations).toEqual([
+      expect.objectContaining({ path: "src/report.ts", start_line: 4, annotation_level: "failure" }),
+    ]);
+    expect(r.summary).toContain("Breaks with #1");
+    expect(r.output).toContain("verdict=breaks");
+    expect(r.output).toContain("clashes=1");
+    // The shallow checkout was deepened and every page of open pull requests was read.
+    expect(gh.requests.filter((q) => q.startsWith("GET /repos/acme/app/pulls")).length).toBe(2);
+  });
+
+  it("edits its one comment in place on the next run", async () => {
+    const { gh, root } = await setup();
+    await action(gh, root, prEvent(gh, 2));
+    await action(gh, root, prEvent(gh, 2), { "fail-on": "never" });
+    expect(gh.comments.get(2)).toHaveLength(1);
+    expect(gh.requests.filter((q) => q.startsWith("POST /repos/acme/app/issues/2/comments"))).toHaveLength(1);
+  });
+
+  it("ignores a person's comment that carries the report marker", async () => {
+    const { gh, root } = await setup();
+    gh.comments.set(2, [
+      { id: 1, body: `${MARKER}\nnot a report`, user: { login: "mallory", type: "User" } },
+    ]);
+    await action(gh, root, prEvent(gh, 2), { "fail-on": "never" });
+    const list = gh.comments.get(2)!;
+    expect(list.map((c) => c.user.type)).toEqual(["User", "Bot"]);
+    expect(list[0]!.body).toBe(`${MARKER}\nnot a report`);
+  });
+
+  it("reports R10 when two pull requests fail together but each passes alone, and never runs fork code", async () => {
+    const { gh, root } = await setup();
+    const r = await action(gh, root, prEvent(gh, 4), { "test-command": "node check.js", "fail-on": "warn" });
+    const body = gh.comments.get(4)![0]!.body;
+    expect(body).toContain("R10 COMBINED_FAILURE");
+    expect(body).toMatch(/with #3: \*\*fails together\*\*.*min 6 is above max 5/);
+    expect(body).not.toMatch(/with #5:/);
+    expect(r.code).toBe(1);
+    expect(stable(body)).toMatchSnapshot();
+  });
+
+  it("says a pull request is safe when nothing clashes", async () => {
+    const { gh, root } = await setup();
+    const r = await action(gh, root, prEvent(gh, 6));
+    expect(r.code).toBe(0);
+    expect(gh.comments.get(6)![0]!.body).toContain("Safe to merge");
+    expect(gh.checkRuns[0]?.body).toMatchObject({ conclusion: "success" });
+  });
+
+  it("can comment without a check run", async () => {
+    const { gh, root } = await setup();
+    await action(gh, root, prEvent(gh, 1), { mode: "comment" });
+    expect(gh.comments.get(1)![0]!.body).toContain("Breaks with #2");
+    expect(gh.checkRuns).toEqual([]);
+  });
+
+  it("falls back to workflow annotations when the token can't create check runs", async () => {
+    const { gh, root } = await setup({ denyChecks: true });
+    const r = await action(gh, root, prEvent(gh, 2), { mode: "check" });
+    expect(gh.comments.get(2)).toBeUndefined();
+    expect(r.log).toContainEqual(expect.stringMatching(/^::error file=src\/report.ts,line=4,title=R2 /));
+    expect(r.code).toBe(1);
+  });
+
+  it("re-checks open pull requests on a push and edits comments only when the result changed", async () => {
+    const { gh, root } = await setup();
+    await action(gh, root, prEvent(gh, 2), { "fail-on": "never" });
+    const before = gh.requests.length;
+    const r = await action(gh, root, { name: "push", payload: { ref: "refs/heads/main" } });
+    expect(r.code).toBe(0);
+    const writes = gh.requests.slice(before).filter((q) => !q.startsWith("GET"));
+    // #2's result is unchanged. #1 breaks with #2 and #3/#5 change the same line, so they get first comments;
+    // #4 only fails together with #3, which a push doesn't build, and #6 is safe: neither gets a comment.
+    expect(writes.some((q) => q.includes("/issues/comments/"))).toBe(false);
+    expect(
+      writes
+        .filter((q) => q.startsWith("POST"))
+        .map((q) => q.split("/")[5])
+        .sort(),
+    ).toEqual(["1", "3", "5"]);
+  });
+
+  it("never fails the job on its own errors", async () => {
+    const { gh, root } = await setup();
+    const r = await action(gh, root, prEvent(gh, 2), { "fail-on": "sometimes" });
+    expect(r.code).toBe(0);
+    expect(r.log.join("\n")).toMatch(/::warning::Lanekeeper could not run/);
+  });
+});

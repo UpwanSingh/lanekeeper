@@ -27,3 +27,11 @@ The sections below are filled in as each milestone lands (cloud, billing, SSO, r
 - Create the GitHub org/user that will own the public repository and the Action (plan: `lanekeeper`).
 - Push this repository; enable GitHub Actions. The CI workflow (`.github/workflows/ci.yml`) runs on macOS,
   Ubuntu and Windows and has not been run yet (pushing was not authorized during the build).
+- Publish the Action: create the repository `lanekeeper/action`, copy `packages/action/action.yml`, `dist/`
+  (from `pnpm --filter @lanekeeper/action build`) and a README into it, commit `dist/` (the runner doesn't build
+  it), tag `v1.0.0`, move the `v1` tag to it, and publish to the GitHub Marketplace from the release page.
+- Dogfood: `.github/workflows/lanekeeper.yml` runs the Action from this repository on its own pull requests; it
+  needs the repository setting "Workflow permissions: read and write" or the permissions block it declares.
+- Users add the workflow `lk init --ci` writes (permissions: contents read, pull-requests write, issues write,
+  checks write). For the combined check they set `build-command` (including the dependency install) and
+  `test-command`.

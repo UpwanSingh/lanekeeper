@@ -15,7 +15,7 @@
     "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm test:e2e",
     "bench": "pnpm --filter @lanekeeper/bench bench",
     "perf": "pnpm --filter @lanekeeper/bench perf",
-    "test:e2e": "pnpm --filter lanekeeper build && vitest run --root e2e"
+    "test:e2e": "pnpm --filter lanekeeper --filter @lanekeeper/action build && vitest run --root e2e"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",

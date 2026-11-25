@@ -1,14 +1,15 @@
-// Puts runtime assets next to the bundle: tree-sitter's own wasm, grammar wasms and tags queries.
+// Puts runtime assets next to a bundle: tree-sitter's own wasm, grammar wasms and tags queries.
+// Usage: node copy-assets.ts [distDir] (default: the CLI's dist/).
 import { copyFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { LANGS } from "../../analysis/src/parse/lang/registry.ts";
 
 const pkg = fileURLToPath(new URL("..", import.meta.url));
 const analysis = join(pkg, "..", "analysis");
 const require = createRequire(join(analysis, "package.json"));
-const dist = join(pkg, "dist");
+const dist = process.argv[2] ? resolve(process.argv[2]) : join(pkg, "dist");
 mkdirSync(join(dist, "grammars"), { recursive: true });
 mkdirSync(join(dist, "queries"), { recursive: true });
 copyFileSync(
@@ -24,4 +25,4 @@ for (const spec of Object.values(LANGS)) {
     join(dist, "grammars", spec.grammar.file),
   );
 }
-console.log("assets copied to dist/");
+console.log(`assets copied to ${dist}`);
