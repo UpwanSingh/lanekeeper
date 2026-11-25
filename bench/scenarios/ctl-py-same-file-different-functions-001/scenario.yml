@@ -1,0 +1,39 @@
+id: ctl-py-same-file-different-functions-001
+lang: py
+description: Both lanes edit app/text.py, changing the bodies of two different functions separated by unchanged code.
+base:
+  files:
+    app/__init__.py: ""
+    app/text.py: |
+      import re
+
+
+      def word_count(text: str) -> int:
+          return len(text.split())
+
+
+      def initials(name: str) -> str:
+          return "".join(part[0] for part in name.split())
+
+
+      def strip_tags(html: str) -> str:
+          return re.sub(r"<[^>]+>", "", html)
+lanes:
+  a:
+    edits:
+      - file: app/text.py
+        replace:
+          {
+            from: "    return len(text.split())\n",
+            to: "    return len(re.findall(r\"\\b\\w+\\b\", text))\n",
+          }
+  b:
+    edits:
+      - file: app/text.py
+        replace:
+          {
+            from: "    return re.sub(r\"<[^>]+>\", \"\", html)\n",
+            to: "    without_tags = re.sub(r\"<[^>]+>\", \"\", html)\n    return re.sub(r\"\\s+\", \" \", without_tags).strip()\n",
+          }
+expect:
+  clashes: []

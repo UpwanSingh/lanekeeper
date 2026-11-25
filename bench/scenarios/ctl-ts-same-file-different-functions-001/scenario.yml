@@ -1,0 +1,37 @@
+id: ctl-ts-same-file-different-functions-001
+lang: ts
+description: Both lanes edit src/format.ts, but different function bodies several lines apart; git merges cleanly.
+base:
+  files:
+    src/format.ts: |
+      export function formatCurrency(cents: number, currency = "USD"): string {
+        return `${currency} ${(cents / 100).toFixed(2)}`;
+      }
+
+      export function formatPercent(ratio: number): string {
+        return `${Math.round(ratio * 100)}%`;
+      }
+
+      export function formatDuration(ms: number): string {
+        const seconds = Math.floor(ms / 1000);
+        return `${seconds}s`;
+      }
+
+      export function truncate(text: string, max: number): string {
+        return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+      }
+lanes:
+  a:
+    edits:
+      - file: src/format.ts
+        replace:
+          from: "  return `${currency} ${(cents / 100).toFixed(2)}`;"
+          to: '  return new Intl.NumberFormat("en-US", { style: "currency", currency }).format(cents / 100);'
+  b:
+    edits:
+      - file: src/format.ts
+        replace:
+          from: "  const seconds = Math.floor(ms / 1000);\n  return `${seconds}s`;"
+          to: "  const seconds = Math.floor(ms / 1000);\n  if (seconds < 60) return `${seconds}s`;\n  return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;"
+expect:
+  clashes: []

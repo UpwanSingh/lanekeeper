@@ -1,0 +1,38 @@
+id: r4-py-separated-neg-001
+lang: py
+description: Lanes edit truncate and initials in the same module; blank lines separate the hunks, so git merges cleanly.
+base:
+  files:
+    app/text.py: |
+      import re
+
+      _WS = re.compile(r"\s+")
+
+
+      def normalize_whitespace(text: str) -> str:
+          return _WS.sub(" ", text).strip()
+
+
+      def truncate(text: str, limit: int = 80) -> str:
+          if len(text) <= limit:
+              return text
+          return text[: limit - 1] + "…"
+
+
+      def initials(name: str) -> str:
+          return "".join(part[0].upper() for part in name.split() if part)
+lanes:
+  a:
+    edits:
+      - file: app/text.py
+        replace:
+          from: 'return text[: limit - 1] + "…"'
+          to: 'return text[: limit - 3] + "..."'
+  b:
+    edits:
+      - file: app/text.py
+        replace:
+          from: "for part in name.split() if part)"
+          to: "for part in name.split()[:2] if part)"
+expect:
+  clashes: []

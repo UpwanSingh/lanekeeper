@@ -1,0 +1,39 @@
+id: r2-ts-static-method-004
+lang: ts
+description: Lane a adds a required floor parameter to the static PriceCalculator.applyDiscount; lane b adds a class-static call with two arguments.
+base:
+  files:
+    src/pricing.ts: |
+      export class PriceCalculator {
+        static applyDiscount(price: number, percent: number): number {
+          return price - (price * percent) / 100;
+        }
+      }
+lanes:
+  a:
+    edits:
+      - file: src/pricing.ts
+        replace:
+          from: |-
+            static applyDiscount(price: number, percent: number): number {
+                return price - (price * percent) / 100;
+          to: |-
+            static applyDiscount(price: number, percent: number, floor: number): number {
+                return Math.max(floor, price - (price * percent) / 100);
+  b:
+    edits:
+      - file: src/promo.ts
+        write: |
+          import { PriceCalculator } from "./pricing";
+
+          export function blackFridayPrice(price: number): number {
+            return PriceCalculator.applyDiscount(price, 30);
+          }
+expect:
+  clashes:
+    - {
+        rule: R2,
+        severity: high,
+        symbols: ["ts:src/pricing.ts#PriceCalculator.applyDiscount"],
+        lanes: [a, b],
+      }

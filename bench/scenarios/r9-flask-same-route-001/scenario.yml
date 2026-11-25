@@ -1,0 +1,38 @@
+id: r9-flask-same-route-001
+lang: py
+description: Flask; lane a adds @app.route("/reports/<int:report_id>") (GET by default), lane b adds @app.get("/reports/<report_id>").
+base:
+  files:
+    app/__init__.py: |
+      from flask import Flask
+
+      app = Flask(__name__)
+
+
+      @app.get("/")
+      def index():
+          return {"ok": True}
+lanes:
+  a:
+    edits:
+      - file: app/reports.py
+        write: |
+          from app import app
+
+
+          @app.route("/reports/<int:report_id>")
+          def show_report(report_id: int):
+              return {"id": report_id}
+  b:
+    edits:
+      - file: app/exports.py
+        write: |
+          from app import app
+
+
+          @app.get("/reports/<report_id>")
+          def download_report(report_id: str):
+              return {"id": report_id, "format": "csv"}
+expect:
+  clashes:
+    - { rule: R9, severity: warn, lanes: [a, b] }

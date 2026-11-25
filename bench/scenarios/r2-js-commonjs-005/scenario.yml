@@ -1,0 +1,37 @@
+id: r2-js-commonjs-005
+lang: js
+description: CommonJS. Lane a adds a required locale to sendReceipt; lane b requires it and calls it with two arguments.
+base:
+  files:
+    lib/mailer.js: |
+      function sendReceipt(email, orderId) {
+        return { to: email, template: "receipt", orderId };
+      }
+
+      module.exports = { sendReceipt };
+lanes:
+  a:
+    edits:
+      - file: lib/mailer.js
+        replace:
+          from: |-
+            function sendReceipt(email, orderId) {
+              return { to: email, template: "receipt", orderId };
+          to: |-
+            function sendReceipt(email, orderId, locale) {
+              return { to: email, template: `receipt.${locale}`, orderId };
+  b:
+    edits:
+      - file: lib/orders.js
+        write: |
+          const { sendReceipt } = require("./mailer");
+
+          function completeOrder(order) {
+            order.status = "complete";
+            return sendReceipt(order.email, order.id);
+          }
+
+          module.exports = { completeOrder };
+expect:
+  clashes:
+    - { rule: R2, severity: high, symbols: ["js:lib/mailer.js#sendReceipt"], lanes: [a, b] }

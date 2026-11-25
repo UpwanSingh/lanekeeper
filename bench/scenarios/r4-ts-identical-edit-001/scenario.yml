@@ -1,0 +1,31 @@
+id: r4-ts-identical-edit-001
+lang: ts
+description: Both lanes make the exact same edit to slugify; identical changes merge cleanly and nothing conflicts.
+base:
+  files:
+    src/slug.ts: |
+      export function slugify(title: string): string {
+        return title
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-|-$/g, "");
+      }
+
+      export function isSlug(value: string): boolean {
+        return /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value);
+      }
+lanes:
+  a:
+    edits:
+      - file: src/slug.ts
+        replace:
+          from: "    .toLowerCase()\n"
+          to: "    .trim()\n    .toLowerCase()\n"
+  b:
+    edits:
+      - file: src/slug.ts
+        replace:
+          from: "    .toLowerCase()\n"
+          to: "    .trim()\n    .toLowerCase()\n"
+expect:
+  clashes: []

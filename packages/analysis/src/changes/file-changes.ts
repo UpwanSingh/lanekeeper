@@ -107,6 +107,7 @@ function resolveAll(laneId: string, path: string, file: ParsedFile, view: IndexV
     };
     if (res.resolved) ref.resolved = res.resolved;
     if (r.argCount !== undefined) ref.argCount = r.argCount;
+    if (r.keywords) ref.keywords = r.keywords;
     out.push(ref);
   }
   return out;

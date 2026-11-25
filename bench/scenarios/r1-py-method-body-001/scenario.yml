@@ -1,0 +1,33 @@
+id: r1-py-method-body-001
+lang: py
+description: Both lanes edit Cart.total's body on separate lines with different results.
+base:
+  files:
+    app/__init__.py: ""
+    app/cart.py: |
+      class Cart:
+          def __init__(self, items):
+              self.items = items
+
+          def total(self, tax_rate):
+              subtotal = 0
+              for item in self.items:
+                  subtotal += item.price * item.qty
+              tax = subtotal * tax_rate
+              return round(subtotal + tax, 2)
+lanes:
+  a:
+    edits:
+      - file: app/cart.py
+        replace:
+          from: "subtotal += item.price * item.qty"
+          to: "subtotal += item.price * max(item.qty, 0)"
+  b:
+    edits:
+      - file: app/cart.py
+        replace:
+          from: "return round(subtotal + tax, 2)"
+          to: "return round(subtotal + tax, 2) if subtotal else 0.0"
+expect:
+  clashes:
+    - { rule: R1, severity: warn, symbols: ["py:app/cart.py#Cart.total"], lanes: [a, b] }

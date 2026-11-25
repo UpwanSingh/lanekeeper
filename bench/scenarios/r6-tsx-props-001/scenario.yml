@@ -1,0 +1,42 @@
+id: r6-tsx-props-001
+lang: tsx
+description: Lane a adds a required prop to ButtonProps; lane b adds a component typed with ButtonProps.
+base:
+  files:
+    src/components/Button.tsx: |
+      export interface ButtonProps {
+        label: string;
+        onClick: () => void;
+        disabled?: boolean;
+      }
+
+      export function Button({ label, onClick, disabled }: ButtonProps) {
+        return (
+          <button type="button" onClick={onClick} disabled={disabled}>
+            {label}
+          </button>
+        );
+      }
+lanes:
+  a:
+    edits:
+      - file: src/components/Button.tsx
+        replace:
+          from: "  disabled?: boolean;\n}"
+          to: "  disabled?: boolean;\n  variant: \"primary\" | \"ghost\";\n}"
+  b:
+    edits:
+      - file: src/components/IconButton.tsx
+        write: |
+          import type { ButtonProps } from "./Button";
+
+          export function IconButton({ label, onClick, disabled, icon }: ButtonProps & { icon: string }) {
+            return (
+              <button type="button" aria-label={label} onClick={onClick} disabled={disabled}>
+                <span className="icon">{icon}</span>
+              </button>
+            );
+          }
+expect:
+  clashes:
+    - { rule: R6, severity: warn, symbols: ["tsx:src/components/Button.tsx#ButtonProps"], lanes: [a, b] }

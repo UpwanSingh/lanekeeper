@@ -98,10 +98,10 @@ describe("Python symbols", () => {
     expect(sym(p, "login").signatureText).toBe(
       "async def login(user: U, opts: dict | None = None, *args, **kwargs) -> Session",
     );
-    expect(sym(p, "login").arity).toEqual({ min: 1, max: null });
-    expect(sym(p, "AuthService.logout").arity).toEqual({ min: 1, max: 2 });
-    expect(sym(p, "AuthService.make").arity).toEqual({ min: 0, max: 0 });
-    expect(sym(p, "AuthService.ready").arity).toEqual({ min: 0, max: 0 });
+    expect(sym(p, "login").arity).toEqual({ min: 1, max: null, keywords: null });
+    expect(sym(p, "AuthService.logout").arity).toEqual({ min: 1, max: 2, keywords: ["force"] });
+    expect(sym(p, "AuthService.make").arity).toEqual({ min: 0, max: 0, keywords: [] });
+    expect(sym(p, "AuthService.ready").arity).toEqual({ min: 0, max: 0, keywords: [] });
   });
 });
 
@@ -248,8 +248,8 @@ describe("Python precision regressions", () => {
 
   it("counts keyword-only parameters correctly in arity", async () => {
     const p = await parseFile("f.py", "def f(a=1, *, b):\n    pass\ndef g(a, *, b=2, c):\n    pass\n");
-    expect(sym(p, "f").arity).toEqual({ min: 1, max: 2 });
-    expect(sym(p, "g").arity).toEqual({ min: 2, max: 3 });
+    expect(sym(p, "f").arity).toEqual({ min: 1, max: 2, keywords: ["a", "b"] });
+    expect(sym(p, "g").arity).toEqual({ min: 2, max: 3, keywords: ["a", "b", "c"] });
   });
 
   it("keeps trailing commas that make tuples", async () => {
@@ -268,5 +268,17 @@ describe("Python precision regressions", () => {
     );
     expect(refs).not.toContain("call:client.get@f");
     expect(refs).toContain("call:client.get@g");
+  });
+});
+
+describe("Python keyword arguments", () => {
+  it("records keyword names on calls and the keywords a function accepts", async () => {
+    const p = await parseFile(
+      "k.py",
+      "def f(a, /, b, *, c=1):\n    pass\n\ndef g(x, **kw):\n    pass\n\nf(1, b=2, c=3)\n",
+    );
+    expect(sym(p, "f").arity).toEqual({ min: 2, max: 3, keywords: ["b", "c"] });
+    expect(sym(p, "g").arity).toEqual({ min: 1, max: null, keywords: null });
+    expect(p.refs.find((r) => r.name === "f")).toMatchObject({ argCount: 3, keywords: ["b", "c"] });
   });
 });

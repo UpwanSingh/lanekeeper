@@ -1,0 +1,33 @@
+id: r3-js-script-renamed-003
+lang: js
+description: Plain browser scripts. Lane a renames the global formatPhone to formatPhoneNumber; lane b's signup script adds a call to formatPhone.
+base:
+  files:
+    public/js/phone.js: |
+      function formatPhone(raw) {
+        const digits = raw.replace(/\D/g, "");
+        if (digits.length !== 10) return raw;
+        return `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
+      }
+    public/js/signup.js: |
+      function readSignupForm(form) {
+        return { email: form.email.value, phone: form.phone.value };
+      }
+lanes:
+  a:
+    edits:
+      - file: public/js/phone.js
+        replace:
+          from: "function formatPhone(raw) {"
+          to: "function formatPhoneNumber(raw) {"
+  b:
+    edits:
+      - file: public/js/signup.js
+        append: |
+
+          function onPhoneBlur(input) {
+            input.value = formatPhone(input.value);
+          }
+expect:
+  clashes:
+    - { rule: R3, severity: high, symbols: ["js:public/js/phone.js#formatPhone"], lanes: [a, b] }

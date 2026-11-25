@@ -1,9 +1,9 @@
 // Local IPC between the daemon and its clients (CLI, hooks, MCP server): newline-delimited JSON-RPC 2.0 over a
 // unix socket / named pipe. Every method's params are validated with these schemas on the daemon side.
 import { z } from "zod";
-import { AgentKindSchema, ClaimModeSchema, ClaimTargetSchema, SeveritySchema } from "./model.ts";
+import { JSONRPC_VERSION } from "./rpc.ts";
 
-export const JSONRPC_VERSION = "2.0";
+export * from "./rpc.ts";
 
 export const RpcRequestSchema = z.object({
   jsonrpc: z.literal(JSONRPC_VERSION),
@@ -13,25 +13,7 @@ export const RpcRequestSchema = z.object({
 });
 export type RpcRequest = z.infer<typeof RpcRequestSchema>;
 
-export interface RpcError {
-  code: number;
-  message: string;
-  data?: unknown;
-}
-
-export type RpcResponse =
-  | { jsonrpc: "2.0"; id: number | string; result: unknown }
-  | { jsonrpc: "2.0"; id: number | string | null; error: RpcError };
-
-export const RPC_ERRORS = {
-  parse: -32700,
-  invalidRequest: -32600,
-  methodNotFound: -32601,
-  invalidParams: -32602,
-  internal: -32603,
-  /** The cwd/file isn't inside a known worktree of this repository. */
-  noLane: -32001,
-} as const;
+import { AgentKindSchema, ClaimModeSchema, ClaimTargetSchema, SeveritySchema } from "./model.ts";
 
 /** Location of the caller, used to find its lane. */
 const Where = z.object({ cwd: z.string().min(1) });

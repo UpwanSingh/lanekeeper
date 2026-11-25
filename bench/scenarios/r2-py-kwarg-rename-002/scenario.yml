@@ -1,0 +1,34 @@
+id: r2-py-kwarg-rename-002
+lang: py
+description: Lane a renames send_sms's phone_number parameter to to; lane b adds a call passing phone_number= by keyword. That call raises TypeError, so high even though the argument count fits.
+base:
+  files:
+    app/__init__.py: ""
+    app/notifications.py: |
+      def send_sms(phone_number: str, body: str, sender_id: str = "SHOP") -> bool:
+          if not phone_number.startswith("+"):
+              return False
+          return len(body) <= 160
+lanes:
+  a:
+    edits:
+      - file: app/notifications.py
+        replace:
+          from: |-
+            def send_sms(phone_number: str, body: str, sender_id: str = "SHOP") -> bool:
+                if not phone_number.startswith("+"):
+          to: |-
+            def send_sms(to: str, body: str, sender_id: str = "SHOP") -> bool:
+                if not to.startswith("+"):
+  b:
+    edits:
+      - file: app/shipping.py
+        write: |
+          from app.notifications import send_sms
+
+
+          def notify_shipped(order) -> bool:
+              return send_sms(phone_number=order.phone, body=f"Order {order.id} has shipped")
+expect:
+  clashes:
+    - { rule: R2, severity: high, symbols: ["py:app/notifications.py#send_sms"], lanes: [a, b] }

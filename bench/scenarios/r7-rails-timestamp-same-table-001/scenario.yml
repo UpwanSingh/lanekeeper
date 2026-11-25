@@ -1,0 +1,36 @@
+id: r7-rails-timestamp-same-table-001
+lang: rb
+description: Rails timestamped migrations from both lanes alter the users table; distinct timestamps, so a warn (ADR 0005), not high.
+base:
+  files:
+    db/migrate/20261101090000_create_users.rb: |
+      class CreateUsers < ActiveRecord::Migration[7.2]
+        def change
+          create_table :users do |t|
+            t.string :email, null: false
+            t.timestamps
+          end
+        end
+      end
+lanes:
+  a:
+    edits:
+      - file: db/migrate/20261124101500_add_phone_to_users.rb
+        write: |
+          class AddPhoneToUsers < ActiveRecord::Migration[7.2]
+            def change
+              add_column :users, :phone, :string
+            end
+          end
+  b:
+    edits:
+      - file: db/migrate/20261124143000_add_locale_to_users.rb
+        write: |
+          class AddLocaleToUsers < ActiveRecord::Migration[7.2]
+            def change
+              add_column :users, :locale, :string, default: "en", null: false
+            end
+          end
+expect:
+  clashes:
+    - { rule: R7, severity: warn, symbols: ["table:users"], lanes: [a, b] }

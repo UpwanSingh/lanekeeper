@@ -1,0 +1,50 @@
+id: r3-py-module-attr-004
+lang: py
+description: Lane a removes app/dates.py#business_days_between; lane b imports the module (from app import dates) and calls dates.business_days_between.
+base:
+  files:
+    app/__init__.py: ""
+    app/dates.py: |
+      from datetime import date, timedelta
+
+
+      def business_days_between(start: date, end: date) -> int:
+          days = 0
+          current = start
+          while current < end:
+              if current.weekday() < 5:
+                  days += 1
+              current += timedelta(days=1)
+          return days
+
+
+      def is_weekend(day: date) -> bool:
+          return day.weekday() >= 5
+lanes:
+  a:
+    edits:
+      - file: app/dates.py
+        replace:
+          from: |
+            def business_days_between(start: date, end: date) -> int:
+                days = 0
+                current = start
+                while current < end:
+                    if current.weekday() < 5:
+                        days += 1
+                    current += timedelta(days=1)
+                return days
+
+          to: ""
+  b:
+    edits:
+      - file: app/sla.py
+        write: |
+          from app import dates
+
+
+          def is_breached(opened, resolved, limit_days: int = 3) -> bool:
+              return dates.business_days_between(opened, resolved) > limit_days
+expect:
+  clashes:
+    - { rule: R3, severity: high, symbols: ["py:app/dates.py#business_days_between"], lanes: [a, b] }

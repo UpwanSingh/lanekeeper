@@ -1,0 +1,49 @@
+id: ctl-ts-new-type-additive-001
+lang: ts
+description: Lane a adds a new Discount interface to types.ts; lane b writes a new module using the existing, unchanged Money type.
+base:
+  files:
+    src/types.ts: |
+      export interface Money {
+        cents: number;
+        currency: string;
+      }
+
+      export interface Customer {
+        id: string;
+        email: string;
+      }
+    src/pricing.ts: |
+      import type { Money } from "./types";
+
+      export function add(a: Money, b: Money): Money {
+        return { cents: a.cents + b.cents, currency: a.currency };
+      }
+lanes:
+  a:
+    edits:
+      - file: src/types.ts
+        append: |
+
+          export interface Discount {
+            code: string;
+            percentOff: number;
+          }
+      - file: src/discounts.ts
+        write: |
+          import type { Discount } from "./types";
+
+          export function isValidDiscount(d: Discount): boolean {
+            return d.percentOff > 0 && d.percentOff <= 100;
+          }
+  b:
+    edits:
+      - file: src/tax.ts
+        write: |
+          import type { Money } from "./types";
+
+          export function withTax(amount: Money, rate: number): Money {
+            return { cents: Math.round(amount.cents * (1 + rate)), currency: amount.currency };
+          }
+expect:
+  clashes: []

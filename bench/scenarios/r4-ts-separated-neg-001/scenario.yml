@@ -1,0 +1,43 @@
+id: r4-ts-separated-neg-001
+lang: ts
+description: Both lanes edit retry.ts but in different functions separated by unchanged lines; git merges cleanly.
+base:
+  files:
+    src/retry.ts: |
+      export const DEFAULT_ATTEMPTS = 3;
+
+      export function backoffMs(attempt: number): number {
+        return 100 * 2 ** attempt;
+      }
+
+      export function shouldRetry(status: number): boolean {
+        return status === 429 || status >= 500;
+      }
+
+      export async function withRetry<T>(fn: () => Promise<T>, attempts = DEFAULT_ATTEMPTS): Promise<T> {
+        let last: unknown;
+        for (let i = 0; i < attempts; i++) {
+          try {
+            return await fn();
+          } catch (err) {
+            last = err;
+            await new Promise((r) => setTimeout(r, backoffMs(i)));
+          }
+        }
+        throw last;
+      }
+lanes:
+  a:
+    edits:
+      - file: src/retry.ts
+        replace:
+          from: "return 100 * 2 ** attempt;"
+          to: "return Math.min(10_000, 100 * 2 ** attempt);"
+  b:
+    edits:
+      - file: src/retry.ts
+        replace:
+          from: "return status === 429 || status >= 500;"
+          to: "return status === 408 || status === 429 || status >= 500;"
+expect:
+  clashes: []

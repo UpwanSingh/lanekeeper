@@ -135,9 +135,24 @@ export function referenceResolver(file: ParsedFile, view: IndexView): (ref: RawR
   );
   const module = (source: string) => resolveModule(file.path, file.lang, source, view);
 
+  /**
+   * Python `from app import dates` may name a submodule (app/dates.py) rather than a symbol of app/__init__.py;
+   * then `dates.x` resolves like `import app.dates as dates`.
+   */
+  const pythonSubmodule = (imp: { decl: ImportDecl; imported: string }) => {
+    if (file.lang !== "py" || imp.imported === "*") return null;
+    const pkg = module(imp.decl.source);
+    if (pkg.kind === "file" && findExport(pkg.path, imp.imported, view)) return null;
+    const source = /^\.+$/.test(imp.decl.source)
+      ? `${imp.decl.source}${imp.imported}`
+      : `${imp.decl.source}.${imp.imported}`;
+    return module(source).kind === "file" ? { decl: { ...imp.decl, source }, imported: "*" } : null;
+  };
+
   const viaImport = (local: string, member?: string): Resolution | null | undefined => {
-    const imp = imports.get(local);
-    if (!imp) return undefined;
+    const found = imports.get(local);
+    if (!found) return undefined;
+    const imp = pythonSubmodule(found) ?? found;
     const target = module(imp.decl.source);
     if (target.kind !== "file") return null;
     if (imp.imported === "*") {

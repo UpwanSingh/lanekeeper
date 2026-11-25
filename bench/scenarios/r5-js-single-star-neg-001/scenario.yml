@@ -1,0 +1,25 @@
+id: r5-js-single-star-neg-001
+lang: js
+description: Lane a claims lib/jobs/*.js; lane b edits lib/jobs/handlers/email.js, which a single-segment `*` does not cover.
+base:
+  files:
+    lib/jobs/scheduler.js: |
+      export function nextRun(intervalMs, lastRun = 0) {
+        return lastRun + intervalMs;
+      }
+    lib/jobs/handlers/email.js: |
+      export function emailJob(payload) {
+        return { type: "email", to: payload.to, subject: payload.subject ?? "(no subject)" };
+      }
+lanes:
+  a:
+    claims:
+      - { target: "lib/jobs/*.js", intent: "Move the scheduler to cron expressions", mode: exclusive }
+  b:
+    edits:
+      - file: lib/jobs/handlers/email.js
+        replace:
+          from: '"(no subject)"'
+          to: '"Notification"'
+expect:
+  clashes: []

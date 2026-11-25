@@ -1,0 +1,38 @@
+id: ctl-js-tests-added-001
+lang: js
+description: Lane a adds node:test coverage for slugify; lane b fixes a bug in an unrelated date helper.
+base:
+  files:
+    lib/slug.js: |
+      export function slugify(text) {
+        return text.toLowerCase().trim().replace(/\s+/g, "-");
+      }
+    lib/dates.js: |
+      export function addDays(date, days) {
+        const d = new Date(date);
+        d.setDate(d.getDate() + days);
+        return d;
+      }
+
+      export function isWeekend(date) {
+        const day = date.getDay();
+        return day === 6;
+      }
+lanes:
+  a:
+    edits:
+      - file: test/slug.test.js
+        write: |
+          import assert from "node:assert/strict";
+          import { test } from "node:test";
+          import { slugify } from "../lib/slug.js";
+
+          test("slugify lowercases and dashes", () => {
+            assert.equal(slugify("  Hello World "), "hello-world");
+          });
+  b:
+    edits:
+      - file: lib/dates.js
+        replace: { from: "return day === 6;", to: "return day === 0 || day === 6;" }
+expect:
+  clashes: []

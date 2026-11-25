@@ -1,0 +1,34 @@
+id: r2-js-param-rename-neg-003
+lang: js
+description: Lane a renames displayName's second parameter (not a JS signature change); lane b adds a call. No clash.
+base:
+  files:
+    lib/users.js: |
+      export function displayName(user, fallback) {
+        const full = [user.firstName, user.lastName].filter(Boolean).join(" ");
+        return full || fallback;
+      }
+lanes:
+  a:
+    edits:
+      - file: lib/users.js
+        replace:
+          from: |-
+            displayName(user, fallback) {
+              const full = [user.firstName, user.lastName].filter(Boolean).join(" ");
+              return full || fallback;
+          to: |-
+            displayName(user, defaultName) {
+              const full = [user.firstName, user.lastName].filter(Boolean).join(" ");
+              return full || defaultName;
+  b:
+    edits:
+      - file: lib/comments.js
+        write: |
+          import { displayName } from "./users.js";
+
+          export function commentAuthor(comment) {
+            return displayName(comment.author, "Guest");
+          }
+expect:
+  clashes: []

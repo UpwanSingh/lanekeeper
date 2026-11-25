@@ -1,0 +1,38 @@
+id: r4-js-append-eof-001
+lang: js
+description: Both lanes append a different validator at the end of the same file; git cannot order the two insertions.
+base:
+  files:
+    src/validators.js: |
+      export function isEmail(value) {
+        return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(value);
+      }
+
+      export function isPhone(value) {
+        return /^\+?[0-9 ()-]{7,}$/.test(value);
+      }
+lanes:
+  a:
+    edits:
+      - file: src/validators.js
+        append: |
+
+          export function isPostcode(value) {
+            return /^[A-Z0-9 ]{3,10}$/i.test(value);
+          }
+  b:
+    edits:
+      - file: src/validators.js
+        append: |
+
+          export function isUrl(value) {
+            try {
+              new URL(value);
+              return true;
+            } catch {
+              return false;
+            }
+          }
+expect:
+  clashes:
+    - { rule: R4, severity: high, lanes: [a, b] }

@@ -1,0 +1,42 @@
+id: r4-py-readme-001
+lang: py
+description: Both lanes rewrite the same command line in README.md; non-code files conflict too.
+base:
+  files:
+    README.md: |
+      # inventory-sync
+
+      Syncs stock levels from the warehouse API into the storefront.
+
+      ## Running
+
+          python -m app.main --interval 300
+
+      ## Configuration
+
+      Copy `config/example.toml` to `config/local.toml` and fill in the API keys.
+    app/__init__.py: ""
+    app/main.py: |
+      import argparse
+
+
+      def parse_args() -> argparse.Namespace:
+          parser = argparse.ArgumentParser(prog="inventory-sync")
+          parser.add_argument("--interval", type=int, default=300)
+          return parser.parse_args()
+lanes:
+  a:
+    edits:
+      - file: README.md
+        replace:
+          from: "    python -m app.main --interval 300"
+          to: "    python -m app.main --interval 60 --dry-run"
+  b:
+    edits:
+      - file: README.md
+        replace:
+          from: "    python -m app.main --interval 300"
+          to: "    uv run python -m app.main --interval 300"
+expect:
+  clashes:
+    - { rule: R4, severity: high, lanes: [a, b] }

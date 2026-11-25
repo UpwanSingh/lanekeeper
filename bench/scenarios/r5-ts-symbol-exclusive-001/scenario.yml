@@ -1,0 +1,32 @@
+id: r5-ts-symbol-exclusive-001
+lang: ts
+description: Lane a exclusively claims chargeCard; lane b changes chargeCard's body.
+base:
+  files:
+    src/billing.ts: |
+      export interface Card {
+        token: string;
+        last4: string;
+      }
+
+      export async function chargeCard(card: Card, cents: number): Promise<string> {
+        if (cents <= 0) throw new Error("amount must be positive");
+        return `ch_${card.token}_${cents}`;
+      }
+
+      export function refundAmount(chargedCents: number, restockingFee: number): number {
+        return Math.max(0, chargedCents - restockingFee);
+      }
+lanes:
+  a:
+    claims:
+      - { target: "src/billing.ts#chargeCard", intent: "Add idempotency keys to charges", mode: exclusive }
+  b:
+    edits:
+      - file: src/billing.ts
+        replace:
+          from: "if (cents <= 0) throw"
+          to: "if (!Number.isInteger(cents) || cents <= 0) throw"
+expect:
+  clashes:
+    - { rule: R5, severity: high, symbols: ["ts:src/billing.ts#chargeCard"], lanes: [a, b] }

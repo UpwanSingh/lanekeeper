@@ -18,6 +18,8 @@ export interface RawRef {
   enclosing: string | null;
   /** Number of arguments for calls and `new` expressions. */
   argCount?: number;
+  /** Keyword argument names passed by a call (Python `f(a=1)`). */
+  keywords?: string[];
   /** Written as a member access (`x.name(...)`) on a receiver that isn't a known import or class. */
   member?: boolean;
 }

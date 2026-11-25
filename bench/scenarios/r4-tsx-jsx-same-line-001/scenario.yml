@@ -1,0 +1,43 @@
+id: r4-tsx-jsx-same-line-001
+lang: tsx
+description: Both lanes rewrite the same JSX line of OrderSummary differently; a merge conflict plus a same-symbol edit.
+base:
+  files:
+    src/components/OrderSummary.tsx: |
+      interface OrderSummaryProps {
+        itemCount: number;
+        totalCents: number;
+      }
+
+      export function OrderSummary({ itemCount, totalCents }: OrderSummaryProps) {
+        return (
+          <section className="order-summary">
+            <h2>Order summary</h2>
+            <p>{itemCount} items</p>
+            <p className="total">Total: ${(totalCents / 100).toFixed(2)}</p>
+          </section>
+        );
+      }
+lanes:
+  a:
+    edits:
+      - file: src/components/OrderSummary.tsx
+        replace:
+          from: "<p>{itemCount} items</p>"
+          to: '<p>{itemCount} {itemCount === 1 ? "item" : "items"}</p>'
+  b:
+    commit: true
+    edits:
+      - file: src/components/OrderSummary.tsx
+        replace:
+          from: "<p>{itemCount} items</p>"
+          to: '<p data-testid="item-count">{itemCount} items</p>'
+expect:
+  clashes:
+    - { rule: R4, severity: high, lanes: [a, b] }
+    - {
+        rule: R1,
+        severity: warn,
+        symbols: ["tsx:src/components/OrderSummary.tsx#OrderSummary"],
+        lanes: [a, b],
+      }

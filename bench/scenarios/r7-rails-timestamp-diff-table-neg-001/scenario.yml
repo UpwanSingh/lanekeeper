@@ -1,0 +1,39 @@
+id: r7-rails-timestamp-diff-table-neg-001
+lang: rb
+description: Rails timestamped migrations from both lanes touch different tables; timestamps never collide.
+base:
+  files:
+    db/migrate/20261101090000_create_users.rb: |
+      class CreateUsers < ActiveRecord::Migration[7.2]
+        def change
+          create_table :users do |t|
+            t.string :email, null: false
+            t.timestamps
+          end
+        end
+      end
+lanes:
+  a:
+    edits:
+      - file: db/migrate/20261124101500_add_phone_to_users.rb
+        write: |
+          class AddPhoneToUsers < ActiveRecord::Migration[7.2]
+            def change
+              add_column :users, :phone, :string
+            end
+          end
+  b:
+    edits:
+      - file: db/migrate/20261124143000_create_products.rb
+        write: |
+          class CreateProducts < ActiveRecord::Migration[7.2]
+            def change
+              create_table :products do |t|
+                t.string :name, null: false
+                t.integer :price_cents, null: false, default: 0
+                t.timestamps
+              end
+            end
+          end
+expect:
+  clashes: []

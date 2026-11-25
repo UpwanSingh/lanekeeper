@@ -1,0 +1,40 @@
+id: r2-tsx-required-param-001
+lang: tsx
+description: Lane a makes formatMoney take a required currency (updating its own Money component); lane b renders a new page calling formatMoney(cents).
+base:
+  files:
+    src/components/Money.tsx: |
+      export function formatMoney(cents: number): string {
+        return `$${(cents / 100).toFixed(2)}`;
+      }
+
+      export function Money({ cents }: { cents: number }) {
+        return <span className="money">{formatMoney(cents)}</span>;
+      }
+lanes:
+  a:
+    edits:
+      - file: src/components/Money.tsx
+        replace:
+          from: |-
+            formatMoney(cents: number): string {
+              return `$${(cents / 100).toFixed(2)}`;
+          to: |-
+            formatMoney(cents: number, currency: string): string {
+              return new Intl.NumberFormat("en-US", { style: "currency", currency }).format(cents / 100);
+      - file: src/components/Money.tsx
+        replace:
+          from: "{formatMoney(cents)}"
+          to: '{formatMoney(cents, "USD")}'
+  b:
+    edits:
+      - file: src/pages/OrderSummary.tsx
+        write: |
+          import { formatMoney } from "../components/Money";
+
+          export function OrderSummary({ totalCents }: { totalCents: number }) {
+            return <p>Total due: {formatMoney(totalCents)}</p>;
+          }
+expect:
+  clashes:
+    - { rule: R2, severity: high, symbols: ["tsx:src/components/Money.tsx#formatMoney"], lanes: [a, b] }

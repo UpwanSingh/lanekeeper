@@ -1,0 +1,29 @@
+id: r1-py-identical-edit-neg-004
+lang: py
+description: Both lanes apply the identical fix to normalize_email. Same result, nothing to report.
+base:
+  files:
+    app/__init__.py: ""
+    app/users.py: |
+      def normalize_email(email: str) -> str:
+          local, _, domain = email.partition("@")
+          return f"{local}@{domain}"
+
+
+      def is_admin(user) -> bool:
+          return "admin" in user.roles
+lanes:
+  a:
+    edits:
+      - file: app/users.py
+        replace:
+          from: 'return f"{local}@{domain}"'
+          to: 'return f"{local.strip()}@{domain.strip().lower()}"'
+  b:
+    edits:
+      - file: app/users.py
+        replace:
+          from: 'return f"{local}@{domain}"'
+          to: 'return f"{local.strip()}@{domain.strip().lower()}"'
+expect:
+  clashes: []

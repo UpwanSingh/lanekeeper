@@ -1,0 +1,39 @@
+id: r5-py-sibling-method-neg-001
+lang: py
+description: Lane a claims Invoice.total; lane b edits Invoice.add_line only. A symbol claim covers just that symbol.
+base:
+  files:
+    app/__init__.py: ""
+    app/billing.py: |
+      from dataclasses import dataclass, field
+      from decimal import Decimal
+
+
+      @dataclass
+      class Invoice:
+          number: str
+          lines: list[Decimal] = field(default_factory=list)
+          tax_rate: Decimal = Decimal("0.20")
+
+          def add_line(self, amount: Decimal) -> None:
+              self.lines.append(amount)
+
+          def total(self) -> Decimal:
+              net = sum(self.lines, Decimal("0"))
+              return net * (1 + self.tax_rate)
+lanes:
+  a:
+    claims:
+      - {
+          target: "app/billing.py#Invoice.total",
+          intent: "Round totals per line for VAT rules",
+          mode: exclusive,
+        }
+  b:
+    edits:
+      - file: app/billing.py
+        replace:
+          from: "        self.lines.append(amount)"
+          to: "        if amount < 0:\n            raise ValueError(\"use a credit note for negative amounts\")\n        self.lines.append(amount)"
+expect:
+  clashes: []

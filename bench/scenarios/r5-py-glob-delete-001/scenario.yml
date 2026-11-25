@@ -1,0 +1,30 @@
+id: r5-py-glob-delete-001
+lang: py
+description: Lane b deletes a module inside app/auth/**, which lane a holds exclusively.
+base:
+  files:
+    app/__init__.py: ""
+    app/auth/__init__.py: ""
+    app/auth/legacy.py: |
+      import hashlib
+
+
+      def md5_password(password: str, salt: str) -> str:
+          return hashlib.md5((salt + password).encode()).hexdigest()
+    app/auth/tokens.py: |
+      import secrets
+
+
+      def new_token() -> str:
+          return secrets.token_urlsafe(32)
+lanes:
+  a:
+    claims:
+      - { target: "app/auth/**", intent: "Migrate stored hashes from md5 to bcrypt", mode: exclusive }
+  b:
+    edits:
+      - file: app/auth/legacy.py
+        delete: true
+expect:
+  clashes:
+    - { rule: R5, severity: high, lanes: [a, b] }

@@ -1,0 +1,31 @@
+id: r2-ts-unknown-receiver-neg-005
+lang: ts
+description: Lane a changes PaymentsApi.refund; lane b calls refund() on a receiver typed by its own Refunder interface. Not resolvable to PaymentsApi, so no clash.
+base:
+  files:
+    src/payments.ts: |
+      export class PaymentsApi {
+        refund(paymentId: string): Promise<void> {
+          return fetch(`/api/payments/${paymentId}/refund`, { method: "POST" }).then(() => undefined);
+        }
+      }
+lanes:
+  a:
+    edits:
+      - file: src/payments.ts
+        replace:
+          from: "refund(paymentId: string): Promise<void> {"
+          to: "refund(paymentId: string, reason: string): Promise<void> {"
+  b:
+    edits:
+      - file: src/support.ts
+        write: |
+          interface Refunder {
+            refund(id: string): Promise<void>;
+          }
+
+          export async function refundTicket(gateway: Refunder, ticketPaymentId: string) {
+            await gateway.refund(ticketPaymentId);
+          }
+expect:
+  clashes: []

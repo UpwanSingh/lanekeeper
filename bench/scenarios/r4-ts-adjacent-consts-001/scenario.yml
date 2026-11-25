@@ -1,0 +1,30 @@
+id: r4-ts-adjacent-consts-001
+lang: ts
+description: Lanes change two different constants on adjacent lines; no unchanged line separates them, so git reports a conflict.
+base:
+  files:
+    src/limits.ts: |
+      // Request limits shared by the API gateway.
+      export const MAX_BODY_BYTES = 1_048_576;
+      export const MAX_HEADER_COUNT = 64;
+      export const REQUEST_TIMEOUT_MS = 30_000;
+
+      export function withinLimits(bodyBytes: number, headerCount: number): boolean {
+        return bodyBytes <= MAX_BODY_BYTES && headerCount <= MAX_HEADER_COUNT;
+      }
+lanes:
+  a:
+    edits:
+      - file: src/limits.ts
+        replace:
+          from: "MAX_BODY_BYTES = 1_048_576;"
+          to: "MAX_BODY_BYTES = 5_242_880;"
+  b:
+    edits:
+      - file: src/limits.ts
+        replace:
+          from: "MAX_HEADER_COUNT = 64;"
+          to: "MAX_HEADER_COUNT = 100;"
+expect:
+  clashes:
+    - { rule: R4, severity: high, lanes: [a, b] }

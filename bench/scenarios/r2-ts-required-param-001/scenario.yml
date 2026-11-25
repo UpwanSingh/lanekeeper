@@ -1,0 +1,45 @@
+id: r2-ts-required-param-001
+lang: ts
+description: Lane a adds a required currency parameter to charge() and updates its own caller; lane b adds a new two-argument call.
+base:
+  files:
+    src/billing.ts: |
+      export interface Receipt { id: string; amountCents: number; currency: string }
+
+      export function charge(customerId: string, amountCents: number): Receipt {
+        return { id: `${customerId}:${Date.now()}`, amountCents, currency: "USD" };
+      }
+    src/checkout.ts: |
+      import { charge } from "./billing";
+
+      export function checkout(customerId: string, cartTotal: number) {
+        return charge(customerId, cartTotal);
+      }
+lanes:
+  a:
+    edits:
+      - file: src/billing.ts
+        replace:
+          from: |-
+            charge(customerId: string, amountCents: number): Receipt {
+              return { id: `${customerId}:${Date.now()}`, amountCents, currency: "USD" };
+          to: |-
+            charge(customerId: string, amountCents: number, currency: string): Receipt {
+              return { id: `${customerId}:${Date.now()}`, amountCents, currency };
+      - file: src/checkout.ts
+        replace:
+          from: "return charge(customerId, cartTotal);"
+          to: 'return charge(customerId, cartTotal, "USD");'
+  b:
+    edits:
+      - file: src/subscriptions.ts
+        write: |
+          import { charge } from "./billing";
+
+          export function renewSubscription(customerId: string, planCents: number) {
+            const receipt = charge(customerId, planCents);
+            return receipt.id;
+          }
+expect:
+  clashes:
+    - { rule: R2, severity: high, symbols: ["ts:src/billing.ts#charge"], lanes: [a, b] }

@@ -1,0 +1,38 @@
+id: r3-ts-removed-001
+lang: ts
+description: Lane a deletes legacyHashToken; lane b adds an import and call of it.
+base:
+  files:
+    src/tokens.ts: |
+      import { createHash } from "node:crypto";
+
+      export function hashToken(token: string): string {
+        return createHash("sha256").update(token).digest("hex");
+      }
+
+      export function legacyHashToken(token: string): string {
+        return createHash("md5").update(token).digest("hex");
+      }
+lanes:
+  a:
+    edits:
+      - file: src/tokens.ts
+        replace:
+          from: |
+
+            export function legacyHashToken(token: string): string {
+              return createHash("md5").update(token).digest("hex");
+            }
+          to: ""
+  b:
+    edits:
+      - file: src/migrate-tokens.ts
+        write: |
+          import { hashToken, legacyHashToken } from "./tokens";
+
+          export function upgrade(stored: string, presented: string): string | null {
+            return stored === legacyHashToken(presented) ? hashToken(presented) : null;
+          }
+expect:
+  clashes:
+    - { rule: R3, severity: high, symbols: ["ts:src/tokens.ts#legacyHashToken"], lanes: [a, b] }

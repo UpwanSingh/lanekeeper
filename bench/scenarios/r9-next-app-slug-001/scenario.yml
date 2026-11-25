@@ -1,0 +1,35 @@
+id: r9-next-app-slug-001
+lang: ts
+description: Next.js app router; lanes add app/api/users/[id]/route.ts and app/api/users/[userId]/route.ts, both exporting GET.
+base:
+  files:
+    app/api/users/route.ts: |
+      export async function GET(): Promise<Response> {
+        return Response.json([{ id: "u_1", name: "Ada" }]);
+      }
+lanes:
+  a:
+    edits:
+      - file: app/api/users/[id]/route.ts
+        write: |
+          export async function GET(
+            _req: Request,
+            { params }: { params: Promise<{ id: string }> },
+          ): Promise<Response> {
+            const { id } = await params;
+            return Response.json({ id });
+          }
+  b:
+    edits:
+      - file: app/api/users/[userId]/route.ts
+        write: |
+          export async function GET(
+            _req: Request,
+            { params }: { params: Promise<{ userId: string }> },
+          ): Promise<Response> {
+            const { userId } = await params;
+            return Response.json({ id: userId, profile: true });
+          }
+expect:
+  clashes:
+    - { rule: R9, severity: warn, lanes: [a, b] }

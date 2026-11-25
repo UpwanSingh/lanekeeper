@@ -1,0 +1,33 @@
+id: r6-ts-comment-mention-neg-001
+lang: ts
+description: Lane a reshapes Invoice; lane b only mentions "Invoice" in a comment and a string, without using the type.
+base:
+  files:
+    src/billing/invoice.ts: |
+      export interface Invoice {
+        number: string;
+        totalCents: number;
+      }
+
+      export function invoiceLabel(inv: Invoice): string {
+        return `#${inv.number}`;
+      }
+lanes:
+  a:
+    edits:
+      - file: src/billing/invoice.ts
+        replace:
+          from: "  totalCents: number;\n}"
+          to: "  totalCents: number;\n  currency: string;\n}"
+  b:
+    edits:
+      - file: src/reports/ledger.ts
+        write: |
+          // Totals here mirror the Invoice model but are computed from raw ledger rows.
+          export function ledgerTotal(rows: { cents: number }[]): number {
+            return rows.reduce((sum, r) => sum + r.cents, 0);
+          }
+
+          export const REPORT_TITLE = "Invoice totals";
+expect:
+  clashes: []

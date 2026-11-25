@@ -1,0 +1,42 @@
+id: ctl-ts-additive-exports-001
+lang: ts
+description: Lane a adds a slugify helper in strings.ts; lane b adds a clamp helper in math.ts and uses it in a new file.
+base:
+  files:
+    src/strings.ts: |
+      export function capitalize(s: string): string {
+        return s.charAt(0).toUpperCase() + s.slice(1);
+      }
+    src/math.ts: |
+      export function sum(values: number[]): number {
+        return values.reduce((a, b) => a + b, 0);
+      }
+lanes:
+  a:
+    edits:
+      - file: src/strings.ts
+        append: |
+
+          export function slugify(s: string): string {
+            return s
+              .toLowerCase()
+              .replace(/[^a-z0-9]+/g, "-")
+              .replace(/^-|-$/g, "");
+          }
+  b:
+    edits:
+      - file: src/math.ts
+        append: |
+
+          export function clamp(value: number, min: number, max: number): number {
+            return Math.min(max, Math.max(min, value));
+          }
+      - file: src/volume.ts
+        write: |
+          import { clamp } from "./math";
+
+          export function setVolume(level: number): number {
+            return clamp(level, 0, 100);
+          }
+expect:
+  clashes: []

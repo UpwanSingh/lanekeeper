@@ -1,0 +1,32 @@
+id: r7-sql-monorepo-dirs-neg-001
+lang: sql
+description: Two workspace packages each own a migrations directory; both lanes add 0007, but in different directories.
+base:
+  files:
+    packages/billing/migrations/0006_create_payments.sql: |
+      CREATE TABLE payments (
+        id bigserial PRIMARY KEY,
+        amount_cents integer NOT NULL
+      );
+    packages/accounts/migrations/0006_create_accounts.sql: |
+      CREATE TABLE accounts (
+        id bigserial PRIMARY KEY,
+        email text NOT NULL UNIQUE
+      );
+lanes:
+  a:
+    edits:
+      - file: packages/billing/migrations/0007_create_refunds.sql
+        write: |
+          CREATE TABLE refunds (
+            id bigserial PRIMARY KEY,
+            payment_id bigint NOT NULL REFERENCES payments(id),
+            amount_cents integer NOT NULL
+          );
+  b:
+    edits:
+      - file: packages/accounts/migrations/0007_add_accounts_mfa.sql
+        write: |
+          ALTER TABLE accounts ADD COLUMN mfa_secret text;
+expect:
+  clashes: []

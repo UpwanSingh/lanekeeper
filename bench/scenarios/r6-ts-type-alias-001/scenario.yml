@@ -1,0 +1,28 @@
+id: r6-ts-type-alias-001
+lang: ts
+description: Lane a widens the OrderStatus union; lane b adds a function that switches on OrderStatus.
+base:
+  files:
+    src/orders/status.ts: |
+      export type OrderStatus = "pending" | "paid" | "shipped";
+
+      export const TERMINAL: OrderStatus[] = ["shipped"];
+lanes:
+  a:
+    edits:
+      - file: src/orders/status.ts
+        replace:
+          from: 'export type OrderStatus = "pending" | "paid" | "shipped";'
+          to: 'export type OrderStatus = "pending" | "paid" | "shipped" | "refunded";'
+  b:
+    edits:
+      - file: src/orders/badge.ts
+        write: |
+          import type { OrderStatus } from "./status";
+
+          export function statusColor(status: OrderStatus): string {
+            return status === "paid" ? "green" : status === "shipped" ? "blue" : "gray";
+          }
+expect:
+  clashes:
+    - { rule: R6, severity: warn, symbols: ["ts:src/orders/status.ts#OrderStatus"], lanes: [a, b] }

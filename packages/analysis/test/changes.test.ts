@@ -431,3 +431,34 @@ describe("review regressions", () => {
     });
   });
 });
+
+describe("Python submodule imports", () => {
+  it("resolves module attributes imported with from-package-import-module", async () => {
+    const { repo, ctx } = await setup({
+      "app/__init__.py": "",
+      "app/dates.py": "def parse_day(s):\n    return s\n",
+    });
+    const { cs } = await laneSet(ctx, repo, "b", {
+      "app/report.py":
+        "from app import dates\nfrom . import dates as d2\n\ndef run(x):\n    dates.parse_day(x)\n    return d2.parse_day(x)\n",
+    });
+    expect(
+      cs.referencesAdded.filter((r) => r.resolved === "py:app/dates.py#parse_day").map((r) => r.line),
+    ).toEqual([5, 6]);
+  });
+
+  it("carries keyword names into references", async () => {
+    const { repo, ctx } = await setup({
+      "app/__init__.py": "",
+      "app/sms.py": "def send_sms(phone_number, body):\n    pass\n",
+    });
+    const { cs } = await laneSet(ctx, repo, "b", {
+      "app/x.py": "from app.sms import send_sms\n\nsend_sms(phone_number='1', body='hi')\n",
+    });
+    expect(cs.referencesAdded[0]).toMatchObject({
+      resolved: "py:app/sms.py#send_sms",
+      argCount: 2,
+      keywords: ["phone_number", "body"],
+    });
+  });
+});

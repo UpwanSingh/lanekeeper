@@ -1,0 +1,30 @@
+id: r1-js-arrow-body-001
+lang: js
+description: Both lanes edit the body of the exported arrow function cartTotal on separate lines.
+base:
+  files:
+    lib/cart.js: |
+      export const cartTotal = (items, discount) => {
+        let sum = 0;
+        for (const item of items) {
+          sum += item.price * item.quantity;
+        }
+        const discounted = sum - discount;
+        return Math.max(0, discounted);
+      };
+lanes:
+  a:
+    edits:
+      - file: lib/cart.js
+        replace:
+          from: "sum += item.price * item.quantity;"
+          to: "sum += item.price * (item.quantity ?? 1);"
+  b:
+    edits:
+      - file: lib/cart.js
+        replace:
+          from: "return Math.max(0, discounted);"
+          to: "return Math.max(0, Math.round(discounted));"
+expect:
+  clashes:
+    - { rule: R1, severity: warn, symbols: ["js:lib/cart.js#cartTotal"], lanes: [a, b] }

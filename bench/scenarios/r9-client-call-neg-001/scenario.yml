@@ -1,0 +1,49 @@
+id: r9-client-call-neg-001
+lang: ts
+description: Lane a adds GET /invoices; lane b adds an axios client call and a supertest test for it. Calls are not route declarations.
+base:
+  files:
+    src/server.ts: |
+      import express from "express";
+
+      export const app = express();
+
+      app.get("/customers", (_req, res) => {
+        res.json([]);
+      });
+lanes:
+  a:
+    edits:
+      - file: src/server.ts
+        append: |
+
+          app.get("/invoices", (_req, res) => {
+            res.json([{ id: "inv_1", totalCents: 1200 }]);
+          });
+  b:
+    edits:
+      - file: src/client/invoices.ts
+        write: |
+          import axios from "axios";
+
+          export interface Invoice {
+            id: string;
+            totalCents: number;
+          }
+
+          export async function fetchInvoices(): Promise<Invoice[]> {
+            const res = await axios.get<Invoice[]>("/invoices");
+            return res.data;
+          }
+      - file: test/invoices.test.ts
+        write: |
+          import request from "supertest";
+          import { expect, test } from "vitest";
+          import { app } from "../src/server";
+
+          test("lists invoices", async () => {
+            const res = await request(app).get("/invoices");
+            expect(res.status).toBe(200);
+          });
+expect:
+  clashes: []

@@ -1,0 +1,58 @@
+id: r3-py-existing-use-neg-005
+lang: py
+description: Lane a removes old_total and migrates the existing caller; lane b edits another function in the same file and adds no use of old_total. No clash.
+base:
+  files:
+    app/__init__.py: ""
+    app/orders.py: |
+      def order_total(orders) -> int:
+          return sum(o.amount for o in orders if not o.refunded)
+
+
+      def old_total(orders) -> int:
+          return sum(o.amount for o in orders)
+    app/reports.py: |
+      from app.orders import old_total
+
+
+      def monthly_report(orders):
+          total = old_total(orders)
+          return {"count": len(orders), "total": total}
+
+
+      def export_csv(orders):
+          lines = ["id,amount"]
+          for o in orders:
+              lines.append(f"{o.id},{o.amount}")
+          return "\n".join(lines)
+lanes:
+  a:
+    edits:
+      - file: app/orders.py
+        replace:
+          from: |
+
+
+            def old_total(orders) -> int:
+                return sum(o.amount for o in orders)
+          to: ""
+      - file: app/reports.py
+        replace:
+          from: "from app.orders import old_total"
+          to: "from app.orders import order_total"
+      - file: app/reports.py
+        replace:
+          from: "total = old_total(orders)"
+          to: "total = order_total(orders)"
+  b:
+    edits:
+      - file: app/reports.py
+        replace:
+          from: 'lines = ["id,amount"]'
+          to: 'lines = ["id,amount,status"]'
+      - file: app/reports.py
+        replace:
+          from: 'lines.append(f"{o.id},{o.amount}")'
+          to: 'lines.append(f"{o.id},{o.amount},{o.status}")'
+expect:
+  clashes: []

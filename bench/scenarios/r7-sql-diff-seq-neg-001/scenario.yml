@@ -1,0 +1,29 @@
+id: r7-sql-diff-seq-neg-001
+lang: sql
+description: Lanes add numbered migrations 0042 and 0043 to the same directory and table; distinct sequence numbers apply in order.
+base:
+  files:
+    db/migrations/0040_create_users.sql: |
+      CREATE TABLE users (
+        id bigserial PRIMARY KEY,
+        email text NOT NULL UNIQUE
+      );
+    db/migrations/0041_create_orders.sql: |
+      CREATE TABLE orders (
+        id bigserial PRIMARY KEY,
+        user_id bigint NOT NULL REFERENCES users(id),
+        total_cents integer NOT NULL
+      );
+lanes:
+  a:
+    edits:
+      - file: db/migrations/0042_add_orders_status.sql
+        write: |
+          ALTER TABLE orders ADD COLUMN status text NOT NULL DEFAULT 'pending';
+  b:
+    edits:
+      - file: db/migrations/0043_index_orders_user.sql
+        write: |
+          CREATE INDEX orders_user_id_idx ON orders (user_id);
+expect:
+  clashes: []

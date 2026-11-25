@@ -1,0 +1,40 @@
+id: r2-py-positional-after-rename-003
+lang: py
+description: Lane a renames distance_km's parameters (a Python signature change); lane b's new call is purely positional and still fits. Warn only.
+base:
+  files:
+    app/__init__.py: ""
+    app/geo.py: |
+      from math import asin, cos, radians, sin, sqrt
+
+
+      def distance_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+          dlat, dlon = radians(lat2 - lat1), radians(lon2 - lon1)
+          h = sin(dlat / 2) ** 2 + cos(radians(lat1)) * cos(radians(lat2)) * sin(dlon / 2) ** 2
+          return 2 * 6371 * asin(sqrt(h))
+lanes:
+  a:
+    edits:
+      - file: app/geo.py
+        replace:
+          from: |-
+            def distance_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+                dlat, dlon = radians(lat2 - lat1), radians(lon2 - lon1)
+                h = sin(dlat / 2) ** 2 + cos(radians(lat1)) * cos(radians(lat2)) * sin(dlon / 2) ** 2
+          to: |-
+            def distance_km(from_lat: float, from_lon: float, to_lat: float, to_lon: float) -> float:
+                dlat, dlon = radians(to_lat - from_lat), radians(to_lon - from_lon)
+                h = sin(dlat / 2) ** 2 + cos(radians(from_lat)) * cos(radians(to_lat)) * sin(dlon / 2) ** 2
+  b:
+    edits:
+      - file: app/delivery.py
+        write: |
+          from app.geo import distance_km
+
+
+          def delivery_fee_cents(store, customer) -> int:
+              km = distance_km(store.lat, store.lon, customer.lat, customer.lon)
+              return 299 + int(km * 50)
+expect:
+  clashes:
+    - { rule: R2, severity: warn, symbols: ["py:app/geo.py#distance_km"], lanes: [a, b] }

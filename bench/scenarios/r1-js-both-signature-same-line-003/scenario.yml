@@ -1,0 +1,27 @@
+id: r1-js-both-signature-same-line-003
+lang: js
+description: Both lanes add a different third parameter to sendEmail on the same line. R1 high, and the line overlap is a real merge conflict (R4 high).
+base:
+  files:
+    lib/notify.js: |
+      export function sendEmail(to, subject) {
+        const body = `Subject: ${subject}`;
+        return { to, body };
+      }
+lanes:
+  a:
+    edits:
+      - file: lib/notify.js
+        replace:
+          from: "sendEmail(to, subject)"
+          to: "sendEmail(to, subject, cc)"
+  b:
+    edits:
+      - file: lib/notify.js
+        replace:
+          from: "sendEmail(to, subject)"
+          to: "sendEmail(to, subject, options = {})"
+expect:
+  clashes:
+    - { rule: R1, severity: high, symbols: ["js:lib/notify.js#sendEmail"], lanes: [a, b] }
+    - { rule: R4, severity: high, lanes: [a, b] }

@@ -1,0 +1,32 @@
+id: r8-pyproject-diff-version-001
+lang: toml
+description: Both lanes change the httpx requirement in pyproject.toml differently (upgrade vs pin below 0.28); same line, so git conflicts too.
+base:
+  files:
+    pyproject.toml: |
+      [project]
+      name = "ingest"
+      version = "0.4.0"
+      requires-python = ">=3.11"
+      dependencies = [
+          "httpx>=0.27.0",
+          "pydantic>=2.8",
+          "structlog>=24.1",
+      ]
+
+      [build-system]
+      requires = ["hatchling"]
+      build-backend = "hatchling.build"
+lanes:
+  a:
+    edits:
+      - file: pyproject.toml
+        replace: { from: '"httpx>=0.27.0",', to: '"httpx>=0.28.1",' }
+  b:
+    edits:
+      - file: pyproject.toml
+        replace: { from: '"httpx>=0.27.0",', to: '"httpx>=0.27.0,<0.28",' }
+expect:
+  clashes:
+    - { rule: R8, severity: warn, symbols: ["dep:pypi:httpx"], lanes: [a, b] }
+    - { rule: R4, severity: high, lanes: [a, b] }

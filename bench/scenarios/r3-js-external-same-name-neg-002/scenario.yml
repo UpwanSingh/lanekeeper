@@ -1,0 +1,41 @@
+id: r3-js-external-same-name-neg-002
+lang: js
+description: Lane a removes the in-house debounce; lane b adds a use of debounce imported from lodash-es (external). No clash.
+base:
+  files:
+    lib/timing.js: |
+      export function debounce(fn, ms) {
+        let timer;
+        return (...args) => {
+          clearTimeout(timer);
+          timer = setTimeout(() => fn(...args), ms);
+        };
+      }
+
+      export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+lanes:
+  a:
+    edits:
+      - file: lib/timing.js
+        replace:
+          from: |
+            export function debounce(fn, ms) {
+              let timer;
+              return (...args) => {
+                clearTimeout(timer);
+                timer = setTimeout(() => fn(...args), ms);
+              };
+            }
+
+          to: ""
+  b:
+    edits:
+      - file: lib/search.js
+        write: |
+          import { debounce } from "lodash-es";
+
+          export function bindSearch(input, onQuery) {
+            input.addEventListener("input", debounce((e) => onQuery(e.target.value), 250));
+          }
+expect:
+  clashes: []

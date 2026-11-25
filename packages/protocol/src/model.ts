@@ -1,4 +1,7 @@
 import { z } from "zod";
+import { RULE_NAMES, type RuleId } from "./names.ts";
+
+export { RULE_NAMES, type RuleId } from "./names.ts";
 
 export const AgentKindSchema = z.enum([
   "claude-code",
@@ -66,6 +69,8 @@ const HashesSchema = z.object({ signatureHash: z.string(), bodyHash: z.string() 
 export const AritySchema = z.object({
   min: z.number().int().min(0),
   max: z.number().int().min(0).nullable(),
+  /** Names accepted as keyword arguments (Python); null when `**kwargs` accepts any. Absent = unknown. */
+  keywords: z.array(z.string()).nullable().optional(),
 });
 export type Arity = z.infer<typeof AritySchema>;
 
@@ -122,6 +127,8 @@ export const ReferenceAddedSchema = z.object({
   confidence: z.number().min(0).max(1),
   /** Argument count when the reference is a call or `new` expression without spreads. */
   argCount: z.number().int().min(0).optional(),
+  /** Keyword argument names the call passes (Python). */
+  keywords: z.array(z.string()).optional(),
   /** How the name is used: call, new, type, jsx, decorator or identifier. */
   usage: z.enum(["call", "new", "type", "jsx", "decorator", "identifier"]).optional(),
   /** Rules silenced by a `lanekeeper-ignore` comment on this line ("*" = all rules). */
@@ -211,20 +218,6 @@ export const ClaimSchema = z.object({
 });
 export type Claim = z.infer<typeof ClaimSchema>;
 
-export const RULE_NAMES = {
-  R1: "SAME_SYMBOL",
-  R2: "SIGNATURE_BREAK",
-  R3: "REMOVED_DEPENDENCY",
-  R4: "TEXT_OVERLAP",
-  R5: "CLAIM_CONFLICT",
-  R6: "TYPE_SHAPE_CHANGE",
-  R7: "MIGRATION_COLLISION",
-  R8: "DEPENDENCY_DIVERGENCE",
-  R9: "ROUTE_OR_ENV_COLLISION",
-  R10: "COMBINED_FAILURE",
-} as const;
-
-export type RuleId = keyof typeof RULE_NAMES;
 export const RuleIdSchema = z.enum(Object.keys(RULE_NAMES) as [RuleId, ...RuleId[]]);
 
 export const SeveritySchema = z.enum(["info", "warn", "high"]);

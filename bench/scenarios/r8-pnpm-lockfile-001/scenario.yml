@@ -1,0 +1,100 @@
+id: r8-pnpm-lockfile-001
+lang: yaml
+description: Lane a adds cors, lane b adds vitest; both regenerate pnpm-lock.yaml in separate regions. One lockfile warn, no text conflict.
+base:
+  files:
+    package.json: |
+      {
+        "name": "notes-api",
+        "version": "1.0.0",
+        "private": true,
+        "scripts": {
+          "build": "tsc",
+          "test": "node --test"
+        },
+        "dependencies": {
+          "express": "^4.21.1"
+        },
+        "devDependencies": {
+          "typescript": "^5.6.3"
+        }
+      }
+    pnpm-lock.yaml: |
+      lockfileVersion: '9.0'
+
+      settings:
+        autoInstallPeers: true
+        excludeLinksFromLockfile: false
+
+      importers:
+
+        .:
+          dependencies:
+            express:
+              specifier: ^4.21.1
+              version: 4.21.1
+          devDependencies:
+            typescript:
+              specifier: ^5.6.3
+              version: 5.6.3
+
+      packages:
+
+        express@4.21.1:
+          resolution: {integrity: sha512-YSFlK1Ee0/GC8QaO91tHcDxJiE/X4FbpAyQWkxAvG6AXCuR4HAGSg1OVt8tC9QbRmEfwOhxbZz2D8E9hkZd8tQ==}
+          engines: {node: '>= 0.10.0'}
+
+        typescript@5.6.3:
+          resolution: {integrity: sha512-hjcS1mhfuyi4WW8IWtjP7brDrG2cuDZukyrYrSauoXGNgx0S7zceP07adYkJycEr56BOUTNPzbInooiN3fn1qw==}
+          engines: {node: '>=14.17'}
+          hasBin: true
+
+      snapshots:
+
+        express@4.21.1: {}
+
+        typescript@5.6.3: {}
+lanes:
+  a:
+    edits:
+      - file: package.json
+        replace: { from: "\"dependencies\": {\n", to: "\"dependencies\": {\n    \"cors\": \"^2.8.5\",\n" }
+      - file: pnpm-lock.yaml
+        replace:
+          {
+            from: "    dependencies:\n",
+            to: "    dependencies:\n      cors:\n        specifier: ^2.8.5\n        version: 2.8.5\n",
+          }
+      - file: pnpm-lock.yaml
+        replace:
+          {
+            from: "packages:\n\n",
+            to: "packages:\n\n  cors@2.8.5:\n    resolution: {integrity: sha512-KIHbLJqu73RGr/hnbrO9uBeixNGuvSQjul/jdFvS/KFSIH1hWVd1ng7zOHx+YrEfInLG7q4n6GHQ9cDtxv/P6g==}\n    engines: {node: '>= 0.10'}\n\n",
+          }
+      - file: pnpm-lock.yaml
+        replace: { from: "snapshots:\n\n", to: "snapshots:\n\n  cors@2.8.5: {}\n\n" }
+  b:
+    edits:
+      - file: package.json
+        replace:
+          {
+            from: "\"typescript\": \"^5.6.3\"\n",
+            to: "\"typescript\": \"^5.6.3\",\n    \"vitest\": \"^2.1.5\"\n",
+          }
+      - file: pnpm-lock.yaml
+        replace:
+          {
+            from: "        version: 5.6.3\n",
+            to: "        version: 5.6.3\n      vitest:\n        specifier: ^2.1.5\n        version: 2.1.5\n",
+          }
+      - file: pnpm-lock.yaml
+        replace:
+          {
+            from: "    hasBin: true\n",
+            to: "    hasBin: true\n\n  vitest@2.1.5:\n    resolution: {integrity: sha512-P4ljsdpuzRTPI/kbND2sDZ4VmieerR2c9szEZpjc+98Z9ebvnXmM5+0tHEKqYZumXqlvnmfWsjeFOjXVriDG7A==}\n    engines: {node: ^18.0.0 || >=20.0.0}\n    hasBin: true\n",
+          }
+      - file: pnpm-lock.yaml
+        append: "\n  vitest@2.1.5: {}\n"
+expect:
+  clashes:
+    - { rule: R8, severity: warn, lanes: [a, b] }

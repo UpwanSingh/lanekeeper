@@ -1,0 +1,38 @@
+id: ctl-js-same-file-different-functions-001
+lang: js
+description: Express handlers module; lane a hardens validation in createUser, lane b adds pagination to listUsers. Bodies only, far apart.
+base:
+  files:
+    src/handlers/users.js: |
+      const users = [];
+
+      export function listUsers(req, res) {
+        res.json(users);
+      }
+
+      export function getUser(req, res) {
+        const user = users.find((u) => u.id === req.params.id);
+        if (!user) return res.status(404).end();
+        res.json(user);
+      }
+
+      export function createUser(req, res) {
+        const user = { id: String(users.length + 1), name: req.body.name };
+        users.push(user);
+        res.status(201).json(user);
+      }
+lanes:
+  a:
+    edits:
+      - file: src/handlers/users.js
+        replace:
+          from: "  const user = { id: String(users.length + 1), name: req.body.name };"
+          to: "  if (typeof req.body.name !== \"string\" || req.body.name.trim() === \"\") {\n    return res.status(400).json({ error: \"name is required\" });\n  }\n  const user = { id: String(users.length + 1), name: req.body.name.trim() };"
+  b:
+    edits:
+      - file: src/handlers/users.js
+        replace:
+          from: "  res.json(users);"
+          to: "  const limit = Math.min(Number(req.query.limit ?? 20), 100);\n  const offset = Number(req.query.offset ?? 0);\n  res.json(users.slice(offset, offset + limit));"
+expect:
+  clashes: []

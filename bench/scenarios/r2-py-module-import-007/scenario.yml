@@ -1,0 +1,35 @@
+id: r2-py-module-import-007
+lang: py
+description: Lane a adds a required tz parameter to dates.parse_day; lane b imports the module (from app import dates) and calls dates.parse_day(s).
+base:
+  files:
+    app/__init__.py: ""
+    app/dates.py: |
+      from datetime import date, datetime
+
+
+      def parse_day(value: str) -> date:
+          return datetime.strptime(value, "%Y-%m-%d").date()
+lanes:
+  a:
+    edits:
+      - file: app/dates.py
+        replace:
+          from: |-
+            def parse_day(value: str) -> date:
+                return datetime.strptime(value, "%Y-%m-%d").date()
+          to: |-
+            def parse_day(value: str, tz) -> date:
+                return datetime.strptime(value, "%Y-%m-%d").replace(tzinfo=tz).date()
+  b:
+    edits:
+      - file: app/bookings.py
+        write: |
+          from app import dates
+
+
+          def booking_window(start: str, end: str) -> int:
+              return (dates.parse_day(end) - dates.parse_day(start)).days
+expect:
+  clashes:
+    - { rule: R2, severity: high, symbols: ["py:app/dates.py#parse_day"], lanes: [a, b] }

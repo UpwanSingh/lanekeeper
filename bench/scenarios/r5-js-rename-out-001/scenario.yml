@@ -1,0 +1,28 @@
+id: r5-js-rename-out-001
+lang: js
+description: Lane b moves a file out of the directory lane a exclusively claimed; renaming away from a claim still touches it.
+base:
+  files:
+    lib/legacy/format.js: |
+      export function money(cents) {
+        return `$${(cents / 100).toFixed(2)}`;
+      }
+    lib/legacy/dates.js: |
+      export function isoDay(date) {
+        return date.toISOString().slice(0, 10);
+      }
+lanes:
+  a:
+    claims:
+      - {
+          target: "lib/legacy/**",
+          intent: "Delete the legacy helpers after migrating callers",
+          mode: exclusive,
+        }
+  b:
+    edits:
+      - file: lib/legacy/format.js
+        rename: lib/format.js
+expect:
+  clashes:
+    - { rule: R5, severity: high, lanes: [a, b] }

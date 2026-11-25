@@ -1,4 +1,5 @@
 import {
+  type Arity,
   type Claim,
   type Clash,
   type ClashLocation,
@@ -161,8 +162,11 @@ function matchingRefs(change: SymbolChange, y: LaneChangeSet): ReferenceAdded[] 
   ];
 }
 
-function fits(arity: { min: number; max: number | null }, n: number): boolean {
-  return n >= arity.min && (arity.max === null || n <= arity.max);
+function fits(arity: Arity, n: number, keywords?: readonly string[]): boolean {
+  if (n < arity.min || (arity.max !== null && n > arity.max)) return false;
+  // A keyword the new signature no longer accepts breaks the call (Python), whatever the count.
+  const accepted = arity.keywords;
+  return !keywords || !accepted || keywords.every((k) => accepted.includes(k));
 }
 
 /** The new arity accepts every argument count the old one did, so existing-style uses keep working. */
@@ -237,7 +241,9 @@ function apiRules(x: LaneChangeSet, y: LaneChangeSet, ctx: Ctx): Draft[] {
       const compatible =
         after !== undefined &&
         refs.every((r) =>
-          r.argCount !== undefined ? fits(after, r.argCount) : before !== undefined && widens(before, after),
+          r.argCount !== undefined
+            ? fits(after, r.argCount, r.keywords)
+            : before !== undefined && widens(before, after),
         );
       const newSig = change.signatureText ? `: ${change.signatureText}` : "";
       out.push({

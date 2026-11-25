@@ -1,0 +1,40 @@
+id: r4-ts-same-line-001
+lang: ts
+description: Both lanes rewrite the same return line of applyDiscount differently; git cannot merge it and both lanes change the same function.
+base:
+  files:
+    src/pricing.ts: |
+      export interface LineItem {
+        sku: string;
+        unitPrice: number;
+        quantity: number;
+      }
+
+      export function subtotal(items: LineItem[]): number {
+        return items.reduce((sum, i) => sum + i.unitPrice * i.quantity, 0);
+      }
+
+      export function applyDiscount(total: number, percent: number): number {
+        return Math.round(total * (1 - percent / 100));
+      }
+
+      export function formatPrice(cents: number): string {
+        return `$${(cents / 100).toFixed(2)}`;
+      }
+lanes:
+  a:
+    edits:
+      - file: src/pricing.ts
+        replace:
+          from: "return Math.round(total * (1 - percent / 100));"
+          to: "return Math.max(0, Math.round(total * (1 - percent / 100)));"
+  b:
+    edits:
+      - file: src/pricing.ts
+        replace:
+          from: "return Math.round(total * (1 - percent / 100));"
+          to: "return Math.floor(total * (1 - Math.min(percent, 90) / 100));"
+expect:
+  clashes:
+    - { rule: R4, severity: high, lanes: [a, b] }
+    - { rule: R1, severity: warn, symbols: ["ts:src/pricing.ts#applyDiscount"], lanes: [a, b] }

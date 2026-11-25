@@ -1,0 +1,31 @@
+id: r1-ts-signature-vs-body-005
+lang: ts
+description: Lane a changes findActiveUsers' signature, lane b changes its body; only one side is a signature change, so warn.
+base:
+  files:
+    src/users.ts: |
+      export interface User { id: string; email: string; active: boolean }
+
+      export function findActiveUsers(users: User[]): User[] {
+        const result: User[] = [];
+        for (const u of users) {
+          if (u.active) result.push(u);
+        }
+        return result;
+      }
+lanes:
+  a:
+    edits:
+      - file: src/users.ts
+        replace:
+          from: "findActiveUsers(users: User[]): User[] {"
+          to: "findActiveUsers(users: readonly User[]): User[] {"
+  b:
+    edits:
+      - file: src/users.ts
+        replace:
+          from: "if (u.active) result.push(u);"
+          to: 'if (u.active && u.email !== "") result.push(u);'
+expect:
+  clashes:
+    - { rule: R1, severity: warn, symbols: ["ts:src/users.ts#findActiveUsers"], lanes: [a, b] }

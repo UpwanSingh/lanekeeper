@@ -630,3 +630,59 @@ describe("claimTargetsOverlap", () => {
     expect(claimTargetsOverlap(glob("x/**"), sym("garbage"))).toBe(false);
   });
 });
+
+describe("keyword arguments", () => {
+  const id = "py:app/sms.py#send_sms";
+  const change = (keywords: string[] | null | undefined) =>
+    sig("A", id, "s1", {
+      arityBefore: { min: 1, max: 2, keywords: ["phone_number", "body"] },
+      arityAfter: keywords === undefined ? { min: 1, max: 2 } : { min: 1, max: 2, keywords },
+    });
+  const call = (keywords?: string[]) =>
+    cs("B", {
+      referencesAdded: [
+        {
+          laneId: "B",
+          fromSymbolId: null,
+          file: "b.py",
+          line: 1,
+          targetName: "send_sms",
+          resolved: id,
+          confidence: 0.95,
+          argCount: 1,
+          ...(keywords ? { keywords } : {}),
+        },
+      ],
+    });
+
+  it("is high when a new call passes a keyword the new signature no longer accepts", () => {
+    expect(
+      detectClashes(
+        [cs("A", { symbolChanges: [change(["to", "body"])] }), call(["phone_number"])],
+        [],
+        cfg,
+      )[0]?.severity,
+    ).toBe("high");
+  });
+
+  it("stays warn when every keyword is still accepted, or the function takes **kwargs, or names are unknown", () => {
+    expect(
+      detectClashes(
+        [cs("A", { symbolChanges: [change(["phone_number", "body", "sender"])] }), call(["phone_number"])],
+        [],
+        cfg,
+      )[0]?.severity,
+    ).toBe("warn");
+    expect(
+      detectClashes([cs("A", { symbolChanges: [change(null)] }), call(["phone_number"])], [], cfg)[0]
+        ?.severity,
+    ).toBe("warn");
+    expect(
+      detectClashes([cs("A", { symbolChanges: [change(undefined)] }), call(["phone_number"])], [], cfg)[0]
+        ?.severity,
+    ).toBe("warn");
+    expect(
+      detectClashes([cs("A", { symbolChanges: [change(["to", "body"])] }), call()], [], cfg)[0]?.severity,
+    ).toBe("warn");
+  });
+});

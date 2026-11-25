@@ -1,0 +1,40 @@
+id: r9-monorepo-health-neg-001
+lang: ts
+description: Two services in apps/ each get GET /health; routes are scoped to their workspace package.
+base:
+  files:
+    apps/api/src/server.ts: |
+      import express from "express";
+
+      export const app = express();
+
+      app.get("/users", (_req, res) => {
+        res.json([]);
+      });
+    apps/worker/src/server.ts: |
+      import express from "express";
+
+      export const app = express();
+
+      app.post("/jobs", (_req, res) => {
+        res.status(202).end();
+      });
+lanes:
+  a:
+    edits:
+      - file: apps/api/src/server.ts
+        append: |
+
+          app.get("/health", (_req, res) => {
+            res.json({ ok: true, service: "api" });
+          });
+  b:
+    edits:
+      - file: apps/worker/src/server.ts
+        append: |
+
+          app.get("/health", (_req, res) => {
+            res.json({ ok: true, service: "worker" });
+          });
+expect:
+  clashes: []

@@ -1,0 +1,28 @@
+id: r5-tsx-symbol-soft-001
+lang: tsx
+description: Lane a softly claims the Avatar component; lane b changes Avatar's markup.
+base:
+  files:
+    src/components/Avatar.tsx: |
+      interface AvatarProps {
+        name: string;
+        src?: string;
+      }
+
+      export function Avatar({ name, src }: AvatarProps) {
+        if (!src) return <span className="avatar avatar-initials">{name.slice(0, 1)}</span>;
+        return <img className="avatar" src={src} alt={name} />;
+      }
+lanes:
+  a:
+    claims:
+      - { target: "src/components/Avatar.tsx#Avatar", intent: "Add lazy loading and fallbacks", mode: soft }
+  b:
+    edits:
+      - file: src/components/Avatar.tsx
+        replace:
+          from: '<img className="avatar" src={src} alt={name} />'
+          to: '<img className="avatar" src={src} alt={name} width={32} height={32} />'
+expect:
+  clashes:
+    - { rule: R5, severity: warn, symbols: ["tsx:src/components/Avatar.tsx#Avatar"], lanes: [a, b] }

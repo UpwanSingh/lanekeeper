@@ -1,0 +1,41 @@
+id: r3-tsx-removed-component-001
+lang: tsx
+description: Lane a deletes the LegacyBanner component; lane b renders <LegacyBanner /> in a new page.
+base:
+  files:
+    src/components/Banners.tsx: |
+      export function SaleBanner({ percent }: { percent: number }) {
+        return <div className="banner banner-sale">Everything {percent}% off this week</div>;
+      }
+
+      export function LegacyBanner() {
+        return <div className="banner banner-legacy">This site will move to a new address soon.</div>;
+      }
+lanes:
+  a:
+    edits:
+      - file: src/components/Banners.tsx
+        replace:
+          from: |
+
+            export function LegacyBanner() {
+              return <div className="banner banner-legacy">This site will move to a new address soon.</div>;
+            }
+          to: ""
+  b:
+    edits:
+      - file: src/pages/Home.tsx
+        write: |
+          import { LegacyBanner } from "../components/Banners";
+
+          export function Home() {
+            return (
+              <main>
+                <LegacyBanner />
+                <h1>Welcome back</h1>
+              </main>
+            );
+          }
+expect:
+  clashes:
+    - { rule: R3, severity: high, symbols: ["tsx:src/components/Banners.tsx#LegacyBanner"], lanes: [a, b] }

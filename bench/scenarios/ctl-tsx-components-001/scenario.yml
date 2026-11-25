@@ -1,0 +1,52 @@
+id: ctl-tsx-components-001
+lang: tsx
+description: Lane a restyles Header's markup (props unchanged); lane b adds a Footer component and renders it in App.
+base:
+  files:
+    src/components/Header.tsx: |
+      export interface HeaderProps {
+        title: string;
+      }
+
+      export function Header({ title }: HeaderProps) {
+        return <h1>{title}</h1>;
+      }
+    src/App.tsx: |
+      import { Header } from "./components/Header";
+
+      export function App() {
+        return (
+          <main>
+            <Header title="Orders" />
+            <p>Welcome back.</p>
+          </main>
+        );
+      }
+lanes:
+  a:
+    edits:
+      - file: src/components/Header.tsx
+        replace:
+          from: "  return <h1>{title}</h1>;"
+          to: "  return (\n    <header className=\"site-header\">\n      <h1>{title}</h1>\n    </header>\n  );"
+  b:
+    edits:
+      - file: src/components/Footer.tsx
+        write: |
+          export function Footer({ year }: { year: number }) {
+            return <footer>© {year} Acme</footer>;
+          }
+      - file: src/App.tsx
+        replace:
+          {
+            from: "import { Header } from \"./components/Header\";\n",
+            to: "import { Footer } from \"./components/Footer\";\nimport { Header } from \"./components/Header\";\n",
+          }
+      - file: src/App.tsx
+        replace:
+          {
+            from: "      <p>Welcome back.</p>\n",
+            to: "      <p>Welcome back.</p>\n      <Footer year={2026} />\n",
+          }
+expect:
+  clashes: []

@@ -1,0 +1,32 @@
+id: r2-js-required-param-001
+lang: js
+description: Lane a adds a required timeZone parameter to formatDay; lane b adds a new one-argument call via ES import.
+base:
+  files:
+    lib/dates.js: |
+      export function formatDay(date) {
+        return date.toISOString().slice(0, 10);
+      }
+lanes:
+  a:
+    edits:
+      - file: lib/dates.js
+        replace:
+          from: |-
+            formatDay(date) {
+              return date.toISOString().slice(0, 10);
+          to: |-
+            formatDay(date, timeZone) {
+              return new Intl.DateTimeFormat("en-CA", { timeZone }).format(date);
+  b:
+    edits:
+      - file: lib/report.js
+        write: |
+          import { formatDay } from "./dates.js";
+
+          export function reportRow(row) {
+            return `${formatDay(new Date(row.createdAt))},${row.total}`;
+          }
+expect:
+  clashes:
+    - { rule: R2, severity: high, symbols: ["js:lib/dates.js#formatDay"], lanes: [a, b] }

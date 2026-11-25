@@ -1,0 +1,28 @@
+id: r5-ts-new-file-in-glob-001
+lang: ts
+description: Lane b adds a brand-new file inside the directory lane a softly claimed; new files count as edits under the claim.
+base:
+  files:
+    src/payments/stripe.ts: |
+      export interface PaymentResult {
+        ok: boolean;
+        reference: string;
+      }
+
+      export async function payWithStripe(amountCents: number): Promise<PaymentResult> {
+        return { ok: amountCents > 0, reference: `pi_${amountCents}` };
+      }
+lanes:
+  a:
+    claims:
+      - { target: "src/payments/**", intent: "Introduce a provider interface for payments", mode: soft }
+  b:
+    edits:
+      - file: src/payments/paypal.ts
+        write: |
+          export async function payWithPaypal(amountCents: number): Promise<string> {
+            return `PAYID-${amountCents}`;
+          }
+expect:
+  clashes:
+    - { rule: R5, severity: warn, lanes: [a, b] }

@@ -1,0 +1,49 @@
+id: ctl-py-different-modules-001
+lang: py
+description: Lane a normalizes emails in users.py; lane b adds a shipping-cost helper to orders.py. Unrelated modules.
+base:
+  files:
+    app/__init__.py: ""
+    app/users.py: |
+      from dataclasses import dataclass
+
+
+      @dataclass
+      class User:
+          id: int
+          email: str
+
+
+      def make_user(user_id: int, email: str) -> User:
+          return User(id=user_id, email=email)
+    app/orders.py: |
+      from dataclasses import dataclass
+
+
+      @dataclass
+      class Order:
+          id: int
+          subtotal_cents: int
+
+
+      def order_total(order: Order) -> int:
+          return order.subtotal_cents
+lanes:
+  a:
+    edits:
+      - file: app/users.py
+        replace:
+          {
+            from: "return User(id=user_id, email=email)",
+            to: "return User(id=user_id, email=email.strip().lower())",
+          }
+  b:
+    edits:
+      - file: app/orders.py
+        append: |
+
+
+          def shipping_cents(order: Order) -> int:
+              return 0 if order.subtotal_cents >= 5000 else 599
+expect:
+  clashes: []

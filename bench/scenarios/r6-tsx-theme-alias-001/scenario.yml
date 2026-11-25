@@ -1,0 +1,40 @@
+id: r6-tsx-theme-alias-001
+lang: tsx
+description: Lane a adds "system" to the Theme alias; lane b adds a toggle that stores a Theme in state.
+base:
+  files:
+    src/theme.tsx: |
+      import { createContext, useContext } from "react";
+
+      export type Theme = "light" | "dark";
+
+      export const ThemeContext = createContext<Theme>("light");
+
+      export function useTheme(): Theme {
+        return useContext(ThemeContext);
+      }
+lanes:
+  a:
+    edits:
+      - file: src/theme.tsx
+        replace:
+          from: 'export type Theme = "light" | "dark";'
+          to: 'export type Theme = "light" | "dark" | "system";'
+  b:
+    edits:
+      - file: src/components/ThemeToggle.tsx
+        write: |
+          import { useState } from "react";
+          import type { Theme } from "../theme";
+
+          export function ThemeToggle({ initial }: { initial: Theme }) {
+            const [theme, setTheme] = useState<Theme>(initial);
+            return (
+              <button type="button" onClick={() => setTheme(theme === "light" ? "dark" : "light")}>
+                {theme}
+              </button>
+            );
+          }
+expect:
+  clashes:
+    - { rule: R6, severity: warn, symbols: ["tsx:src/theme.tsx#Theme"], lanes: [a, b] }

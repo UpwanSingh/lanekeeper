@@ -1,0 +1,43 @@
+id: r6-py-unrelated-neg-001
+lang: py
+description: Lane a reshapes Order; lane b only uses OrderLine, which is unchanged.
+base:
+  files:
+    app/__init__.py: ""
+    app/models.py: |
+      from dataclasses import dataclass, field
+      from decimal import Decimal
+
+
+      @dataclass
+      class OrderLine:
+          sku: str
+          quantity: int
+          unit_price: Decimal
+
+
+      @dataclass
+      class Order:
+          id: str
+          customer_id: str
+          lines: list[OrderLine] = field(default_factory=list)
+lanes:
+  a:
+    edits:
+      - file: app/models.py
+        replace:
+          from: "    customer_id: str\n    lines:"
+          to: "    customer_id: str\n    currency: str\n    lines:"
+  b:
+    edits:
+      - file: app/lines.py
+        write: |
+          from decimal import Decimal
+
+          from app.models import OrderLine
+
+
+          def line_total(line: OrderLine) -> Decimal:
+              return line.unit_price * line.quantity
+expect:
+  clashes: []

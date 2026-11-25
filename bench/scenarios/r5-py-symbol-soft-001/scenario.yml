@@ -1,0 +1,36 @@
+id: r5-py-symbol-soft-001
+lang: py
+description: Lane a softly claims Invoice.total; lane b changes that method's body.
+base:
+  files:
+    app/__init__.py: ""
+    app/billing.py: |
+      from dataclasses import dataclass, field
+      from decimal import Decimal
+
+
+      @dataclass
+      class Invoice:
+          number: str
+          lines: list[Decimal] = field(default_factory=list)
+          tax_rate: Decimal = Decimal("0.20")
+
+          def add_line(self, amount: Decimal) -> None:
+              self.lines.append(amount)
+
+          def total(self) -> Decimal:
+              net = sum(self.lines, Decimal("0"))
+              return net * (1 + self.tax_rate)
+lanes:
+  a:
+    claims:
+      - { target: "app/billing.py#Invoice.total", intent: "Round totals per line for VAT rules", mode: soft }
+  b:
+    edits:
+      - file: app/billing.py
+        replace:
+          from: "return net * (1 + self.tax_rate)"
+          to: 'return (net * (1 + self.tax_rate)).quantize(Decimal("0.01"))'
+expect:
+  clashes:
+    - { rule: R5, severity: warn, symbols: ["py:app/billing.py#Invoice.total"], lanes: [a, b] }

@@ -251,7 +251,10 @@ function paramSignature(params: Node | null, dropFirst: boolean): { parts: strin
   let afterStar = false;
   let variadic = false;
   let first = dropFirst;
-  const param = (required: boolean) => {
+  // Names callers may pass by keyword; positional-only ones (before `/`) are dropped, `**kwargs` accepts any.
+  let keywords: string[] | null = [];
+  const param = (required: boolean, name: string) => {
+    keywords?.push(name);
     if (afterStar) {
       keywordOnly++;
       if (required) keywordRequired++;
@@ -277,6 +280,7 @@ function paramSignature(params: Node | null, dropFirst: boolean): { parts: strin
     switch (inner?.type) {
       case "positional_separator":
         parts.push("/");
+        if (keywords) keywords = [];
         break;
       case "keyword_separator":
         parts.push("*");
@@ -289,23 +293,28 @@ function paramSignature(params: Node | null, dropFirst: boolean): { parts: strin
         );
         variadic = true;
         if (inner.type === "list_splat_pattern") afterStar = true;
+        else keywords = null;
         break;
       case "default_parameter":
       case "typed_default_parameter":
         parts.push(
           `${inner.childForFieldName("name")?.text ?? ""}:${pyText(inner.childForFieldName("type"))}=`,
         );
-        param(false);
+        param(false, inner.childForFieldName("name")?.text ?? "");
         break;
       case "identifier":
         parts.push(`${inner.text}${type}`);
-        param(true);
+        param(true, inner.text);
         break;
     }
   }
   return {
     parts,
-    arity: { min: positionalMin + keywordRequired, max: variadic ? null : positional + keywordOnly },
+    arity: {
+      min: positionalMin + keywordRequired,
+      max: variadic ? null : positional + keywordOnly,
+      keywords,
+    },
   };
 }
 
@@ -401,6 +410,13 @@ function calleeOf(node: Node | null): { name: string; qualifier?: string } | nul
     return obj?.type === "identifier" ? { name: attr.text, qualifier: obj.text } : { name: attr.text };
   }
   return null;
+}
+
+function keywordNames(call: Node): string[] {
+  const args = call.childForFieldName("arguments");
+  return (args?.namedChildren ?? []).flatMap((a) =>
+    a?.type === "keyword_argument" ? [a.childForFieldName("name")?.text ?? ""] : [],
+  );
 }
 
 function argCount(call: Node): number | undefined {
@@ -535,6 +551,8 @@ function collectRefs(ctx: Ctx, root: Node): void {
               if (callee.qualifier) r.qualifier = callee.qualifier;
               const n = argCount(node);
               if (n !== undefined) r.argCount = n;
+              const kw = keywordNames(node);
+              if (kw.length) r.keywords = kw;
               push(r);
             }
             break;

@@ -1,0 +1,31 @@
+id: r5-py-prefix-dir-neg-001
+lang: py
+description: Lane a claims app/auth/**; lane b edits app/authz/policy.py, a sibling directory that only shares a name prefix.
+base:
+  files:
+    app/__init__.py: ""
+    app/auth/__init__.py: ""
+    app/auth/login.py: |
+      def normalize_username(name: str) -> str:
+          return name.strip().lower()
+    app/authz/__init__.py: ""
+    app/authz/policy.py: |
+      ADMIN_ACTIONS = {"delete_user", "export_data"}
+
+
+      def allowed(role: str, action: str) -> bool:
+          if role == "admin":
+              return True
+          return action not in ADMIN_ACTIONS
+lanes:
+  a:
+    claims:
+      - { target: "app/auth/**", intent: "Add SSO login", mode: exclusive }
+  b:
+    edits:
+      - file: app/authz/policy.py
+        replace:
+          from: 'ADMIN_ACTIONS = {"delete_user", "export_data"}'
+          to: 'ADMIN_ACTIONS = {"delete_user", "export_data", "rotate_keys"}'
+expect:
+  clashes: []

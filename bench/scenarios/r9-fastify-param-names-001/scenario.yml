@@ -1,0 +1,37 @@
+id: r9-fastify-param-names-001
+lang: ts
+description: Fastify plugins from both lanes add GET /items/:id and GET /items/:itemId; parameter names differ but the route is the same.
+base:
+  files:
+    src/server.ts: |
+      import Fastify from "fastify";
+
+      export const fastify = Fastify({ logger: true });
+
+      fastify.get("/ping", async () => ({ pong: true }));
+lanes:
+  a:
+    edits:
+      - file: src/routes/items.ts
+        write: |
+          import type { FastifyInstance } from "fastify";
+
+          export async function itemRoutes(fastify: FastifyInstance): Promise<void> {
+            fastify.get<{ Params: { id: string } }>("/items/:id", async (req) => {
+              return { id: req.params.id };
+            });
+          }
+  b:
+    edits:
+      - file: src/routes/inventory.ts
+        write: |
+          import type { FastifyInstance } from "fastify";
+
+          export async function inventoryRoutes(fastify: FastifyInstance): Promise<void> {
+            fastify.get<{ Params: { itemId: string } }>("/items/:itemId", async (req) => {
+              return { itemId: req.params.itemId, inStock: true };
+            });
+          }
+expect:
+  clashes:
+    - { rule: R9, severity: warn, lanes: [a, b] }

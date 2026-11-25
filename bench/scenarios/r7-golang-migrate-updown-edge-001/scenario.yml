@@ -1,0 +1,36 @@
+id: r7-golang-migrate-updown-edge-001
+lang: sql
+description: golang-migrate up/down pairs; both lanes add a 000002 pair in one directory. One collision, not four.
+base:
+  files:
+    migrations/000001_create_users.up.sql: |
+      CREATE TABLE users (
+        id bigserial PRIMARY KEY,
+        email text NOT NULL
+      );
+    migrations/000001_create_users.down.sql: |
+      DROP TABLE users;
+lanes:
+  a:
+    edits:
+      - file: migrations/000002_add_users_email_index.up.sql
+        write: |
+          CREATE UNIQUE INDEX users_email_idx ON users (email);
+      - file: migrations/000002_add_users_email_index.down.sql
+        write: |
+          DROP INDEX users_email_idx;
+  b:
+    edits:
+      - file: migrations/000002_create_sessions.up.sql
+        write: |
+          CREATE TABLE sessions (
+            id text PRIMARY KEY,
+            user_id bigint NOT NULL REFERENCES users(id),
+            expires_at timestamptz NOT NULL
+          );
+      - file: migrations/000002_create_sessions.down.sql
+        write: |
+          DROP TABLE sessions;
+expect:
+  clashes:
+    - { rule: R7, severity: high, symbols: ["migration:migrations#000002"], lanes: [a, b] }

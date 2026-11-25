@@ -1,0 +1,36 @@
+id: r2-ts-barrel-007
+lang: ts
+description: createSession gains a required ttl parameter in lane a; lane b imports it through the auth barrel (export *) and calls it the old way.
+base:
+  files:
+    src/auth/session.ts: |
+      import { randomUUID } from "node:crypto";
+
+      export function createSession(userId: string): string {
+        return `${userId}.${randomUUID()}`;
+      }
+    src/auth/index.ts: |
+      export * from "./session";
+lanes:
+  a:
+    edits:
+      - file: src/auth/session.ts
+        replace:
+          from: |-
+            createSession(userId: string): string {
+              return `${userId}.${randomUUID()}`;
+          to: |-
+            createSession(userId: string, ttlSeconds: number): string {
+              return `${userId}.${randomUUID()}.${Date.now() + ttlSeconds * 1000}`;
+  b:
+    edits:
+      - file: src/api/login.ts
+        write: |
+          import { createSession } from "../auth";
+
+          export function handleLogin(user: { id: string }) {
+            return { token: createSession(user.id) };
+          }
+expect:
+  clashes:
+    - { rule: R2, severity: high, symbols: ["ts:src/auth/session.ts#createSession"], lanes: [a, b] }

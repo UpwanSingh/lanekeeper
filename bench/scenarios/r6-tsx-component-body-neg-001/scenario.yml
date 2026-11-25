@@ -1,0 +1,42 @@
+id: r6-tsx-component-body-neg-001
+lang: tsx
+description: Lane a only restyles Button's markup (props unchanged); lane b starts rendering <Button>.
+base:
+  files:
+    src/components/Button.tsx: |
+      export interface ButtonProps {
+        label: string;
+        onClick: () => void;
+        disabled?: boolean;
+      }
+
+      export function Button({ label, onClick, disabled }: ButtonProps) {
+        return (
+          <button type="button" onClick={onClick} disabled={disabled}>
+            {label}
+          </button>
+        );
+      }
+lanes:
+  a:
+    edits:
+      - file: src/components/Button.tsx
+        replace:
+          from: '<button type="button" onClick={onClick} disabled={disabled}>'
+          to: '<button type="button" className="btn" onClick={onClick} disabled={disabled}>'
+  b:
+    edits:
+      - file: src/components/DeleteDialog.tsx
+        write: |
+          import { Button } from "./Button";
+
+          export function DeleteDialog({ onConfirm }: { onConfirm: () => void }) {
+            return (
+              <div role="dialog">
+                <p>Delete this project?</p>
+                <Button label="Delete" onClick={onConfirm} />
+              </div>
+            );
+          }
+expect:
+  clashes: []

@@ -1,0 +1,32 @@
+id: r3-ts-uses-new-name-neg-003
+lang: ts
+description: Lane a renames getUser to fetchUser; lane b (coordinated) already writes its new code against fetchUser. No clash.
+base:
+  files:
+    src/users.ts: |
+      export interface User { id: string; email: string }
+
+      export async function getUser(id: string): Promise<User> {
+        const res = await fetch(`/api/users/${encodeURIComponent(id)}`);
+        if (!res.ok) throw new Error(`user ${id}: ${res.status}`);
+        return (await res.json()) as User;
+      }
+lanes:
+  a:
+    edits:
+      - file: src/users.ts
+        replace:
+          from: "export async function getUser("
+          to: "export async function fetchUser("
+  b:
+    edits:
+      - file: src/admin.ts
+        write: |
+          import { fetchUser } from "./users";
+
+          export async function impersonate(id: string) {
+            const user = await fetchUser(id);
+            return { as: user.id, email: user.email };
+          }
+expect:
+  clashes: []

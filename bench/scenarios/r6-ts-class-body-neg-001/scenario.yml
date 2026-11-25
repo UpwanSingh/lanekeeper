@@ -1,0 +1,41 @@
+id: r6-ts-class-body-neg-001
+lang: ts
+description: Lane a only changes a method body of TtlCache (no shape change); lane b starts constructing TtlCache.
+base:
+  files:
+    src/cache.ts: |
+      export class TtlCache<V> {
+        private entries = new Map<string, { value: V; expires: number }>();
+
+        constructor(private readonly ttlMs: number) {}
+
+        get(key: string): V | undefined {
+          const hit = this.entries.get(key);
+          if (!hit || hit.expires < Date.now()) return undefined;
+          return hit.value;
+        }
+
+        set(key: string, value: V): void {
+          this.entries.set(key, { value, expires: Date.now() + this.ttlMs });
+        }
+      }
+lanes:
+  a:
+    edits:
+      - file: src/cache.ts
+        replace:
+          from: "    if (!hit || hit.expires < Date.now()) return undefined;"
+          to: "    if (!hit) return undefined;\n    if (hit.expires < Date.now()) {\n      this.entries.delete(key);\n      return undefined;\n    }"
+  b:
+    edits:
+      - file: src/prices.ts
+        write: |
+          import { TtlCache } from "./cache";
+
+          const prices = new TtlCache<number>(60_000);
+
+          export function cachedPrice(sku: string): number | undefined {
+            return prices.get(sku);
+          }
+expect:
+  clashes: []

@@ -1,0 +1,33 @@
+id: r6-py-namedtuple-hint-001
+lang: py
+description: Lane a changes the annotated type of a NamedTuple field; lane b adds a function annotated with that class.
+base:
+  files:
+    app/__init__.py: ""
+    app/metrics.py: |
+      from typing import NamedTuple
+
+
+      class Sample(NamedTuple):
+          name: str
+          value: int
+          unit: str = ""
+lanes:
+  a:
+    edits:
+      - file: app/metrics.py
+        replace:
+          from: "    value: int\n"
+          to: "    value: float\n"
+  b:
+    edits:
+      - file: app/statsd.py
+        write: |
+          from app.metrics import Sample
+
+
+          def to_line(sample: Sample) -> str:
+              return f"{sample.name}:{sample.value}|g"
+expect:
+  clashes:
+    - { rule: R6, severity: warn, symbols: ["py:app/metrics.py#Sample"], lanes: [a, b] }

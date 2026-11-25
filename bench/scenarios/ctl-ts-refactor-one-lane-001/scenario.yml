@@ -1,0 +1,68 @@
+id: ctl-ts-refactor-one-lane-001
+lang: ts
+description: Lane a renames a private helper and its call sites inside cart.ts; lane b adds a wishlist module that never touches the helper.
+base:
+  files:
+    src/cart.ts: |
+      export interface CartLine {
+        sku: string;
+        unitCents: number;
+        quantity: number;
+      }
+
+      function lineTotal(line: CartLine): number {
+        return line.unitCents * line.quantity;
+      }
+
+      export function cartSubtotal(lines: CartLine[]): number {
+        return lines.reduce((sum, l) => sum + lineTotal(l), 0);
+      }
+
+      export function mostExpensive(lines: CartLine[]): CartLine | undefined {
+        return [...lines].sort((a, b) => lineTotal(b) - lineTotal(a))[0];
+      }
+    src/catalog.ts: |
+      export interface Product {
+        sku: string;
+        name: string;
+      }
+
+      export function findProduct(products: Product[], sku: string): Product | undefined {
+        return products.find((p) => p.sku === sku);
+      }
+lanes:
+  a:
+    edits:
+      - file: src/cart.ts
+        write: |
+          export interface CartLine {
+            sku: string;
+            unitCents: number;
+            quantity: number;
+          }
+
+          function extendedPrice(line: CartLine): number {
+            return line.unitCents * line.quantity;
+          }
+
+          export function cartSubtotal(lines: CartLine[]): number {
+            return lines.reduce((sum, l) => sum + extendedPrice(l), 0);
+          }
+
+          export function mostExpensive(lines: CartLine[]): CartLine | undefined {
+            return [...lines].sort((a, b) => extendedPrice(b) - extendedPrice(a))[0];
+          }
+  b:
+    edits:
+      - file: src/wishlist.ts
+        write: |
+          import { findProduct, type Product } from "./catalog";
+
+          export function wishlistNames(products: Product[], skus: string[]): string[] {
+            return skus.flatMap((sku) => {
+              const p = findProduct(products, sku);
+              return p ? [p.name] : [];
+            });
+          }
+expect:
+  clashes: []

@@ -1,0 +1,42 @@
+id: r6-py-dataclass-field-001
+lang: py
+description: Lane a adds a required currency field to the Order dataclass; lane b starts constructing Order.
+base:
+  files:
+    app/__init__.py: ""
+    app/models.py: |
+      from dataclasses import dataclass, field
+      from decimal import Decimal
+
+
+      @dataclass
+      class OrderLine:
+          sku: str
+          quantity: int
+          unit_price: Decimal
+
+
+      @dataclass
+      class Order:
+          id: str
+          customer_id: str
+          lines: list[OrderLine] = field(default_factory=list)
+lanes:
+  a:
+    edits:
+      - file: app/models.py
+        replace:
+          from: "    customer_id: str\n    lines:"
+          to: "    customer_id: str\n    currency: str\n    lines:"
+  b:
+    edits:
+      - file: app/checkout.py
+        write: |
+          from app.models import Order
+
+
+          def start_order(order_id: str, customer_id: str) -> Order:
+              return Order(id=order_id, customer_id=customer_id)
+expect:
+  clashes:
+    - { rule: R6, severity: warn, symbols: ["py:app/models.py#Order"], lanes: [a, b] }

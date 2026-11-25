@@ -1,0 +1,41 @@
+id: r6-js-method-body-neg-001
+lang: js
+description: Lane a adds validation inside JobQueue.push (body only); lane b adds an instanceof check against JobQueue.
+base:
+  files:
+    src/queue.js: |
+      export class JobQueue {
+        constructor(concurrency = 2) {
+          this.concurrency = concurrency;
+          this.pending = [];
+        }
+
+        push(job) {
+          this.pending.push(job);
+          return this.pending.length;
+        }
+
+        drain() {
+          const jobs = this.pending;
+          this.pending = [];
+          return jobs;
+        }
+      }
+lanes:
+  a:
+    edits:
+      - file: src/queue.js
+        replace:
+          from: "    this.pending.push(job);"
+          to: "    if (typeof job !== \"function\") throw new TypeError(\"job must be a function\");\n    this.pending.push(job);"
+  b:
+    edits:
+      - file: src/worker.js
+        write: |
+          import { JobQueue } from "./queue.js";
+
+          export function isQueue(value) {
+            return value instanceof JobQueue;
+          }
+expect:
+  clashes: []

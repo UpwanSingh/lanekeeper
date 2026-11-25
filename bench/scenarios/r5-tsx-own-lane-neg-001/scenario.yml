@@ -1,0 +1,36 @@
+id: r5-tsx-own-lane-neg-001
+lang: tsx
+description: Lane a edits inside its own claim; lane b edits a component outside it. A lane never clashes with its own claim.
+base:
+  files:
+    src/components/nav/NavBar.tsx: |
+      export function NavBar({ links }: { links: { href: string; label: string }[] }) {
+        return (
+          <nav>
+            {links.map((l) => (
+              <a key={l.href} href={l.href}>{l.label}</a>
+            ))}
+          </nav>
+        );
+      }
+    src/components/Footer.tsx: |
+      export function Footer({ year }: { year: number }) {
+        return <footer>© {year} Acme Inc.</footer>;
+      }
+lanes:
+  a:
+    claims:
+      - { target: "src/components/nav/**", intent: "Add a mobile nav drawer", mode: soft }
+    edits:
+      - file: src/components/nav/NavBar.tsx
+        replace:
+          from: "<nav>"
+          to: '<nav aria-label="Main">'
+  b:
+    edits:
+      - file: src/components/Footer.tsx
+        replace:
+          from: "© {year} Acme Inc."
+          to: "© {year} Acme Inc. All rights reserved."
+expect:
+  clashes: []

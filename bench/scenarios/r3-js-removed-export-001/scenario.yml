@@ -1,0 +1,36 @@
+id: r3-js-removed-export-001
+lang: js
+description: Lane a removes titleCase from lib/strings.js; lane b adds an ES import and call of it.
+base:
+  files:
+    lib/strings.js: |
+      export function slugify(s) {
+        return s.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-");
+      }
+
+      export function titleCase(s) {
+        return s.replace(/\b\w/g, (c) => c.toUpperCase());
+      }
+lanes:
+  a:
+    edits:
+      - file: lib/strings.js
+        replace:
+          from: |
+
+            export function titleCase(s) {
+              return s.replace(/\b\w/g, (c) => c.toUpperCase());
+            }
+          to: ""
+  b:
+    edits:
+      - file: lib/products.js
+        write: |
+          import { slugify, titleCase } from "./strings.js";
+
+          export function productMeta(name) {
+            return { title: titleCase(name), slug: slugify(name) };
+          }
+expect:
+  clashes:
+    - { rule: R3, severity: high, symbols: ["js:lib/strings.js#titleCase"], lanes: [a, b] }

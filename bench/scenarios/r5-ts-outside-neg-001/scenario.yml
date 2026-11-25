@@ -1,0 +1,25 @@
+id: r5-ts-outside-neg-001
+lang: ts
+description: Lane a exclusively claims src/auth/**; lane b only edits src/profile, outside the claim.
+base:
+  files:
+    src/auth/password.ts: |
+      export function isStrong(password: string): boolean {
+        return password.length >= 12 && /[0-9]/.test(password);
+      }
+    src/profile/avatar.ts: |
+      export function avatarUrl(userId: string, size = 64): string {
+        return `/avatars/${userId}.png?s=${size}`;
+      }
+lanes:
+  a:
+    claims:
+      - { target: "src/auth/**", intent: "Switch password hashing to argon2", mode: exclusive }
+  b:
+    edits:
+      - file: src/profile/avatar.ts
+        replace:
+          from: "size = 64"
+          to: "size = 128"
+expect:
+  clashes: []

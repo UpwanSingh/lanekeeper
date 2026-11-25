@@ -1,0 +1,37 @@
+id: r9-hono-diff-method-neg-001
+lang: ts
+description: Hono app; lane a adds PATCH /orders/:id, lane b adds DELETE /orders/:id. Same path, different methods.
+base:
+  files:
+    src/index.ts: |
+      import { Hono } from "hono";
+
+      const app = new Hono();
+
+      app.get("/orders/:id", (c) => c.json({ id: c.req.param("id") }));
+
+      export default app;
+lanes:
+  a:
+    edits:
+      - file: src/routes/update-order.ts
+        write: |
+          import type { Hono } from "hono";
+
+          export function mountOrderUpdates(app: Hono): void {
+            app.patch("/orders/:id", async (c) => {
+              const body = await c.req.json();
+              return c.json({ id: c.req.param("id"), ...body });
+            });
+          }
+  b:
+    edits:
+      - file: src/routes/cancel-order.ts
+        write: |
+          import type { Hono } from "hono";
+
+          export function mountOrderCancellation(app: Hono): void {
+            app.delete("/orders/:id", (c) => c.body(null, 204));
+          }
+expect:
+  clashes: []

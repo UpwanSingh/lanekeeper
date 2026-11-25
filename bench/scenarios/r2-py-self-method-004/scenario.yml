@@ -1,0 +1,47 @@
+id: r2-py-self-method-004
+lang: py
+description: Lane a adds a required salt parameter to AuthService._hash; lane b adds a new method calling self._hash(new_password) the old way.
+base:
+  files:
+    app/__init__.py: ""
+    app/auth.py: |
+      import hashlib
+
+
+      class AuthService:
+          def __init__(self, users):
+              self.users = users
+
+          def _hash(self, password: str) -> str:
+              return hashlib.sha256(password.encode()).hexdigest()
+
+          def login(self, email: str, password: str) -> bool:
+              user = self.users.get(email)
+              return user is not None and user["hash"] == self._hash(password)
+
+          def logout(self, email: str) -> None:
+              self.users.pop(email, None)
+lanes:
+  a:
+    edits:
+      - file: app/auth.py
+        replace:
+          from: |-
+            def _hash(self, password: str) -> str:
+                    return hashlib.sha256(password.encode()).hexdigest()
+          to: |-
+            def _hash(self, password: str, salt: str) -> str:
+                    return hashlib.sha256((salt + password).encode()).hexdigest()
+      - file: app/auth.py
+        replace:
+          from: "self._hash(password)"
+          to: 'self._hash(password, user["salt"])'
+  b:
+    edits:
+      - file: app/auth.py
+        replace:
+          from: "        self.users.pop(email, None)\n"
+          to: "        self.users.pop(email, None)\n\n    def change_password(self, email: str, new_password: str) -> None:\n        self.users[email][\"hash\"] = self._hash(new_password)\n"
+expect:
+  clashes:
+    - { rule: R2, severity: high, symbols: ["py:app/auth.py#AuthService._hash"], lanes: [a, b] }

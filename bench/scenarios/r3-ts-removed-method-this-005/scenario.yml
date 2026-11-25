@@ -1,0 +1,55 @@
+id: r3-ts-removed-method-this-005
+lang: ts
+description: Lane a deletes SessionStore.legacyExpire; lane b adds a new method that calls this.legacyExpire().
+base:
+  files:
+    src/session.ts: |
+      export class SessionStore {
+        private sessions = new Map<string, number>();
+
+        get(id: string): number | undefined {
+          return this.sessions.get(id);
+        }
+
+        legacyExpire(id: string): void {
+          this.sessions.delete(id);
+        }
+
+        touch(id: string): void {
+          this.sessions.set(id, Date.now());
+        }
+
+        size(): number {
+          return this.sessions.size;
+        }
+      }
+lanes:
+  a:
+    edits:
+      - file: src/session.ts
+        replace:
+          from: |2
+              legacyExpire(id: string): void {
+                this.sessions.delete(id);
+              }
+
+          to: ""
+  b:
+    edits:
+      - file: src/session.ts
+        replace:
+          from: |2
+              size(): number {
+                return this.sessions.size;
+              }
+          to: |2
+              size(): number {
+                return this.sessions.size;
+              }
+
+              purge(ids: string[]): void {
+                for (const id of ids) this.legacyExpire(id);
+              }
+expect:
+  clashes:
+    - { rule: R3, severity: high, symbols: ["ts:src/session.ts#SessionStore.legacyExpire"], lanes: [a, b] }

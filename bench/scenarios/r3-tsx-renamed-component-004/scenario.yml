@@ -1,0 +1,55 @@
+id: r3-tsx-renamed-component-004
+lang: tsx
+description: Lane a renames UserCard to MemberCard (same body, caller updated); lane b renders <UserCard /> in a new component.
+base:
+  files:
+    src/components/UserCard.tsx: |
+      export interface Member { name: string; email: string; joinedAt: string }
+
+      export function UserCard({ member }: { member: Member }) {
+        return (
+          <article className="user-card">
+            <h3>{member.name}</h3>
+            <a href={`mailto:${member.email}`}>{member.email}</a>
+            <small>Member since {member.joinedAt}</small>
+          </article>
+        );
+      }
+    src/pages/Team.tsx: |
+      import { type Member, UserCard } from "../components/UserCard";
+
+      export function Team({ members }: { members: Member[] }) {
+        return <div>{members.map((m) => <UserCard key={m.email} member={m} />)}</div>;
+      }
+lanes:
+  a:
+    edits:
+      - file: src/components/UserCard.tsx
+        replace:
+          from: "export function UserCard("
+          to: "export function MemberCard("
+      - file: src/pages/Team.tsx
+        replace:
+          from: "import { type Member, UserCard }"
+          to: "import { type Member, MemberCard }"
+      - file: src/pages/Team.tsx
+        replace:
+          from: "<UserCard key"
+          to: "<MemberCard key"
+  b:
+    edits:
+      - file: src/pages/Owner.tsx
+        write: |
+          import { type Member, UserCard } from "../components/UserCard";
+
+          export function Owner({ owner }: { owner: Member }) {
+            return (
+              <section>
+                <h2>Workspace owner</h2>
+                <UserCard member={owner} />
+              </section>
+            );
+          }
+expect:
+  clashes:
+    - { rule: R3, severity: high, symbols: ["tsx:src/components/UserCard.tsx#UserCard"], lanes: [a, b] }

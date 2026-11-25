@@ -1,0 +1,32 @@
+id: r1-ts-both-signature-004
+lang: ts
+description: Both lanes change issueInvoice's signature differently, on separate lines of a multi-line parameter list.
+base:
+  files:
+    src/billing.ts: |
+      export interface Invoice { id: string; total: number }
+
+      export function issueInvoice(
+        customerId: string,
+        amount: number,
+        currency: string,
+        dueDays: number,
+      ): Invoice {
+        return { id: `${customerId}-${currency}-${dueDays}`, total: amount };
+      }
+lanes:
+  a:
+    edits:
+      - file: src/billing.ts
+        replace:
+          from: "  customerId: string,"
+          to: "  customerId: number,"
+  b:
+    edits:
+      - file: src/billing.ts
+        replace:
+          from: "  dueDays: number,"
+          to: "  dueDays?: number,"
+expect:
+  clashes:
+    - { rule: R1, severity: high, symbols: ["ts:src/billing.ts#issueInvoice"], lanes: [a, b] }

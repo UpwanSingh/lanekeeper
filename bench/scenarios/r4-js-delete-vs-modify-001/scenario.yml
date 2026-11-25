@@ -1,0 +1,30 @@
+id: r4-js-delete-vs-modify-001
+lang: js
+description: Lane a deletes the legacy CSV module while lane b modifies it (modify/delete conflict).
+base:
+  files:
+    src/legacy/csv.js: |
+      export function toCsvRow(values) {
+        return values.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",");
+      }
+
+      export function toCsv(rows) {
+        const lines = rows.map(toCsvRow);
+        return lines.join("\n");
+      }
+    src/index.js: |
+      export const VERSION = "2.4.0";
+lanes:
+  a:
+    edits:
+      - file: src/legacy/csv.js
+        delete: true
+  b:
+    edits:
+      - file: src/legacy/csv.js
+        replace:
+          from: 'return lines.join("\n");'
+          to: 'return lines.join("\r\n") + "\r\n";'
+expect:
+  clashes:
+    - { rule: R4, severity: high, lanes: [a, b] }

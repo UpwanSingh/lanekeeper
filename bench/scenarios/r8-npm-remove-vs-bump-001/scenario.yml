@@ -1,0 +1,39 @@
+id: r8-npm-remove-vs-bump-001
+lang: json
+description: Lane a drops moment, lane b bumps it; a dependency divergence plus a modify/delete conflict on that line.
+base:
+  files:
+    package.json: |
+      {
+        "name": "storefront-api",
+        "version": "1.4.0",
+        "private": true,
+        "type": "module",
+        "scripts": {
+          "build": "tsc -p .",
+          "start": "node dist/server.js"
+        },
+        "dependencies": {
+          "express": "^4.21.1",
+          "helmet": "^8.0.0",
+          "moment": "^2.29.4",
+          "pino": "^9.5.0",
+          "zod": "^3.23.8"
+        },
+        "devDependencies": {
+          "typescript": "^5.6.3"
+        }
+      }
+lanes:
+  a:
+    edits:
+      - file: package.json
+        replace: { from: "    \"moment\": \"^2.29.4\",\n", to: "" }
+  b:
+    edits:
+      - file: package.json
+        replace: { from: '"moment": "^2.29.4"', to: '"moment": "^2.30.1"' }
+expect:
+  clashes:
+    - { rule: R8, severity: warn, symbols: ["dep:npm:moment"], lanes: [a, b] }
+    - { rule: R4, severity: high, lanes: [a, b] }
