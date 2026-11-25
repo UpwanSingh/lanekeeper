@@ -1,0 +1,34 @@
+{
+  "name": "@lanekeeper/analysis",
+  "version": "0.0.0",
+  "description": "Git layer, tree-sitter parsing, symbol extraction and change model (Node/Bun)",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./git": {
+      "types": "./dist/git/index.d.ts",
+      "import": "./dist/git/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@lanekeeper/protocol": "workspace:*"
+  },
+  "devDependencies": {
+    "@lanekeeper/testkit": "workspace:*",
+    "@types/node": "catalog:",
+    "tsup": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

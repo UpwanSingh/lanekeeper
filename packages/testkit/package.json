@@ -1,0 +1,17 @@
+{
+  "name": "@lanekeeper/testkit",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Test helpers: programmatic git fixture repos with worktrees (used by analysis, bench, e2e)",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  }
+}

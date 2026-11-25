@@ -7,7 +7,7 @@ Read this first every session. Source of truth: `docs/plan/PLAN.md`. UI rules: `
 | #   | Milestone                         | Status      | Evidence |
 | --- | --------------------------------- | ----------- | -------- |
 | M0  | Foundation                        | done        | `pnpm check` green locally: Biome clean, tsc clean, 23 protocol tests pass. CI matrix workflow written (3 OSes); macOS/Windows legs unverified until CI runs. |
-| M1  | Git layer                         | todo        |          |
+| M1  | Git layer                         | done        | `packages/analysis/src/git`: 21 tests (worktrees incl. detached/locked, spaces/unicode paths, staged+unstaged+untracked+renames+deletes, submodules ignored, hunks, snapshot via temp index leaves index/stash/refs byte-identical, merge-tree clean+conflict, uncommitted lanes via snapshots, timeout). Fixture builder in `packages/testkit` (re-exported from `e2e/fixtures/make-repo.ts`). |
 | M2  | Parsing                           | todo        |          |
 | M3  | Change model + rules              | todo        |          |
 | M4  | Store + daemon + CLI (v0.1)       | todo        |          |
@@ -37,6 +37,10 @@ Read this first every session. Source of truth: `docs/plan/PLAN.md`. UI rules: `
 - None blocking. Human-only setup items go to `SETUP.md` as they arise (PLAN.md §34).
 
 ## Decisions
+
+- Git layer shells out to `git` only (no libgit2); every call sets `core.quotepath=off`, `LC_ALL=C`, `GIT_OPTIONAL_LOCKS=0`, has a hard timeout, and raises `GitError` with exit code + stderr.
+- Worktree snapshots use a temporary `GIT_INDEX_FILE` (`read-tree HEAD` → `add -A` → `write-tree` → `commit-tree`), producing a dangling commit parented on HEAD. A clean worktree snapshots to HEAD itself.
+- The fixture repo builder lives in `@lanekeeper/testkit` so `analysis`, `bench` and `e2e` can share it without dependency cycles.
 
 - ADRs live in `docs/decisions/NNNN-<topic>.md` (template: `0000-template.md`).
 - Zod 4 is used for all schemas (`zod` ≥ 4). Protocol package has zero runtime deps except zod.
