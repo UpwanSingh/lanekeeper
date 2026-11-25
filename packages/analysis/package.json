@@ -11,6 +11,10 @@
     "./git": {
       "types": "./dist/git/index.d.ts",
       "import": "./dist/git/index.js"
+    },
+    "./parse": {
+      "types": "./dist/parse/index.d.ts",
+      "import": "./dist/parse/index.js"
     }
   },
   "files": [
@@ -22,7 +26,9 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@lanekeeper/protocol": "workspace:*"
+    "@lanekeeper/protocol": "workspace:*",
+    "web-tree-sitter": "catalog:",
+    "@vscode/tree-sitter-wasm": "catalog:"
   },
   "devDependencies": {
     "@lanekeeper/testkit": "workspace:*",
