@@ -11,8 +11,8 @@ Running log for the build. Read this first every session. Plan: `docs/plan/PLAN.
 | M2  | Parsing                           | done        | 170 analysis tests (Tier 1 TS/TSX/JS/Python, Tier 2 Go/Rust/Java/Kotlin/Swift/Ruby/C#/PHP, special files); 10k synthetic files parse in 5.2 s (budget 15 s), 194 MB RSS; built `dist/` verified for all tiers |
 | M3  | Change model + rules              | done        | rules: 87 tests, 100% statements/branches/functions/lines, guard mutations caught; change model: 33 tests incl. 11 golden end-to-end scenarios (R1–R9 on real worktrees, merge-tree-confirmed R4, compatible-arity R2 downgrade, no-clash control); 2,000-line pre-edit projection < 50 ms |
 | M4  | Store + daemon + CLI (v0.1)       | done        | store 8 tests; daemon 25 tests (engine on 3-worktree fixture, JSON-RPC over socket, watcher, single-instance lock, idle/close draining, auto-start incl. early-exit detection); CLI 8 e2e tests: `lk status` on a 3-worktree fixture shows the R2 clash, daemon auto-starts/stops, `kill -9` → next command restarts it; checkEdit over IPC p95 < 100 ms (in-process daemon) |
-| M5  | Bench suite                       | in progress |          |
-| M6  | Claude Code hooks + plugin        | todo        |          |
+| M5  | Bench suite                       | in progress | 154 synthetic scenarios (R1–R9 × TS/TSX/JS/Py pos/neg/edge + 12 controls): high P 100% R 100%, warn P 100%; realistic OSS scenarios being written (first attempt lost to a network error) |
+| M6  | Claude Code hooks + plugin        | in progress | hook replay E2E (payloads recorded from a real Claude Code 2.1.308 session) 6/6; hook p95 57–62 ms (budget 100) on the built binary; real headless sessions: warn mode delivers context with the tool call (after the write), block mode denies before the write and Claude adapts; plugin + marketplace pass `claude plugin validate`, plugin installs from the local marketplace (isolated CLAUDE_CONFIG_DIR) |
 | M7  | MCP + other agents (v0.2)         | todo        |          |
 | M8  | GitHub Action (v0.3)              | todo        |          |
 | M9  | Website + docs                    | todo        |          |
@@ -30,6 +30,8 @@ Running log for the build. Read this first every session. Plan: `docs/plan/PLAN.
 
 ## Decisions
 
+- (D4) Hooks: warn mode attaches clash context to the tool call; Claude sees it with the tool result (verified in a real session), so "warned before the broken call is written" holds only in block mode (deny + reason). Recommend `mode: block` for teams that want prevention, `warn` for awareness. Each clash reaches a session once (PreToolUse, PostToolUse, prompt). ADR 0007.
+
 - (D0) TypeScript 5.9.3 (plan pins 5.x); workspace packages export TS source, Node ≥ 23.6 runs it directly. ADR 0001.
 
 - (D3) Daemon: lock-file single instance, private socket dir fallback, checkEdit compares before/after on one snapshot (no queue wait). ADR 0006.
@@ -45,6 +47,9 @@ Running log for the build. Read this first every session. Plan: `docs/plan/PLAN.
 - None blocking yet.
 
 ## Unverified in this environment
+
+- Synthetic bench scenarios were written by agents that could run the tool; their perfect score is weaker evidence than it looks. Realistic upstream-derived scenarios are the less biased check.
+- Plugin install was verified with `claude plugin marketplace add/install` under a temporary CLAUDE_CONFIG_DIR, not in the user's own Claude Code configuration (deliberately not modified).
 
 - M0: the 3-OS CI matrix has not run — pushing is not authorized in this build. Local macOS arm64 only.
 

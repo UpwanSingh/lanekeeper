@@ -1,4 +1,3 @@
-import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
@@ -9,6 +8,7 @@ import {
   daemonPaths,
   rotatingLog,
   type StatusResult,
+  spawnDaemonProcess,
   startDaemon,
 } from "@lanekeeper/daemon";
 import {
@@ -53,23 +53,9 @@ export const EXIT = { ok: 0, clashes: 1, error: 2 } as const;
 
 const JSON_OPTION: OptionDef = { name: "json", type: "boolean", description: "Print machine-readable JSON." };
 
-/** Starts a detached daemon for `root` by re-running this CLI with `daemon run`. */
-export function spawnDaemon(root: string): ChildProcess | undefined {
-  const entry = process.argv[1];
-  if (!entry) return undefined;
-  const child = spawn(process.execPath, [entry, "daemon", "run", "--repo", root], {
-    cwd: root,
-    detached: true,
-    stdio: "ignore",
-    env: { ...process.env, LANEKEEPER_DAEMON: "1" },
-  });
-  child.unref();
-  return child;
-}
-
 async function rpc<M extends IpcMethod>(ctx: Ctx, method: M, params: IpcParamsOf<M>): Promise<unknown> {
   // Generous deadline: the first call in a large repository waits for the initial index.
-  return callDaemon(ctx.cwd, method, params, { timeoutMs: 120_000, spawn: spawnDaemon });
+  return callDaemon(ctx.cwd, method, params, { timeoutMs: 120_000, spawn: spawnDaemonProcess });
 }
 
 // ---------------------------------------------------------------------------------------------------------

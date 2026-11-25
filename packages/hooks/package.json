@@ -1,0 +1,30 @@
+{
+  "name": "@lanekeeper/hooks",
+  "version": "0.1.0",
+  "description": "Claude Code hook handlers for Lanekeeper (thin: they ask the daemon and fail open)",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js"
+      }
+    }
+  },
+  "scripts": {
+    "build": "tsup src/index.ts --format esm --dts --clean",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@lanekeeper/daemon": "workspace:*",
+    "@lanekeeper/protocol": "workspace:*",
+    "zod": "^4.6.7"
+  }
+}

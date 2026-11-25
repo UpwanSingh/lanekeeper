@@ -1,7 +1,7 @@
 // The daemon's brain, independent of sockets and watchers: lanes, change sets, clashes, claims, sessions.
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { basename, join, sep } from "node:path";
+import { readFileSync, realpathSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import {
   type ChangeContext,
   computeChangeSet,
@@ -68,10 +68,16 @@ export interface StatusResult {
   clashes: Clash[];
   claims: Claim[];
   configError: string | null;
+  /** The caller's lane when `status` was asked with a cwd inside a worktree. */
+  laneId: string | null;
 }
+
+/** Lane id → label, sent along with clashes so clients can name lanes in messages. */
+export type LaneLabels = Record<string, string>;
 
 export interface CheckEditResult {
   laneId: string;
+  labels: LaneLabels;
   decision: Decision;
   /** Open clashes involving the lane after the edit. */
   clashes: Clash[];
@@ -114,6 +120,24 @@ async function repoIdentity(repoRoot: string, commonDir: string): Promise<string
   const r = await runGit(["config", "--get", "remote.origin.url"], { cwd: repoRoot, okCodes: [0, 1] });
   const url = r.stdout.trim();
   return url ? repoIdFromRemote(url) : repoIdFromCommonDir(commonDir);
+}
+
+/** Real path of `path`, resolving the nearest existing ancestor (new files and dirs don't exist yet). */
+function canonicalPath(path: string): string {
+  let head = resolve(path);
+  const tail: string[] = [];
+  for (;;) {
+    try {
+      return join(realpathSync(head), ...tail.reverse());
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT" && code !== "ENOTDIR") throw err;
+      const parent = dirname(head);
+      if (parent === head) return resolve(path);
+      tail.push(basename(head));
+      head = parent;
+    }
+  }
 }
 
 export class Engine {
@@ -241,13 +265,32 @@ export class Engine {
 
   /** The lane whose worktree contains `path` (longest match, so nested worktrees resolve correctly). */
   laneFor(path: string): LaneRecord | null {
+    const real = canonicalPath(path);
     let best: LaneRecord | null = null;
     for (const lane of this.lanes.values()) {
       const root = lane.worktreePath;
-      if ((path === root || path.startsWith(root + sep)) && (!best || root.length > best.worktreePath.length))
+      if ((real === root || real.startsWith(root + sep)) && (!best || root.length > best.worktreePath.length))
         best = lane;
     }
     return best;
+  }
+
+  /** Clash ids each agent session has already been told about, so every clash reaches it once. */
+  private readonly notified = new Map<string, Set<string>>();
+
+  /** The clashes in `clashes` this session hasn't heard about yet; marks them as heard. */
+  private unheard(sessionId: string | undefined, clashes: Clash[]): Clash[] {
+    if (!sessionId) return clashes;
+    let seen = this.notified.get(sessionId);
+    if (!seen) {
+      // Sessions that crash never send SessionEnd; keep the record bounded by forgetting the oldest.
+      if (this.notified.size >= 500) this.notified.delete(this.notified.keys().next().value!);
+      seen = new Set();
+      this.notified.set(sessionId, seen);
+    }
+    const fresh = clashes.filter((c) => !seen.has(c.id));
+    for (const c of fresh) seen.add(c.id);
+    return fresh;
   }
 
   private requireLane(cwd: string): LaneRecord {
@@ -374,7 +417,7 @@ export class Engine {
     return opened;
   }
 
-  status(): StatusResult {
+  status(cwd?: string): StatusResult {
     const sessions = this.store.listSessions();
     const lanes = [...this.lanes.values()]
       .map((l) => {
@@ -403,6 +446,7 @@ export class Engine {
       clashes: this.clashes({}),
       claims: this.listClaims(),
       configError: this.configError,
+      laneId: cwd ? (this.laneFor(cwd)?.id ?? null) : null,
     };
   }
 
@@ -473,7 +517,10 @@ export class Engine {
     const others = [...this.changeSets.values()].filter(
       (cs) => cs.laneId !== lane.id && this.lanes.has(cs.laneId),
     );
-    const projected = await projectEdit(current, lane.worktreePath, ctx, p.edit);
+    const projected = await projectEdit(current, lane.worktreePath, ctx, {
+      ...p.edit,
+      file: isAbsolute(p.edit.file) ? canonicalPath(p.edit.file) : p.edit.file,
+    });
     const involves = (c: Clash) => c.lanes.includes(lane.id) && c.state === "open";
     const inputs = { claims: this.store.listClaims(this.iso()), previous: this.store.listClashes() };
     const cached = this.beforeCache.get(lane.id);
@@ -497,16 +544,28 @@ export class Engine {
         introduced: introduced.map((c) => ({ id: c.id, rule: c.rule, severity: c.severity })),
       },
     });
-    return { laneId: lane.id, decision, clashes: after, introduced };
+    this.unheard(p.sessionId, introduced);
+    return { laneId: lane.id, labels: this.labels(), decision, clashes: after, introduced };
   }
 
   /** An edit happened in a lane: recompute it now and renew the session's claims. */
-  async recordEdit(p: { cwd: string; sessionId?: string }): Promise<Clash[]> {
+  async recordEdit(p: {
+    cwd: string;
+    sessionId?: string;
+  }): Promise<{ clashes: Clash[]; labels: LaneLabels }> {
     const lane = this.requireLane(p.cwd);
     this.touch(lane);
     if (p.sessionId) this.renewClaims(lane.id, p.sessionId);
     await this.refresh([lane.id]);
-    return this.lastOpened.filter((c) => c.lanes.includes(lane.id) && c.state === "open");
+    // Per session: everything open on this lane it hasn't heard about (the watcher may have refreshed first).
+    const clashes = p.sessionId
+      ? this.unheard(p.sessionId, this.clashes({ cwd: lane.worktreePath }))
+      : this.lastOpened.filter((c) => c.lanes.includes(lane.id) && c.state === "open");
+    return { clashes, labels: this.labels() };
+  }
+
+  labels(): LaneLabels {
+    return Object.fromEntries([...this.lanes.values()].map((l) => [l.id, l.label]));
   }
 
   private renewClaims(laneId: string, sessionId: string): void {
@@ -539,13 +598,25 @@ export class Engine {
     return session;
   }
 
-  sessionIntent(p: { cwd: string; sessionId: string; intent: string }): void {
+  /**
+   * Records the session's latest intent and returns the high clashes on its lane that appeared since its
+   * previous prompt, so the agent hears about each one once.
+   */
+  sessionIntent(p: { cwd: string; sessionId: string; intent: string; kind?: AgentKind }): {
+    clashes: Clash[];
+    labels: LaneLabels;
+  } {
     const lane = this.requireLane(p.cwd);
-    this.store.setSessionIntent(p.sessionId, lane.id, p.intent.slice(0, 200), this.iso());
+    this.store.setSessionIntent(p.sessionId, lane.id, p.intent, this.iso(), p.kind);
+    return {
+      clashes: this.unheard(p.sessionId, this.clashes({ cwd: lane.worktreePath, severity: "high" })),
+      labels: this.labels(),
+    };
   }
 
   /** Ends a session: the agent disappears from the lane and its soft claims are released. */
   sessionEnd(p: { cwd: string; sessionId: string }): void {
+    this.notified.delete(p.sessionId);
     const lane = this.requireLane(p.cwd);
     this.store.removeSession(p.sessionId);
     for (const c of this.store.listClaims(this.iso())) {

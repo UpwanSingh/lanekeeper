@@ -179,9 +179,9 @@ export async function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   // ---- RPC
   const handlers: { [M in IpcMethod]: (params: never) => unknown } = {
     ping: () => ({ pong: true, pid: process.pid, repoRoot: opts.repoRoot }),
-    status: async (p: { refresh?: boolean }) => {
+    status: async (p: { cwd?: string; refresh?: boolean }) => {
       if (p?.refresh) await engine.refresh();
-      return engine.status();
+      return engine.status(p?.cwd);
     },
     checkEdit: async (p: Parameters<Engine["checkEdit"]>[0]) => {
       return engine.checkEdit(p);
@@ -194,10 +194,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       engine.sessionEnd(p);
       return { ok: true };
     },
-    sessionIntent: (p: Parameters<Engine["sessionIntent"]>[0]) => {
-      engine.sessionIntent(p);
-      return { ok: true };
-    },
+    sessionIntent: (p: Parameters<Engine["sessionIntent"]>[0]) => engine.sessionIntent(p),
     claim: (p: Parameters<Engine["claim"]>[0]) => engine.claim(p),
     release: (p: Parameters<Engine["release"]>[0]) => ({ released: engine.release(p) }),
     listClaims: () => engine.listClaims(),

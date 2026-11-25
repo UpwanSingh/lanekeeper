@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process";
 import { copyFile, mkdir, readFile, stat, utimes, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { type FileChange, type Hunk, hex16 } from "@lanekeeper/protocol";
+import type { FileChange, Hunk } from "@lanekeeper/protocol";
+import { hex16 } from "@lanekeeper/protocol/hash";
 import {
   assertRef,
   BASE_ARGS as BASE_ARGS_FOR_SPAWN,

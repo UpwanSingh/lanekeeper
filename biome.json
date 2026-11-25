@@ -10,6 +10,7 @@
       "!**/*.wasm",
       "!**/fixtures/**/*.snap",
       "!docs/plan",
+      "!bench/scenarios",
       "!CLAUDE.md",
       "!**/*.md",
       "!.claude",

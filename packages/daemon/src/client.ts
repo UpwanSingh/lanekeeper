@@ -1,7 +1,10 @@
-import type { ChildProcess } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import { connect } from "node:net";
-import { repoLocation } from "@lanekeeper/analysis";
-import { type IpcMethod, type IpcParamsOf, JSONRPC_VERSION, type RpcResponse } from "@lanekeeper/protocol";
+import { dirname, join, resolve } from "node:path";
+import { repoLocation } from "@lanekeeper/analysis/git";
+import type { IpcMethod, IpcParamsOf } from "@lanekeeper/protocol";
+import { JSONRPC_VERSION, type RpcResponse } from "@lanekeeper/protocol/rpc";
 import { daemonPaths } from "./paths.ts";
 
 /** No daemon answered in time (not running, starting, or hung). Callers on hot paths treat this as "no opinion". */
@@ -72,6 +75,57 @@ function once(socketPath: string, method: string, params: unknown, deadline: num
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+function statOrNull(path: string) {
+  try {
+    return statSync(path);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT" || (err as NodeJS.ErrnoException).code === "ENOTDIR")
+      return null;
+    throw err;
+  }
+}
+
+/**
+ * Worktree root and git common dir found by reading `.git` entries, without starting git (hooks run on every
+ * tool call). Handles linked worktrees (`.git` file → gitdir → `commondir`). Returns null when it can't tell
+ * (no repository found, or GIT_DIR overrides discovery) and the caller falls back to git.
+ */
+export function findRepoFast(cwd: string): { root: string; commonDir: string } | null {
+  if (process.env.GIT_DIR) return null;
+  let dir = resolve(cwd);
+  for (;;) {
+    const dotGit = join(dir, ".git");
+    const st = statOrNull(dotGit);
+    if (st?.isDirectory()) return { root: realpathSync(dir), commonDir: realpathSync(dotGit) };
+    if (st?.isFile()) {
+      const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(dotGit, "utf8"));
+      if (!m) return null;
+      const gitdir = resolve(dir, m[1]!.trim());
+      const commondir = statOrNull(join(gitdir, "commondir"))
+        ? readFileSync(join(gitdir, "commondir"), "utf8").trim()
+        : ".";
+      return { root: realpathSync(dir), commonDir: realpathSync(resolve(gitdir, commondir)) };
+    }
+    const parent = dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
+}
+
+/** Starts a detached daemon for `root` by re-running this program (the lanekeeper CLI) with `daemon run`. */
+export function spawnDaemonProcess(root: string): ChildProcess | undefined {
+  const entry = process.argv[1];
+  if (!entry) return undefined;
+  const child = spawn(process.execPath, [entry, "daemon", "run", "--repo", root], {
+    cwd: root,
+    detached: true,
+    stdio: "ignore",
+    env: { ...process.env, LANEKEEPER_DAEMON: "1" },
+  });
+  child.unref();
+  return child;
+}
+
 /**
  * Calls a daemon method for the repository containing `cwd`. With `spawn`, a missing daemon is started and
  * the call retried until the deadline; without it, an absent daemon fails immediately.
@@ -86,7 +140,7 @@ export async function callDaemon<M extends IpcMethod>(
   let commonDir: string;
   let root: string;
   try {
-    ({ root, commonDir } = await repoLocation(cwd));
+    ({ root, commonDir } = findRepoFast(cwd) ?? (await repoLocation(cwd)));
   } catch (err) {
     throw new DaemonUnavailable(`not a git repository: ${err instanceof Error ? err.message : String(err)}`);
   }

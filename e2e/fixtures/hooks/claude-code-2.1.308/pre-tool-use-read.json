@@ -1,0 +1,16 @@
+{
+  "session_id": "001ffde9-d662-49c8-a89a-dd2af9524e80",
+  "transcript_path": "{{TRANSCRIPT}}",
+  "cwd": "{{WORKTREE}}",
+  "prompt_id": "6873758c-dfa0-4ce7-ae16-3aed1a40eec1",
+  "permission_mode": "acceptEdits",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Read",
+  "tool_input": {
+    "file_path": "{{WORKTREE}}/src/auth.ts"
+  },
+  "tool_use_id": "toolu_01MiYK4XMdR2oLozLisyRb83"
+}

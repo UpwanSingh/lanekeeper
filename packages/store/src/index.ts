@@ -209,11 +209,12 @@ export class Store {
   }
 
   /** Records a session's latest intent without touching its kind or start time (creates it if unknown). */
-  setSessionIntent(id: string, laneId: string, intent: string, now: string): void {
+  setSessionIntent(id: string, laneId: string, intent: string, now: string, kind: AgentKind = "other"): void {
     this.db.run(
-      `INSERT INTO sessions (id, lane_id, kind, intent, started_at, last_seen_at) VALUES (?, ?, 'other', ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET intent = excluded.intent, last_seen_at = excluded.last_seen_at`,
-      [id, laneId, intent, now, now],
+      `INSERT INTO sessions (id, lane_id, kind, intent, started_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET intent = excluded.intent, last_seen_at = excluded.last_seen_at,
+         kind = CASE WHEN sessions.kind = 'other' THEN excluded.kind ELSE sessions.kind END`,
+      [id, laneId, kind, intent, now, now],
     );
   }
 

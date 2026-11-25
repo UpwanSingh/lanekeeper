@@ -1,0 +1,160 @@
+// Replays hook payloads recorded from a real Claude Code 2.1.308 session against the built `lanekeeper`
+// binary and a live daemon: decisions, latency (PLAN.md §29: p95 < 100 ms warm) and fail-open behaviour.
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { type FixtureRepo, makeRepo } from "../fixtures/make-repo.ts";
+
+const ROOT = fileURLToPath(new URL("../..", import.meta.url));
+const BIN = join(ROOT, "packages/cli/dist/bin.js");
+const FIXTURES = join(ROOT, "e2e/fixtures/hooks/claude-code-2.1.308");
+const EVENT_ARG: Record<string, string> = {
+  SessionStart: "session-start",
+  UserPromptSubmit: "user-prompt-submit",
+  PreToolUse: "pre-tool-use",
+  PostToolUse: "post-tool-use",
+  Stop: "stop",
+  SessionEnd: "session-end",
+};
+const AUTH =
+  "export interface User {\n  id: string;\n}\n\nexport function login(user: User): boolean {\n  return user.id.length > 0;\n}\n";
+
+let repo: FixtureRepo;
+let berlin: ReturnType<FixtureRepo["addWorktree"]>;
+
+function payload(name: string): string {
+  return readFileSync(join(FIXTURES, `${name}.json`), "utf8")
+    .replaceAll("{{WORKTREE}}", berlin.dir)
+    .replaceAll("{{TRANSCRIPT}}", join(repo.dir, "..", "transcript.jsonl"));
+}
+
+function hook(name: string) {
+  const event = (JSON.parse(payload(name)) as { hook_event_name: string }).hook_event_name;
+  const t = performance.now();
+  const r = spawnSync(process.execPath, [BIN, "hook", EVENT_ARG[event]!], {
+    input: payload(name),
+    encoding: "utf8",
+    cwd: berlin.dir,
+    timeout: 10_000,
+  });
+  return { code: r.status, out: r.stdout, err: r.stderr, ms: performance.now() - t };
+}
+
+function lk(...args: string[]) {
+  return spawnSync(process.execPath, [BIN, ...args], { cwd: berlin.dir, encoding: "utf8", timeout: 60_000 });
+}
+
+beforeAll(() => {
+  if (!existsSync(BIN) || process.env.LK_E2E_REBUILD)
+    execFileSync("pnpm", ["--filter", "lanekeeper", "build"], { cwd: ROOT, stdio: "ignore" });
+  repo = makeRepo({
+    "src/auth.ts": AUTH,
+    "src/app.ts":
+      'import { login, type User } from "./auth";\n\nexport function main(u: User): boolean {\n  return login(u);\n}\n',
+  });
+  const moscow = repo.addWorktree("moscow");
+  moscow.write({
+    "src/auth.ts": AUTH.replace("login(user: User)", "login(user: User, opts: { remember: boolean })"),
+  });
+  berlin = repo.addWorktree("berlin");
+  expect(lk("daemon", "start").status).toBe(0);
+});
+
+afterAll(() => {
+  lk("daemon", "stop");
+  repo.cleanup();
+});
+
+describe("recorded Claude Code hook payloads", () => {
+  it("covers every event Lanekeeper hooks", () => {
+    const names = readdirSync(FIXTURES).map((f) => f.replace(/\.json$/, ""));
+    expect(names).toEqual(
+      expect.arrayContaining([
+        "session-start",
+        "user-prompt-submit",
+        "pre-tool-use-write",
+        "post-tool-use-write",
+        "stop",
+        "session-end",
+      ]),
+    );
+  });
+
+  it("briefs the session, warns on the clashing Write, reports it after, and ends cleanly", () => {
+    const start = hook("session-start");
+    expect(start.code).toBe(0);
+    expect(JSON.parse(start.out).hookSpecificOutput.additionalContext).toContain("moscow");
+    expect(hook("user-prompt-submit")).toMatchObject({ code: 0 });
+    const pre = hook("pre-tool-use-write");
+    const preOut = JSON.parse(pre.out).hookSpecificOutput;
+    expect(preOut.hookEventName).toBe("PreToolUse");
+    expect(preOut.permissionDecision).toBeUndefined();
+    expect(preOut.additionalContext).toMatch(/R2 SIGNATURE_BREAK/);
+    expect(preOut.additionalContext).toContain("opts: { remember: boolean }");
+    expect(hook("pre-tool-use-read")).toMatchObject({ code: 0, out: "" });
+    berlin.write({
+      "src/report.ts": (JSON.parse(payload("pre-tool-use-write")) as { tool_input: { content: string } })
+        .tool_input.content,
+    });
+    // The session already heard about this clash before the write, so it isn't repeated after it.
+    expect(hook("post-tool-use-write")).toMatchObject({ code: 0, out: "" });
+    expect(hook("stop")).toMatchObject({ code: 0, out: "" });
+    expect(hook("session-end")).toMatchObject({ code: 0, out: "" });
+  });
+
+  it("keeps the pre-edit hook under 100 ms at p95 with a warm daemon", () => {
+    berlin.remove("src/report.ts");
+    for (let i = 0; i < 3; i++) hook("pre-tool-use-write");
+    const times = Array.from({ length: 30 }, () => hook("pre-tool-use-write").ms).sort((a, b) => a - b);
+    const p95 = times[Math.floor(times.length * 0.95)]!;
+    console.log(`pre-tool-use p50 ${times[15]!.toFixed(1)} ms, p95 ${p95.toFixed(1)} ms`);
+    expect(p95).toBeLessThan(100);
+  });
+
+  it("fails open when the daemon is killed, then recovers", () => {
+    const pid = Number(readFileSync(join(repo.dir, ".git/lanekeeper/daemon.pid"), "utf8"));
+    process.kill(pid, "SIGKILL");
+    // The hook restarts the daemon in the background. Whether the fresh daemon answers within the 250 ms
+    // deadline depends on the repository; either way the hook exits 0 quickly with nothing or a valid answer.
+    const r = hook("pre-tool-use-write");
+    expect(r.code).toBe(0);
+    expect(r.ms).toBeLessThan(1000);
+    if (r.out) expect(JSON.parse(r.out).hookSpecificOutput.hookEventName).toBe("PreToolUse");
+    let out = "";
+    for (let i = 0; i < 50 && !out; i++) {
+      out = hook("pre-tool-use-write").out;
+      if (!out) spawnSync("sleep", ["0.1"]);
+    }
+    expect(out).toMatch(/R2 SIGNATURE_BREAK/);
+  });
+
+  it("says nothing and stays within its deadline when the daemon hangs", async () => {
+    lk("daemon", "stop");
+    const { daemonPaths } = await import("@lanekeeper/daemon");
+    const { realpathSync } = await import("node:fs");
+    const { socket } = daemonPaths(realpathSync(join(repo.dir, ".git")));
+    // A separate process that accepts connections on the daemon socket and never answers.
+    const hung = spawn(process.execPath, [
+      "-e",
+      `require("node:net").createServer(() => {}).listen(${JSON.stringify(socket)}, () => console.log("up"))`,
+    ]);
+    await new Promise<void>((resolve) => hung.stdout.once("data", () => resolve()));
+    try {
+      const r = hook("pre-tool-use-write");
+      expect(r).toMatchObject({ code: 0, out: "" });
+      expect(r.ms).toBeLessThan(600);
+    } finally {
+      hung.kill();
+    }
+  });
+
+  it("does nothing when the CLI is not installed (the shell guard in hooks.json)", () => {
+    const r = spawnSync("sh", ["-c", "lanekeeper-not-installed hook pre-tool-use 2>/dev/null || true"], {
+      input: payload("pre-tool-use-write"),
+      encoding: "utf8",
+    });
+    expect(r).toMatchObject({ status: 0, stdout: "" });
+  });
+});

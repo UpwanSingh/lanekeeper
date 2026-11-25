@@ -12,7 +12,8 @@
     ".": "./src/index.ts"
   },
   "files": [
-    "dist"
+    "dist",
+    "README.md"
   ],
   "publishConfig": {
     "bin": {
@@ -30,12 +31,13 @@
     "node": ">=22.13.0"
   },
   "scripts": {
-    "build": "tsup src/bin.ts src/index.ts --format esm --dts --clean",
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsup && node scripts/copy-assets.ts",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
     "@lanekeeper/analysis": "workspace:*",
     "@lanekeeper/daemon": "workspace:*",
-    "@lanekeeper/protocol": "workspace:*"
+    "@lanekeeper/protocol": "workspace:*",
+    "@lanekeeper/hooks": "workspace:*"
   }
 }

@@ -1,0 +1,7 @@
+{
+  "session_id": "001ffde9-d662-49c8-a89a-dd2af9524e80",
+  "transcript_path": "{{TRANSCRIPT}}",
+  "cwd": "{{WORKTREE}}",
+  "hook_event_name": "SessionStart",
+  "source": "startup"
+}

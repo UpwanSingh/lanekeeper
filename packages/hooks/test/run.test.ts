@@ -1,0 +1,284 @@
+import { join } from "node:path";
+import { type RunningDaemon, startDaemon } from "@lanekeeper/daemon";
+import { afterEach, describe, expect, it } from "vitest";
+import { type FixtureRepo, makeRepo } from "../../../e2e/fixtures/make-repo.ts";
+import { runHook } from "../src/run.ts";
+
+const AUTH = "export function login(user: string): boolean {\n  return user.length > 0;\n}\n";
+const APP = 'import { login } from "./auth";\n\nexport function main() {\n  return login("x");\n}\n';
+
+let repos: FixtureRepo[] = [];
+let daemons: RunningDaemon[] = [];
+afterEach(async () => {
+  for (const d of daemons) await d.close();
+  for (const r of repos) r.cleanup();
+  repos = [];
+  daemons = [];
+});
+
+async function setup(config?: string) {
+  const files: Record<string, string> = { "src/auth.ts": AUTH, "src/app.ts": APP };
+  if (config) files[".lanekeeper/config.yml"] = config;
+  const repo = makeRepo(files);
+  repos.push(repo);
+  const moscow = repo.addWorktree("moscow");
+  const berlin = repo.addWorktree("berlin");
+  moscow.write({
+    "src/auth.ts": AUTH.replace("login(user: string)", "login(user: string, opts: { remember: boolean })"),
+  });
+  const daemon = await startDaemon({ repoRoot: repo.dir });
+  daemons.push(daemon);
+  await daemon.ready;
+  return { repo, moscow, berlin };
+}
+
+async function hook(event: string, payload: Record<string, unknown>, timeoutMs = 2000) {
+  let out = "";
+  const code = await runHook([event], {
+    stdin: async () => JSON.stringify(payload),
+    write: (s) => (out += s),
+    timeoutMs,
+    spawn: false,
+  });
+  return {
+    code,
+    out,
+    json: out ? (JSON.parse(out) as { hookSpecificOutput?: Record<string, string> }) : null,
+  };
+}
+
+const base = (cwd: string, event: string) => ({
+  session_id: "sess-1",
+  transcript_path: "/tmp/t.jsonl",
+  cwd,
+  hook_event_name: event,
+  permission_mode: "default",
+});
+
+describe("lanekeeper hook", () => {
+  it("briefs a new session about other lanes and its clashes", async () => {
+    const { berlin } = await setup();
+    const r = await hook("session-start", { ...base(berlin.dir, "SessionStart"), source: "startup" });
+    expect(r.code).toBe(0);
+    expect(r.json?.hookSpecificOutput?.hookEventName).toBe("SessionStart");
+    expect(r.json?.hookSpecificOutput?.additionalContext).toContain("moscow");
+    expect(r.json?.hookSpecificOutput?.additionalContext?.length).toBeLessThanOrEqual(1500);
+  });
+
+  it("warns before an Edit that would add an old-form call, without making a permission decision", async () => {
+    const { berlin } = await setup();
+    const r = await hook("pre-tool-use", {
+      ...base(berlin.dir, "PreToolUse"),
+      tool_name: "Edit",
+      tool_use_id: "t1",
+      tool_input: {
+        file_path: join(berlin.dir, "src/app.ts"),
+        old_string: 'return login("x");',
+        new_string: 'return login("x") && login("y");',
+        replace_all: false,
+      },
+    });
+    expect(r.json?.hookSpecificOutput).toMatchObject({ hookEventName: "PreToolUse" });
+    expect(r.json?.hookSpecificOutput?.permissionDecision).toBeUndefined();
+    expect(r.json?.hookSpecificOutput?.additionalContext).toMatch(/R2 SIGNATURE_BREAK[\s\S]*Do this:/);
+  });
+
+  it("denies the edit in block mode with the clash as the reason", async () => {
+    const { berlin } = await setup("mode: block\n");
+    const r = await hook("pre-tool-use", {
+      ...base(berlin.dir, "PreToolUse"),
+      tool_name: "Write",
+      tool_use_id: "t2",
+      tool_input: {
+        file_path: join(berlin.dir, "src/report.ts"),
+        content: 'import { login } from "./auth";\nexport const r = () => login("a");\n',
+      },
+    });
+    expect(r.json?.hookSpecificOutput).toMatchObject({
+      hookEventName: "PreToolUse",
+      permissionDecision: "deny",
+    });
+    expect(r.json?.hookSpecificOutput?.permissionDecisionReason).toMatch(/login/);
+  });
+
+  it("stays silent for harmless edits and non-edit tools", async () => {
+    const { berlin } = await setup();
+    const harmless = await hook("pre-tool-use", {
+      ...base(berlin.dir, "PreToolUse"),
+      tool_name: "Write",
+      tool_input: { file_path: join(berlin.dir, "src/notes.ts"), content: "export const n = 1;\n" },
+    });
+    expect(harmless.out).toBe("");
+    const bash = await hook("pre-tool-use", {
+      ...base(berlin.dir, "PreToolUse"),
+      tool_name: "Bash",
+      tool_input: { command: "ls" },
+    });
+    expect(bash.out).toBe("");
+  });
+
+  it("supports MultiEdit payloads", async () => {
+    const { berlin } = await setup();
+    const r = await hook("pre-tool-use", {
+      ...base(berlin.dir, "PreToolUse"),
+      tool_name: "MultiEdit",
+      tool_input: {
+        file_path: join(berlin.dir, "src/app.ts"),
+        edits: [{ old_string: 'return login("x");', new_string: 'return login("x") || login("z");' }],
+      },
+    });
+    expect(r.json?.hookSpecificOutput?.additionalContext).toMatch(/R2/);
+  });
+
+  it("feeds clashes created by an edit back after it lands", async () => {
+    const { berlin } = await setup();
+    berlin.write({
+      "src/report.ts": 'import { login } from "./auth";\nexport const r = () => login("a");\n',
+    });
+    const r = await hook("post-tool-use", {
+      ...base(berlin.dir, "PostToolUse"),
+      tool_name: "Write",
+      tool_input: { file_path: join(berlin.dir, "src/report.ts"), content: "" },
+      tool_response: { filePath: join(berlin.dir, "src/report.ts"), type: "create" },
+    });
+    expect(r.json?.hookSpecificOutput).toMatchObject({ hookEventName: "PostToolUse" });
+    expect(r.json?.hookSpecificOutput?.additionalContext).toMatch(/R2/);
+  });
+
+  it("records the prompt as the session intent and surfaces new high clashes once", async () => {
+    const { berlin } = await setup();
+    await hook("session-start", { ...base(berlin.dir, "SessionStart"), source: "startup" });
+    berlin.write({
+      "src/report.ts": 'import { login } from "./auth";\nexport const r = () => login("a");\n',
+    });
+    await new Promise((r) => setTimeout(r, 700)); // the daemon's watcher notices the new file
+    const first = await hook("user-prompt-submit", {
+      ...base(berlin.dir, "UserPromptSubmit"),
+      prompt: "Add a weekly report of logins",
+    });
+    expect(first.json?.hookSpecificOutput?.additionalContext).toMatch(/R2/);
+    const second = await hook("user-prompt-submit", {
+      ...base(berlin.dir, "UserPromptSubmit"),
+      prompt: "Now add tests",
+    });
+    expect(second.out).toBe("");
+  });
+
+  it("fails open: no daemon, bad input or unknown events print nothing and exit 0", async () => {
+    const repo = makeRepo({ "a.ts": "export const a = 1;\n" });
+    repos.push(repo);
+    const t = performance.now();
+    const r = await hook(
+      "pre-tool-use",
+      {
+        ...base(repo.dir, "PreToolUse"),
+        tool_name: "Write",
+        tool_input: { file_path: join(repo.dir, "a.ts"), content: "x" },
+      },
+      250,
+    );
+    expect(performance.now() - t).toBeLessThan(400);
+    expect(r).toMatchObject({ code: 0, out: "" });
+    let out = "";
+    expect(
+      await runHook(["pre-tool-use"], {
+        stdin: async () => "{not json",
+        write: (s) => (out += s),
+        spawn: false,
+      }),
+    ).toBe(0);
+    expect(
+      await runHook(["frobnicate"], { stdin: async () => "{}", write: (s) => (out += s), spawn: false }),
+    ).toBe(0);
+    expect(out).toBe("");
+  });
+});
+
+describe("review regressions", () => {
+  it("reports a clash after the edit even when the watcher refreshed first, and only once per session", async () => {
+    const { berlin } = await setup();
+    berlin.write({
+      "src/report.ts": 'import { login } from "./auth";\nexport const r = () => login("a");\n',
+    });
+    await new Promise((r) => setTimeout(r, 600)); // let the daemon's watcher pick the edit up first
+    const post = await hook("post-tool-use", {
+      ...base(berlin.dir, "PostToolUse"),
+      tool_name: "Write",
+      tool_input: { file_path: join(berlin.dir, "src/report.ts"), content: "" },
+    });
+    expect(post.json?.hookSpecificOutput?.additionalContext).toMatch(/R2/);
+    const prompt = await hook("user-prompt-submit", {
+      ...base(berlin.dir, "UserPromptSubmit"),
+      prompt: "next",
+    });
+    expect(prompt.out).toBe("");
+  });
+
+  it("routes edit checks by the edited file, not the session's cwd", async () => {
+    const { berlin } = await setup();
+    const r = await hook("pre-tool-use", {
+      ...base("/", "PreToolUse"),
+      tool_name: "Edit",
+      tool_input: {
+        file_path: join(berlin.dir, "src/app.ts"),
+        old_string: 'return login("x");',
+        new_string: 'return login("x") && login("y");',
+      },
+    });
+    expect(r.json?.hookSpecificOutput?.additionalContext).toMatch(/R2/);
+  });
+
+  it("finds the lane through a symlinked path", async () => {
+    const { berlin } = await setup();
+    const { symlinkSync, mkdtempSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const link = join(mkdtempSync(join(tmpdir(), "lk-link-")), "proj");
+    symlinkSync(berlin.dir, link);
+    const r = await hook("pre-tool-use", {
+      ...base(link, "PreToolUse"),
+      tool_name: "Edit",
+      tool_input: {
+        file_path: join(link, "src/app.ts"),
+        old_string: 'return login("x");',
+        new_string: 'return login("x") && login("y");',
+      },
+    });
+    expect(r.json?.hookSpecificOutput?.additionalContext).toMatch(/R2/);
+  });
+
+  it("keeps its deadline with a malformed timeout setting or a stdin that never ends", async () => {
+    const { berlin } = await setup();
+    process.env.LANEKEEPER_HOOK_TIMEOUT_MS = "250ms";
+    try {
+      const t = performance.now();
+      let out = "";
+      const code = await runHook(["pre-tool-use"], {
+        stdin: () => new Promise<string>(() => {}),
+        write: (s) => (out += s),
+        spawn: false,
+      });
+      expect(code).toBe(0);
+      expect(out).toBe("");
+      expect(performance.now() - t).toBeLessThan(1000);
+    } finally {
+      delete process.env.LANEKEEPER_HOOK_TIMEOUT_MS;
+    }
+    void berlin;
+  });
+
+  it("records the agent kind even when the first hook to reach the daemon is a prompt", async () => {
+    const { berlin, repo } = await setup();
+    await hook("user-prompt-submit", {
+      ...base(berlin.dir, "UserPromptSubmit"),
+      session_id: "cold",
+      prompt: "hello",
+    });
+    const { callDaemon } = await import("@lanekeeper/daemon/client");
+    const s = (await callDaemon(repo.dir, "status", {})) as {
+      lanes: { label: string; agents: { kind: string }[] }[];
+    };
+    expect(s.lanes.find((l) => l.label === "berlin")?.agents).toEqual([
+      expect.objectContaining({ kind: "claude-code" }),
+    ]);
+  });
+});
