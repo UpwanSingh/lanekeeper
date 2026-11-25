@@ -102,12 +102,13 @@ export class TypeScriptAdapter implements LanguageAdapter {
     const visitStatements = (container: Node, scope: Scope) => {
       for (const stmt of container.namedChildren) {
         let decl = stmt;
-        let exported = scope.exported;
+        // Inside a namespace, `export` only makes a member visible if the namespace itself is exported.
+        let exported = false;
         if (stmt.type === "export_statement") {
           const d = field(stmt, "declaration") ?? stmt.namedChildren.find((c) => DECL_TYPES.has(c.type));
           if (!d) continue;
           decl = d;
-          exported = true;
+          exported = scope.qualifier === "" || scope.exported;
         } else if (stmt.type === "expression_statement") {
           const inner = stmt.namedChildren[0];
           if (inner?.type === "internal_module") decl = inner;
@@ -134,7 +135,8 @@ export class TypeScriptAdapter implements LanguageAdapter {
     visitStatements: (container: Node, scope: Scope) => void,
   ): void {
     const q = (name: string) => (scope.qualifier ? `${scope.qualifier}.${name}` : name);
-    const exportedOf = (name: string) => scope.exported || exportedNames.has(name);
+    const exportedOf = (name: string) =>
+      scope.exported || (scope.qualifier === "" && exportedNames.has(name));
     switch (decl.type) {
       case "function_declaration":
       case "generator_function_declaration":
