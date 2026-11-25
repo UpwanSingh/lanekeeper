@@ -130,6 +130,11 @@ type Call = <M extends IpcMethod>(m: M, params: IpcParamsOf<M>) => Promise<IpcRe
 /** What a hook has to say, before it is put in the agent's format. */
 type Reply = { deny: string } | { context: string } | null;
 
+/** A markdown bullet list of policy-decision messages. */
+function bullets(decisions: { message: string }[]): string {
+  return decisions.map((d) => `- ${d.message}`).join("\n");
+}
+
 function clashContext(heading: string, clashes: Clash[], labels: LaneLabels): Reply {
   return clashes.length ? { context: `${heading}\n\n${clashMessages(clashes, labels)}` } : null;
 }
@@ -267,12 +272,23 @@ async function handle(event: string, p: Payload, tool: ToolFile, call: Call, age
     case "pre-tool-use": {
       if (!edit) return null;
       const r = await call("checkEdit", { cwd: dirname(edit.file), ...session, edit });
-      if (r.decision.kind === "deny")
-        return {
-          deny: `${clashMessages(r.decision.clashes, r.labels)}\n\nThis repository runs Lanekeeper in block mode. Change your approach instead of retrying the same edit.`,
-        };
-      // Warn mode: no permission decision, just what the agent should know.
-      return clashContext("This edit would create a clash with another lane:", r.introduced, r.labels);
+      const policyDenies = r.policy.filter((d) => d.effect === "deny");
+      const policyWarns = r.policy.filter((d) => d.effect === "warn");
+      if (r.decision.kind === "deny") {
+        const parts: string[] = [];
+        if (policyDenies.length)
+          parts.push(`This edit is blocked by repository policy:\n${bullets(policyDenies)}`);
+        if (r.decision.clashes.length)
+          parts.push(
+            `${clashMessages(r.decision.clashes, r.labels)}\n\nThis repository runs Lanekeeper in block mode. Change your approach instead of retrying the same edit.`,
+          );
+        return { deny: parts.join("\n\n") || r.decision.reason };
+      }
+      // Warn mode: no permission decision, just what the agent should know (clashes and any policy warnings).
+      const clash = clashContext("This edit would create a clash with another lane:", r.introduced, r.labels);
+      if (!policyWarns.length) return clash;
+      const warn = `Repository policy flags this edit:\n${bullets(policyWarns)}`;
+      return { context: clash && "context" in clash ? `${clash.context}\n\n${warn}` : warn };
     }
     case "post-tool-use": {
       if (!file) return null;

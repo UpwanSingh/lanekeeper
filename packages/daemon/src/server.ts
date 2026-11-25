@@ -85,6 +85,7 @@ function pidAlive(pid: number): boolean {
 const NEEDS_ANALYSIS = new Set<IpcMethod>([
   "status",
   "checkEdit",
+  "policyTest",
   "recordEdit",
   "clashes",
   "explain",
@@ -113,6 +114,7 @@ export interface IpcResults {
   /** The session, and the status a new session is briefed with (one round trip for the hook). */
   sessionStart: { session: Result<"sessionStart">; status: StatusResult };
   sessionEnd: { ok: true };
+  policyTest: Result<"policyTest">;
   sessionIntent: Result<"sessionIntent">;
   claim: Result<"claim">;
   release: { released: number };
@@ -227,6 +229,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     checkEdit: async (p: Parameters<Engine["checkEdit"]>[0]) => {
       return engine.checkEdit(p);
     },
+    policyTest: (p: Parameters<Engine["policyTest"]>[0]) => engine.policyTest(p),
     recordEdit: async (p: Parameters<Engine["recordEdit"]>[0]) => {
       return engine.recordEdit(p);
     },

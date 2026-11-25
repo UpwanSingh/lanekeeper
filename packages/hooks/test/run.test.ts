@@ -16,9 +16,10 @@ afterEach(async () => {
   daemons = [];
 });
 
-async function setup(config?: string) {
+async function setup(config?: string, policy?: string) {
   const files: Record<string, string> = { "src/auth.ts": AUTH, "src/app.ts": APP };
   if (config) files[".lanekeeper/config.yml"] = config;
+  if (policy) files[".lanekeeper/policy.yml"] = policy;
   const repo = makeRepo(files);
   repos.push(repo);
   const moscow = repo.addWorktree("moscow");
@@ -99,6 +100,39 @@ describe("lanekeeper hook", () => {
       permissionDecision: "deny",
     });
     expect(r.json?.hookSpecificOutput?.permissionDecisionReason).toMatch(/login/);
+  });
+
+  it("denies an edit a repository policy forbids, even in warn mode, naming the policy", async () => {
+    // Warn mode: clashes only warn, but a policy `deny` is a hard rule.
+    const { berlin } = await setup(
+      undefined,
+      "version: 1\nrules:\n  - id: no-agent-secrets\n    match: { paths: ['**/.env*'] }\n    effect: deny\n    message: Agents may not edit secrets. Ask a human.\n",
+    );
+    const r = await hook("pre-tool-use", {
+      ...base(berlin.dir, "PreToolUse"),
+      tool_name: "Write",
+      tool_use_id: "t-pol",
+      tool_input: { file_path: join(berlin.dir, ".env.local"), content: "SECRET=1\n" },
+    });
+    expect(r.json?.hookSpecificOutput).toMatchObject({
+      hookEventName: "PreToolUse",
+      permissionDecision: "deny",
+    });
+    expect(r.json?.hookSpecificOutput?.permissionDecisionReason).toMatch(/Agents may not edit secrets/);
+  });
+
+  it("allows an edit outside any policy rule", async () => {
+    const { berlin } = await setup(
+      undefined,
+      "rules:\n  - id: no-secrets\n    match: { paths: ['**/.env*'] }\n    effect: deny\n",
+    );
+    const r = await hook("pre-tool-use", {
+      ...base(berlin.dir, "PreToolUse"),
+      tool_name: "Write",
+      tool_use_id: "t-ok",
+      tool_input: { file_path: join(berlin.dir, "src/new.ts"), content: "export const x = 1;\n" },
+    });
+    expect(r.json?.hookSpecificOutput?.permissionDecision).toBeUndefined();
   });
 
   it("stays silent for harmless edits and non-edit tools", async () => {

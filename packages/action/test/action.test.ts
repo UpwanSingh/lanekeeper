@@ -1,6 +1,6 @@
 // The Action end to end on a GitHub-like fixture: real git (bare origin, refs/pull/N/head, shallow checkout),
 // the real REST client against a local fake API, real build/test commands for the combined check.
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -202,5 +202,23 @@ describe("Lanekeeper GitHub Action", () => {
     const r = await action(gh, root, prEvent(gh, 2), { "fail-on": "sometimes" });
     expect(r.code).toBe(0);
     expect(r.log.join("\n")).toMatch(/::warning::Lanekeeper could not run/);
+  });
+
+  it("fails when a policy requires a combined check but none is configured", async () => {
+    const { gh, root } = await setup();
+    mkdirSync(join(gh.workspace, ".lanekeeper"), { recursive: true });
+    writeFileSync(
+      join(gh.workspace, ".lanekeeper", "policy.yml"),
+      "version: 1\nrules:\n  - id: combined-before-merge\n    ci: { requireCombinedCheck: true }\n",
+    );
+    // PR 6 is harmless, but with no build-command/test-command the policy can't be satisfied.
+    const r = await action(gh, root, prEvent(gh, 6));
+    expect(r.code).toBe(1);
+    expect(r.log.join("\n")).toMatch(
+      /::error::Repository policy \(combined-before-merge\) requires a combined check/,
+    );
+    // With a test command, the policy is satisfied and the job runs normally.
+    const ok = await action(gh, root, prEvent(gh, 6), { "test-command": 'node -e "process.exit(0)"' });
+    expect(ok.code).toBe(0);
   });
 });

@@ -5,7 +5,8 @@
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./policy": "./src/policy/index.ts"
   },
   "files": [
     "dist"
@@ -15,6 +16,10 @@
       ".": {
         "types": "./dist/index.d.ts",
         "import": "./dist/index.js"
+      },
+      "./policy": {
+        "types": "./dist/policy/index.d.ts",
+        "import": "./dist/policy/index.js"
       }
     }
   },
@@ -24,6 +29,7 @@
     "coverage": "vitest run --coverage"
   },
   "dependencies": {
-    "@lanekeeper/protocol": "workspace:*"
+    "@lanekeeper/protocol": "workspace:*",
+    "zod": "^4.6.7"
   }
 }

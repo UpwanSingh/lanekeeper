@@ -37,6 +37,7 @@ export const IpcParams = {
     intent: z.string().max(200).optional(),
   }),
   sessionEnd: Where.extend({ sessionId: z.string().min(1), transcriptPath: z.string().optional() }),
+  policyTest: Where.extend({ file: z.string().optional(), agentKind: AgentKindSchema.optional() }),
   sessionIntent: Where.extend({
     sessionId: z.string().min(1),
     intent: z.string().max(200),

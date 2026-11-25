@@ -700,6 +700,48 @@ const mcp: CommandDef = {
   },
 };
 
+const policy: CommandDef = {
+  name: "policy test",
+  usage: "lk policy test [file] [--agent <kind>] [--json]",
+  summary:
+    "Check .lanekeeper/policy.yml: list the rules (and any error), and, with a file, what an edit to it would trigger now.",
+  group: "Enterprise (v2)",
+  options: [
+    { name: "agent", type: "string", description: "Evaluate as this agent kind (e.g. claude-code, human)." },
+    JSON_OPTION,
+  ],
+  async run(ctx) {
+    const arg = ctx.positionals[0];
+    const file = arg
+      ? relative(await repoRoot(ctx.cwd), resolve(ctx.cwd, arg))
+          .split(sep)
+          .join("/")
+      : undefined;
+    const r = await rpc(ctx, "policyTest", {
+      cwd: ctx.cwd,
+      ...(file ? { file } : {}),
+      ...(ctx.values.agent ? { agentKind: ctx.values.agent as never } : {}),
+    });
+    if (ctx.json) {
+      printJson(r);
+      return r.decisions?.some((d) => d.effect === "deny") ? EXIT.clashes : EXIT.ok;
+    }
+    if (r.error) print(c.red(`policy.yml has an error and is not enforced: ${r.error}`));
+    print(
+      r.rules.length
+        ? `${r.rules.length} ${r.rules.length === 1 ? "rule" : "rules"}: ${r.rules.map((x) => x.id).join(", ")}`
+        : "No policy rules.",
+    );
+    if (r.ci.requireCombinedCheck)
+      print(c.dim(`CI: a combined check is required (${r.ci.rules.join(", ")}).`));
+    if (!file) return EXIT.ok;
+    if (r.decisions && r.decisions.length === 0) print(c.green(`An edit to ${file} is allowed by policy.`));
+    for (const d of r.decisions ?? [])
+      print(`${d.effect === "deny" ? c.red("deny") : c.yellow("warn")} ${c.dim(d.ruleId)}: ${d.message}`);
+    return r.decisions?.some((d) => d.effect === "deny") ? EXIT.clashes : EXIT.ok;
+  },
+};
+
 export const COMMANDS: CommandDef[] = [
   status,
   check,
@@ -721,13 +763,7 @@ export const COMMANDS: CommandDef[] = [
   daemonLogs,
   daemonRun,
   ...teamCommands(VERSION),
-  stub(
-    "policy test",
-    "lk policy test [file]",
-    "Evaluate policies against current changes.",
-    "Enterprise (v2)",
-    ENTERPRISE,
-  ),
+  policy,
   stub(
     "usage",
     "lk usage [--by agent|lane|day]",

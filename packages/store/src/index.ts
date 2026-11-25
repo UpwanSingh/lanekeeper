@@ -243,6 +243,10 @@ export class Store {
     });
   }
 
+  getSession(id: string): SessionRecord | null {
+    return this.listSessions().find((s) => s.id === id) ?? null;
+  }
+
   // ---- caches
 
   /** Parse cache backed by SQLite, so a daemon restart doesn't re-parse the repository. */

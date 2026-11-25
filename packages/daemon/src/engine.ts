@@ -49,6 +49,14 @@ import {
   planMerge,
   rulesConfigFrom,
 } from "@lanekeeper/rules";
+import {
+  type CiPolicy,
+  evaluateCi as evaluatePolicyCi,
+  evaluateEdit as evaluatePolicyEdit,
+  type Policy,
+  type PolicyDecision,
+  parsePolicy,
+} from "@lanekeeper/rules/policy";
 import { type LaneRecord, type SessionRecord, Store } from "@lanekeeper/store";
 import { parse as parseYaml } from "yaml";
 
@@ -127,6 +135,8 @@ export interface CheckEditResult {
   clashes: Clash[];
   /** Clashes the edit would create (absent before it). */
   introduced: Clash[];
+  /** Repository-policy decisions this edit triggers (PLAN.md §23). */
+  policy: PolicyDecision[];
 }
 
 export type ClaimResult =
@@ -158,6 +168,28 @@ export function loadConfig(
   } catch (err) {
     return {
       config: DEFAULT_CONFIG,
+      error: `invalid YAML: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+}
+
+/** Loads `.lanekeeper/policy.yml` (fail open): a missing file is an empty policy, an invalid one enforces nothing and reports why. */
+export function loadPolicy(
+  repoRoot: string,
+  path = join(repoRoot, ".lanekeeper", "policy.yml"),
+): { policy: Policy; error: string | null } {
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return parsePolicy({});
+    return { policy: { version: 1, rules: [] }, error: String(err) };
+  }
+  try {
+    return parsePolicy(parseYaml(text) ?? {});
+  } catch (err) {
+    return {
+      policy: { version: 1, rules: [] },
       error: `invalid YAML: ${err instanceof Error ? err.message : String(err)}`,
     };
   }
@@ -195,6 +227,8 @@ export class Engine {
   readonly machineId: string;
   config: LanekeeperConfig;
   configError: string | null;
+  policy: Policy;
+  policyError: string | null;
   base = "";
   baseCommit = "";
   private ctx: ChangeContext | null = null;
@@ -232,6 +266,10 @@ export class Engine {
     this.config = config;
     this.configError = error;
     if (error) this.log(`config: ${error} (using defaults)`);
+    const loaded = loadPolicy(opts.repoRoot);
+    this.policy = loaded.policy;
+    this.policyError = loaded.error;
+    if (loaded.error) this.log(`policy: ${loaded.error} (ignoring the policy file)`);
   }
 
   static async open(opts: EngineOptions): Promise<Engine> {
@@ -652,9 +690,17 @@ export class Engine {
     const after = this.detect([projected, ...others], inputs).filter(involves);
     const existing = new Set(before.map((c) => c.id));
     const introduced = after.filter((c) => !existing.has(c.id));
-    const decision = decide(lane.id, after, this.config.mode, {
+    const clashDecision = decide(lane.id, after, this.config.mode, {
       introduced: new Set(introduced.map((c) => c.id)),
     });
+    const policy = this.evaluatePolicy(lane, p.edit.file, p.sessionId);
+    // A policy `deny` is a hard rule: it blocks regardless of warn/block mode (unlike a clash, which only
+    // blocks in block mode). Clash reasons and policy reasons are shown together.
+    const policyDenies = policy.filter((d) => d.effect === "deny");
+    const decision: Decision =
+      policyDenies.length && clashDecision.kind !== "deny"
+        ? { kind: "deny", clashes: [], reason: policyDenies.map((d) => d.message).join("\n") }
+        : clashDecision;
     this.store.appendEvent({
       type: "edit.checked",
       laneId: lane.id,
@@ -662,10 +708,53 @@ export class Engine {
       data: {
         decision: decision.kind,
         introduced: introduced.map((c) => ({ id: c.id, rule: c.rule, severity: c.severity })),
+        ...(policy.length ? { policy: policy.map((d) => ({ rule: d.ruleId, effect: d.effect })) } : {}),
       },
     });
     this.unheard(p.sessionId, introduced);
-    return { laneId: lane.id, labels: this.labels(), decision, clashes: after, introduced };
+    return { laneId: lane.id, labels: this.labels(), decision, clashes: after, introduced, policy };
+  }
+
+  /** Repository-policy decisions for an edit to `file` in `lane` (PLAN.md §23). */
+  evaluatePolicy(
+    lane: LaneRecord,
+    file: string,
+    sessionId?: string,
+    agentKind?: AgentKind,
+  ): PolicyDecision[] {
+    if (this.policy.rules.length === 0) return [];
+    const rel = isAbsolute(file) ? relative(lane.worktreePath, canonicalPath(file)) : file;
+    const session = sessionId ? this.store.getSession(sessionId) : null;
+    const claims = this.store.listClaims(this.iso());
+    const lanes = [...this.lanes.values()].map((l) => ({
+      laneId: l.id,
+      files: (this.changeSets.get(l.id)?.files ?? []).map((f) => f.path),
+    }));
+    return evaluatePolicyEdit(this.policy, {
+      file: rel,
+      agentKind: agentKind ?? session?.kind ?? "other",
+      laneId: lane.id,
+      heldClaims: claims.filter((c) => c.laneId === lane.id).map((c) => ({ mode: c.mode, target: c.target })),
+      lanes,
+    });
+  }
+
+  /** `lk policy test`: the loaded policy's status, and (with a file) what an edit to it would trigger. */
+  policyTest(p: { cwd: string; file?: string; agentKind?: AgentKind }): {
+    error: string | null;
+    rules: { id: string }[];
+    ci: CiPolicy;
+    decisions: PolicyDecision[] | null;
+  } {
+    const decisions = p.file
+      ? this.evaluatePolicy(this.requireLane(p.cwd), p.file, undefined, p.agentKind)
+      : null;
+    return {
+      error: this.policyError,
+      rules: this.policy.rules.map((r) => ({ id: r.id })),
+      ci: evaluatePolicyCi(this.policy),
+      decisions,
+    };
   }
 
   /** An edit happened in a lane: recompute it now and renew the session's claims. */

@@ -4,7 +4,8 @@
 import { appendFileSync } from "node:fs";
 import { createChangeContext } from "@lanekeeper/analysis";
 import { gitLine, runGit } from "@lanekeeper/analysis/git";
-import { loadConfig } from "@lanekeeper/daemon";
+import { loadConfig, loadPolicy } from "@lanekeeper/daemon";
+import { evaluateCi } from "@lanekeeper/rules/policy";
 import { type Analysis, analyze } from "./analyze.ts";
 import { reportToCloud } from "./cloud.ts";
 import { GitHub, GitHubError } from "./github.ts";
@@ -105,6 +106,17 @@ async function onPullRequest(
   fetchImpl?: typeof fetch,
 ): Promise<number> {
   const cfg = config(ctx, inputs, write);
+  // A `ci.requireCombinedCheck` policy fails the job if no combined check can run (PLAN.md §23).
+  const ciPolicy = evaluateCi(loadPolicy(ctx.workspace).policy);
+  const hasCombined = Boolean(
+    (inputs.buildCommand ?? cfg.ci.buildCommand) || (inputs.testCommand ?? cfg.ci.testCommand),
+  );
+  if (ciPolicy.requireCombinedCheck && !hasCombined) {
+    write(
+      `::error::Repository policy (${ciPolicy.rules.join(", ")}) requires a combined check, but no build-command or test-command is configured.`,
+    );
+    return 1;
+  }
   const open = (await gh.openPulls(pull.baseRef)).filter(
     (p) => p.number !== pull.number && (inputs.includeDrafts || !p.draft),
   );
