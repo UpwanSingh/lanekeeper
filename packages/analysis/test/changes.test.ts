@@ -1,0 +1,433 @@
+import { DEFAULT_CONFIG, type LaneChangeSet, LanekeeperConfigSchema } from "@lanekeeper/protocol";
+import { afterEach, describe, expect, it } from "vitest";
+import { type Files, type FixtureRepo, makeRepo } from "../../../e2e/fixtures/make-repo.ts";
+import {
+  type ChangeContext,
+  computeChangeSet,
+  createChangeContext,
+  projectEdit,
+} from "../src/changes/index.ts";
+
+let repos: FixtureRepo[] = [];
+afterEach(() => {
+  for (const r of repos) r.cleanup();
+  repos = [];
+});
+
+const AUTH = `export interface User { id: string }
+
+export function login(user: User): boolean {
+  return user.id.length > 0;
+}
+
+export function logout(user: User): void {
+  console.log("bye", user.id);
+}
+`;
+
+async function setup(files: Files, config = DEFAULT_CONFIG) {
+  const repo = makeRepo(files);
+  repos.push(repo);
+  const base = repo.git("rev-parse", "HEAD");
+  const ctx = await createChangeContext(repo.dir, base, config);
+  return { repo, base, ctx };
+}
+
+async function laneSet(
+  ctx: ChangeContext,
+  repo: FixtureRepo,
+  name: string,
+  files: Files,
+  remove: string[] = [],
+) {
+  const wt = repo.addWorktree(name);
+  wt.write(files);
+  if (remove.length) wt.remove(...remove);
+  const { changeSet } = await computeChangeSet(name, wt.dir, ctx);
+  return { wt, cs: changeSet };
+}
+
+function change(cs: LaneChangeSet, symbolId: string) {
+  return cs.symbolChanges.find((c) => c.symbolId === symbolId);
+}
+
+describe("symbol changes", () => {
+  it("detects signature changes with arity and the new signature text", async () => {
+    const { repo, ctx } = await setup({ "src/auth.ts": AUTH });
+    const { cs } = await laneSet(ctx, repo, "a", {
+      "src/auth.ts": AUTH.replace("login(user: User)", "login(user: User, opts: { remember: boolean })"),
+    });
+    expect(change(cs, "ts:src/auth.ts#login")).toMatchObject({
+      changeType: "signature_changed",
+      kind: "function",
+      exported: true,
+      arityBefore: { min: 1, max: 1 },
+      arityAfter: { min: 2, max: 2 },
+      signatureText: "function login(user: User, opts: { remember: boolean }): boolean",
+    });
+    expect(cs.symbolChanges).toHaveLength(1);
+    expect(cs.files).toEqual([expect.objectContaining({ path: "src/auth.ts", status: "M" })]);
+  });
+
+  it("detects body changes, additions and removals, including uncommitted and untracked work", async () => {
+    const { repo, ctx } = await setup({ "src/auth.ts": AUTH });
+    const { cs } = await laneSet(ctx, repo, "a", {
+      "src/auth.ts": AUTH.replace("length > 0", "length > 1").replace(/export function logout[\s\S]*$/, ""),
+      "src/new.ts": "export function fresh() { return 1; }\n",
+    });
+    expect(change(cs, "ts:src/auth.ts#login")?.changeType).toBe("body_changed");
+    expect(change(cs, "ts:src/auth.ts#logout")?.changeType).toBe("removed");
+    expect(change(cs, "ts:src/new.ts#fresh")?.changeType).toBe("added");
+  });
+
+  it("pairs a removed and an added symbol with the same body as a rename or move", async () => {
+    const body =
+      "export function login(user: User): boolean {\n  const ok = user.id.length > 0 && user.id !== 'guest';\n  return ok;\n}\n";
+    const { repo, ctx } = await setup({
+      "src/auth.ts": `import type { User } from "./types";\n${body}`,
+      "src/types.ts": "export interface User { id: string }\n",
+    });
+    const renamed = await laneSet(ctx, repo, "a", {
+      "src/auth.ts": `import type { User } from "./types";\n${body.replace("login", "signIn")}`,
+    });
+    expect(change(renamed.cs, "ts:src/auth.ts#login")).toMatchObject({
+      changeType: "renamed",
+      renamedTo: "ts:src/auth.ts#signIn",
+    });
+    expect(change(renamed.cs, "ts:src/auth.ts#signIn")).toBeUndefined();
+    const moved = await laneSet(ctx, repo, "b", {
+      "src/session.ts": `import type { User } from "./types";\n${body}`,
+      "src/auth.ts": `import type { User } from "./types";\n`,
+    });
+    expect(change(moved.cs, "ts:src/auth.ts#login")).toMatchObject({
+      changeType: "moved",
+      renamedTo: "ts:src/session.ts#login",
+    });
+  });
+
+  it("does not report symbols as removed when the new version has syntax errors", async () => {
+    const { repo, ctx } = await setup({ "src/auth.ts": AUTH });
+    const { cs } = await laneSet(ctx, repo, "a", {
+      "src/auth.ts": AUTH.replace("return user.id.length > 0;", "return user.id.length > ("),
+    });
+    expect(cs.symbolChanges.filter((c) => c.changeType === "removed")).toEqual([]);
+  });
+
+  it("skips files matched by config ignore globs", async () => {
+    const config = LanekeeperConfigSchema.parse({ ignore: ["src/gen/**"] });
+    const { repo, ctx } = await setup({ "src/gen/api.ts": "export function a() {}\n" }, config);
+    const { cs } = await laneSet(ctx, repo, "a", { "src/gen/api.ts": "export function a(x: number) {}\n" });
+    expect(cs.symbolChanges).toEqual([]);
+    expect(cs.files).toEqual([]);
+  });
+});
+
+describe("references added", () => {
+  const base = {
+    "src/auth.ts": AUTH,
+    "src/index.ts": 'export * from "./auth";\n',
+    "src/app.ts":
+      'import { login } from "./auth";\nimport type { User } from "./auth";\n\nexport function main(u: User) {\n  return login(u);\n}\n',
+    "tsconfig.json": '{ "compilerOptions": { "baseUrl": ".", "paths": { "@/*": ["src/*"] } } } // comment\n',
+    "package.json": '{ "dependencies": { "react": "18.3.0" } }\n',
+  };
+
+  it("reports only new uses, resolved through imports", async () => {
+    const { repo, ctx } = await setup(base);
+    const { cs } = await laneSet(ctx, repo, "b", {
+      "src/app.ts": `${base["src/app.ts"]}\nexport function second(u: User) {\n  return login(u) && login(u);\n}\n`,
+    });
+    const logins = cs.referencesAdded.filter((r) => r.resolved === "ts:src/auth.ts#login");
+    expect(logins).toHaveLength(2);
+    expect(logins[0]).toMatchObject({
+      file: "src/app.ts",
+      line: 9,
+      confidence: 0.95,
+      argCount: 1,
+      usage: "call",
+      fromSymbolId: "ts:src/app.ts#second",
+    });
+    expect(cs.referencesAdded.some((r) => r.line === 5)).toBe(false);
+  });
+
+  it("resolves barrels, path aliases, .js specifiers, namespaces and new files in the lane", async () => {
+    const { repo, ctx } = await setup(base);
+    const { cs } = await laneSet(ctx, repo, "b", {
+      "src/feature.ts": `import { login } from "./index";
+import { logout } from "@/auth";
+import * as auth from "./auth.js";
+import { helper } from "./helper";
+import React from "react";
+
+export function run(u: auth.User) {
+  login(u);
+  logout(u);
+  auth.login(u);
+  helper();
+  React.createElement("div");
+}
+`,
+      "src/helper.ts": "export function helper() {}\n",
+    });
+    const byLine = Object.fromEntries(
+      cs.referencesAdded.map((r) => [`${r.line}:${r.targetName}`, r.resolved]),
+    );
+    expect(byLine["8:login"]).toBe("ts:src/auth.ts#login");
+    expect(byLine["9:logout"]).toBe("ts:src/auth.ts#logout");
+    expect(byLine["10:login"]).toBe("ts:src/auth.ts#login");
+    expect(byLine["11:helper"]).toBe("ts:src/helper.ts#helper");
+    expect(byLine["7:User"]).toBe("ts:src/auth.ts#User");
+    // external packages are not tracked
+    expect(cs.referencesAdded.some((r) => r.targetName === "createElement" || r.targetName === "React")).toBe(
+      false,
+    );
+  });
+
+  it("falls back to a unique name in the repo at 0.8 and marks ambiguous names 0.4", async () => {
+    const { repo, ctx } = await setup({
+      "lib/a.js": "function uniqueThing() {}\nfunction dup() {}\nmodule.exports = { uniqueThing, dup };\n",
+      "lib/b.js": "function dup() {}\nmodule.exports = { dup };\n",
+    });
+    const { cs } = await laneSet(ctx, repo, "b", {
+      "lib/c.js": "uniqueThing();\ndup();\nnothingAnywhere();\n",
+    });
+    expect(cs.referencesAdded.find((r) => r.targetName === "uniqueThing")).toMatchObject({
+      resolved: "js:lib/a.js#uniqueThing",
+      confidence: 0.8,
+    });
+    const dup = cs.referencesAdded.find((r) => r.targetName === "dup")!;
+    expect(dup.resolved).toBeUndefined();
+    expect(dup.confidence).toBe(0.4);
+    expect(cs.referencesAdded.some((r) => r.targetName === "nothingAnywhere")).toBe(false);
+  });
+
+  it("resolves Python relative and absolute imports", async () => {
+    const { repo, ctx } = await setup({
+      "app/__init__.py": "",
+      "app/auth.py": "def login(user):\n    return True\n",
+      "app/views.py": "from .auth import login\n",
+    });
+    const { cs } = await laneSet(ctx, repo, "b", {
+      "app/views.py":
+        "from .auth import login\nimport app.auth as a\n\ndef view(u):\n    login(u)\n    return a.login(u)\n",
+    });
+    const resolved = cs.referencesAdded
+      .filter((r) => r.resolved === "py:app/auth.py#login")
+      .map((r) => r.line);
+    expect(resolved).toEqual([5, 6]);
+  });
+
+  it("honours lanekeeper-ignore comments", async () => {
+    const { repo, ctx } = await setup(base);
+    const { cs } = await laneSet(ctx, repo, "b", {
+      "src/app.ts": `${base["src/app.ts"]}\nexport function x(u: User) {\n  // lanekeeper-ignore R2\n  login(u);\n  login(u); // lanekeeper-ignore\n  return login(u);\n}\n`,
+    });
+    const logins = cs.referencesAdded.filter((r) => r.targetName === "login");
+    expect(logins.map((r) => [r.line, r.suppressedRules])).toEqual([
+      [10, ["R2"]],
+      [11, ["*"]],
+      [12, undefined],
+    ]);
+  });
+});
+
+describe("special changes", () => {
+  it("reports migrations, dependency changes, lockfiles, env declarations and routes", async () => {
+    const { repo, ctx } = await setup({
+      "package.json": '{ "dependencies": { "react": "18.3.0", "zod": "3.0.0" } }\n',
+      "pnpm-lock.yaml": "lockfileVersion: 9\n",
+      ".env.example": "API_URL=http://localhost\n",
+      "db/migrations/0041_init.sql": "CREATE TABLE users (id int);\n",
+      "src/server.ts": 'app.get("/health", h);\n',
+    });
+    const { cs } = await laneSet(ctx, repo, "a", {
+      "package.json": '{ "dependencies": { "react": "19.0.0", "left-pad": "1.0.0" } }\n',
+      "pnpm-lock.yaml": "lockfileVersion: 9\n# changed\n",
+      ".env.example": "API_URL=http://localhost\nSECRET_KEY=change-me\n",
+      "db/migrations/0042_orders.sql": "ALTER TABLE users ADD COLUMN x int;\nCREATE TABLE orders (id int);\n",
+      "src/server.ts":
+        'app.get("/health", h);\napp.post("/users/:id", h);\nconst k = process.env.NEW_FLAG;\n',
+    });
+    expect(cs.special).toEqual(
+      expect.arrayContaining([
+        {
+          kind: "dependency",
+          file: "package.json",
+          ecosystem: "npm",
+          name: "react",
+          before: "18.3.0",
+          after: "19.0.0",
+        },
+        { kind: "dependency", file: "package.json", ecosystem: "npm", name: "left-pad", after: "1.0.0" },
+        { kind: "dependency", file: "package.json", ecosystem: "npm", name: "zod", before: "3.0.0" },
+        { kind: "lockfile", file: "pnpm-lock.yaml" },
+        expect.objectContaining({
+          kind: "env",
+          file: ".env.example",
+          name: "SECRET_KEY",
+          valueHash: expect.any(String),
+        }),
+        {
+          kind: "migration",
+          file: "db/migrations/0042_orders.sql",
+          dir: "db/migrations",
+          seq: "0042",
+          seqType: "number",
+          tables: ["orders", "users"],
+        },
+        { kind: "route", file: "src/server.ts", method: "POST", path: "/users/:id" },
+        { kind: "env", file: "src/server.ts", name: "NEW_FLAG" },
+      ]),
+    );
+    expect(cs.special.filter((s) => s.kind === "env" && s.name === "API_URL")).toEqual([]);
+    expect(cs.special.filter((s) => s.kind === "route" && s.path === "/health")).toEqual([]);
+    expect(JSON.stringify(cs)).not.toContain("change-me");
+  });
+});
+
+describe("caching and projection", () => {
+  it("reuses the change set while the worktree is unchanged", async () => {
+    const { repo, ctx } = await setup({ "src/auth.ts": AUTH });
+    const wt = repo.addWorktree("a");
+    wt.write({ "src/auth.ts": AUTH.replace("length > 0", "length > 2") });
+    const first = await computeChangeSet("a", wt.dir, ctx);
+    const second = await computeChangeSet("a", wt.dir, ctx);
+    expect(first.cached).toBe(false);
+    expect(second.cached).toBe(true);
+    expect(second.changeSet).toEqual(first.changeSet);
+    wt.write({ "src/auth.ts": AUTH.replace("length > 0", "length > 3") });
+    expect((await computeChangeSet("a", wt.dir, ctx)).cached).toBe(false);
+  });
+
+  it("projects a pending edit without touching the worktree", async () => {
+    const app = 'import { login } from "./auth";\n\nexport function main() {\n  return 1;\n}\n';
+    const { repo, ctx } = await setup({ "src/auth.ts": AUTH, "src/app.ts": app });
+    const wt = repo.addWorktree("b");
+    const { changeSet } = await computeChangeSet("b", wt.dir, ctx);
+    const projected = await projectEdit(changeSet, wt.dir, ctx, {
+      file: `${wt.dir}/src/app.ts`,
+      edits: [{ oldString: "return 1;", newString: "return login(u);" }],
+    });
+    expect(projected.referencesAdded).toEqual([
+      expect.objectContaining({ resolved: "ts:src/auth.ts#login", line: 4, argCount: 1 }),
+    ]);
+    expect(projected.files).toEqual([
+      { path: "src/app.ts", status: "M", hunks: [{ oldStart: 4, oldLines: 1, newStart: 4, newLines: 1 }] },
+    ]);
+    expect(change(projected, "ts:src/app.ts#main")?.changeType).toBe("body_changed");
+    expect(wt.git("status", "--porcelain")).toBe("");
+    const created = await projectEdit(changeSet, wt.dir, ctx, {
+      file: "src/new.ts",
+      content: "export function n() { return 1; }\n",
+    });
+    expect(change(created, "ts:src/new.ts#n")?.changeType).toBe("added");
+  });
+
+  it("projects an edit in a 2,000-line file within the hook budget", async () => {
+    const big = Array.from(
+      { length: 400 },
+      (_, i) => `export function f${i}(a: number): number {\n  const b = a * ${i};\n  return b + 1;\n}\n`,
+    ).join("\n");
+    const { repo, ctx } = await setup({ "src/big.ts": big });
+    const wt = repo.addWorktree("b");
+    const { changeSet } = await computeChangeSet("b", wt.dir, ctx);
+    await projectEdit(changeSet, wt.dir, ctx, {
+      file: "src/big.ts",
+      edits: [{ oldString: "a * 7;", newString: "a * 8;" }],
+    });
+    const start = performance.now();
+    const projected = await projectEdit(changeSet, wt.dir, ctx, {
+      file: "src/big.ts",
+      edits: [{ oldString: "a * 3;", newString: "a * 4;" }],
+    });
+    const ms = performance.now() - start;
+    expect(change(projected, "ts:src/big.ts#f3")?.changeType).toBe("body_changed");
+    expect(ms).toBeLessThan(50);
+  });
+});
+
+describe("review regressions", () => {
+  it("still reports lockfile changes when the lockfile is too large to parse", async () => {
+    const big = `lockfileVersion: 9\n${"# padding line\n".repeat(80_000)}`;
+    const { repo, ctx } = await setup({ "pnpm-lock.yaml": big });
+    const { cs } = await laneSet(ctx, repo, "a", { "pnpm-lock.yaml": `${big}# changed\n` });
+    expect(cs.special).toEqual([{ kind: "lockfile", file: "pnpm-lock.yaml" }]);
+  });
+
+  it("does not report existing calls as new when their function is renamed", async () => {
+    const util = "export function query(sql: string) {\n  return sql;\n}\n";
+    const user =
+      'import { query } from "./db";\n\nexport function loadUser(id: string) {\n  const rows = query(`select ${id}`);\n  return rows;\n}\n';
+    const { repo, ctx } = await setup({ "src/db.ts": util, "src/user.ts": user });
+    const { cs } = await laneSet(ctx, repo, "a", { "src/user.ts": user.replace("loadUser", "fetchUser") });
+    expect(cs.referencesAdded).toEqual([]);
+    expect(change(cs, "ts:src/user.ts#loadUser")).toMatchObject({
+      changeType: "renamed",
+      renamedTo: "ts:src/user.ts#fetchUser",
+    });
+  });
+
+  it("attaches rule-scoped suppressions instead of dropping the change", async () => {
+    const { repo, ctx } = await setup({ "src/auth.ts": AUTH });
+    const { cs } = await laneSet(ctx, repo, "a", {
+      "src/auth.ts": AUTH.replace(
+        "export function login(user: User)",
+        "// lanekeeper-ignore R2\nexport function login(user: User, extra: number)",
+      ),
+    });
+    expect(change(cs, "ts:src/auth.ts#login")).toMatchObject({
+      changeType: "signature_changed",
+      suppressedRules: ["R2"],
+    });
+  });
+
+  it("does not guess targets for bare names in ES modules", async () => {
+    const { repo, ctx } = await setup({ "src/a.ts": "export function onlyHere() {}\n" });
+    const { cs } = await laneSet(ctx, repo, "b", {
+      "src/b.ts": 'import { x } from "./x";\nexport function go() {\n  onlyHere();\n}\n',
+    });
+    expect(cs.referencesAdded.some((r) => r.targetName === "onlyHere")).toBe(false);
+  });
+
+  it("projects with the same view of the lane as the full computation", async () => {
+    const main = "export function main() {\n  return 1;\n}\n";
+    const { repo, ctx } = await setup({ "src/main.ts": main });
+    const wt = repo.addWorktree("b");
+    wt.write({ "src/util.ts": "export function helper() {\n  return 2;\n}\n" });
+    const { changeSet } = await computeChangeSet("b", wt.dir, ctx);
+    const projected = await projectEdit(changeSet, wt.dir, ctx, {
+      file: "src/main.ts",
+      content: 'import { helper } from "./util";\nexport function main() {\n  return helper();\n}\n',
+    });
+    expect(projected.referencesAdded).toEqual([
+      expect.objectContaining({ resolved: "ts:src/util.ts#helper" }),
+    ]);
+  });
+
+  it("keeps a cross-file move when the destination file is edited again", async () => {
+    const body =
+      "export function login(id: string) {\n  const ok = id.length > 0 && id !== 'guest' && id !== 'root';\n  return ok;\n}\n";
+    const { repo, ctx } = await setup({ "src/auth.ts": body, "src/session.ts": "export const s = 1;\n" });
+    const wt = repo.addWorktree("b");
+    wt.write({ "src/auth.ts": "", "src/session.ts": `export const s = 1;\n${body}` });
+    const { changeSet } = await computeChangeSet("b", wt.dir, ctx);
+    expect(change(changeSet, "ts:src/auth.ts#login")?.changeType).toBe("moved");
+    const projected = await projectEdit(changeSet, wt.dir, ctx, {
+      file: "src/session.ts",
+      edits: [{ oldString: "s = 1", newString: "s = 2" }],
+    });
+    expect(change(projected, "ts:src/auth.ts#login")).toMatchObject({
+      changeType: "moved",
+      renamedTo: "ts:src/session.ts#login",
+    });
+    expect(change(projected, "ts:src/session.ts#login")).toBeUndefined();
+    const fromSource = await projectEdit(changeSet, wt.dir, ctx, {
+      file: "src/auth.ts",
+      content: "// empty\n",
+    });
+    expect(change(fromSource, "ts:src/auth.ts#login")).toMatchObject({
+      changeType: "moved",
+      renamedTo: "ts:src/session.ts#login",
+    });
+  });
+});

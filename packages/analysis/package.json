@@ -24,8 +24,11 @@
   },
   "dependencies": {
     "@lanekeeper/protocol": "workspace:*",
+    "@lanekeeper/rules": "workspace:*",
+    "diff": "9.0.0",
     "smol-toml": "1.9.1",
-    "web-tree-sitter": "0.27.2"
+    "web-tree-sitter": "0.27.2",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tree-sitter-grammars/tree-sitter-kotlin": "1.1.0",

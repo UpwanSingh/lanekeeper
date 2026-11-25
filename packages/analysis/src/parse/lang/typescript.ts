@@ -120,8 +120,11 @@ function declareStatement(ctx: Ctx, node: Node, prefix: string, exported: boolea
 function declareExport(ctx: Ctx, node: Node, prefix: string): void {
   const source = stringValue(node.childForFieldName("source"));
   const decl = node.childForFieldName("declaration");
+  const isDefault = hasChild(node, "default");
   if (decl) {
     declareStatement(ctx, decl, prefix, true);
+    const name = decl.childForFieldName("name")?.text;
+    if (isDefault && name && !prefix) ctx.out.defaultExport = name;
     return;
   }
   const value = node.childForFieldName("value");
@@ -129,6 +132,7 @@ function declareExport(ctx: Ctx, node: Node, prefix: string): void {
     if (value.type === "identifier") ctx.exportedLocals.add(value.text);
     else if (FUNCTION_VALUES.has(value.type)) addFunction(ctx, value, "default", prefix, true, "function");
     else if (CLASS_TYPES.has(value.type)) declareClass(ctx, value, prefix, true, "default");
+    if (!prefix) ctx.out.defaultExport = value.type === "identifier" ? value.text : "default";
     return;
   }
   const clause = node.namedChildren.find((c) => c?.type === "export_clause");
@@ -570,7 +574,10 @@ function declareCommonJsExport(ctx: Ctx, node: Node): void {
   if (left?.type !== "member_expression" || !right) return;
   const target = left.text;
   if (target === "module.exports") {
-    if (right.type === "identifier") ctx.exportedLocals.add(right.text);
+    if (right.type === "identifier") {
+      ctx.exportedLocals.add(right.text);
+      ctx.out.defaultExport = right.text;
+    }
     for (const p of right.type === "object" ? right.namedChildren : []) {
       if (p?.type === "shorthand_property_identifier") ctx.exportedLocals.add(p.text);
       else if (p?.type === "pair") {
@@ -652,10 +659,19 @@ function shadowedImports(ctx: Ctx, scope: Node): Set<string> | null {
     }
   };
   const params = scope.childForFieldName("parameters") ?? scope.childForFieldName("parameter");
+  // Only binding patterns declare names; type annotations and default values merely use them.
+  const bindPattern = (pattern: Node | null | undefined) => {
+    if (!pattern) return;
+    if (pattern.type === "identifier") add(pattern);
+    else for (const id of pattern.descendantsOfType(BINDING_TYPES)) add(id);
+  };
   if (params?.type === "identifier") add(params);
-  for (const id of params?.descendantsOfType(BINDING_TYPES) ?? []) {
-    if (id?.parent?.type !== "assignment_pattern" || id.parent.childForFieldName("left")?.id === id.id)
-      add(id);
+  for (const p of params?.type === "identifier" ? [] : (params?.namedChildren ?? [])) {
+    if (!p) continue;
+    if (p.type === "required_parameter" || p.type === "optional_parameter")
+      bindPattern(p.childForFieldName("pattern"));
+    else if (p.type === "assignment_pattern") bindPattern(p.childForFieldName("left"));
+    else bindPattern(p);
   }
   add(scope.type === "catch_clause" ? scope.childForFieldName("parameter") : null);
   const body = scope.childForFieldName("body");

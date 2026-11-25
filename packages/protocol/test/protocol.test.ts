@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   ClaimSchema,
   ClashSchema,
+  canonicalJson,
   clashId,
   DEFAULT_CONFIG,
   hex16,
@@ -259,5 +260,14 @@ describe("config", () => {
     expect(parseDuration("1d")).toBe(86_400_000);
     expect(parseDuration("90")).toBe(90 * 60_000);
     expect(() => parseDuration("abc")).toThrow();
+  });
+});
+
+describe("canonicalJson", () => {
+  it("sorts keys recursively and drops undefined", () => {
+    expect(canonicalJson({ b: 1, a: { d: [3, { z: 1, y: 2 }], c: undefined } })).toBe(
+      '{"a":{"d":[3,{"y":2,"z":1}]},"b":1}',
+    );
+    expect(canonicalJson([1, "x", null])).toBe('[1,"x",null]');
   });
 });

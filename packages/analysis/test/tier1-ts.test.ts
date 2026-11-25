@@ -363,6 +363,13 @@ describe("precision regressions", () => {
     expect(refs).not.toContain("call:api.y@h");
     expect(refs).toContain("call:login@k");
     expect(refs).toContain("identifier:client@k");
+    const typed = await parseFile(
+      "src/t.ts",
+      `import * as auth from "./auth";\nexport function run(u: auth.User, n = auth.DEFAULT) { auth.login(u); }\n`,
+    );
+    const typedRefs = typed.refs.map((r) => `${r.kind}:${r.qualifier ? `${r.qualifier}.` : ""}${r.name}`);
+    expect(typedRefs).toContain("call:auth.login");
+    expect(typedRefs).toContain("type:auth.User");
   });
 
   it("flags syntax errors as partial and oversized or binary files as skipped", async () => {

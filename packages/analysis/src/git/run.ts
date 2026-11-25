@@ -32,7 +32,7 @@ const DEFAULT_TIMEOUT_MS = 10_000;
 // Settings applied to every call: never quote non-ASCII paths, no color (diff commands also pass
 // --no-color, since color.diff overrides color.ui), stable C locale, and no optional locks so Lanekeeper's read-only calls never contend with an
 // agent's own git commands.
-const BASE_ARGS = ["-c", "core.quotepath=off", "-c", "color.ui=false"];
+export const BASE_ARGS = ["-c", "core.quotepath=off", "-c", "color.ui=false"];
 const BASE_ENV = { LC_ALL: "C", GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" };
 
 // Variables that relocate the repository, index or object store. Inherited from a calling git hook they
@@ -56,6 +56,11 @@ const REPO_ENV_VARS = [
 
 const inheritedEnv: NodeJS.ProcessEnv = { ...process.env, ...BASE_ENV };
 for (const key of REPO_ENV_VARS) delete inheritedEnv[key];
+
+/** Environment for git processes started with `spawn` (same sanitising as runGit). */
+export function spawnEnv(): NodeJS.ProcessEnv {
+  return inheritedEnv;
+}
 
 function childEnv(extra: Record<string, string> | undefined): NodeJS.ProcessEnv {
   return extra ? { ...inheritedEnv, ...extra } : inheritedEnv;

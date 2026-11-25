@@ -107,6 +107,8 @@ export const SymbolChangeSchema = z.object({
   signatureText: z.string().optional(),
   /** Local only: line range of the symbol in the lane's current version. */
   range: RangeSchema.optional(),
+  /** Rules silenced by a `lanekeeper-ignore` comment at the definition ("*" = all rules). */
+  suppressedRules: z.array(z.string()).optional(),
 });
 export type SymbolChange = z.infer<typeof SymbolChangeSchema>;
 
@@ -122,6 +124,8 @@ export const ReferenceAddedSchema = z.object({
   argCount: z.number().int().min(0).optional(),
   /** How the name is used: call, new, type, jsx, decorator or identifier. */
   usage: z.enum(["call", "new", "type", "jsx", "decorator", "identifier"]).optional(),
+  /** Rules silenced by a `lanekeeper-ignore` comment on this line ("*" = all rules). */
+  suppressedRules: z.array(z.string()).optional(),
 });
 export type ReferenceAdded = z.infer<typeof ReferenceAddedSchema>;
 

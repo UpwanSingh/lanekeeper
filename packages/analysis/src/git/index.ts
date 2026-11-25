@@ -1,8 +1,17 @@
+import { spawn } from "node:child_process";
 import { copyFile, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { FileChange, FileStatus, Hunk } from "@lanekeeper/protocol";
-import { assertRef, GitError, git, gitLine, runGit } from "./run.ts";
+import {
+  assertRef,
+  BASE_ARGS as BASE_ARGS_FOR_SPAWN,
+  GitError,
+  git,
+  gitLine,
+  runGit,
+  spawnEnv,
+} from "./run.ts";
 
 export { assertRef, GitError, git, gitLine, runGit } from "./run.ts";
 
@@ -141,26 +150,7 @@ export async function changedFiles(worktree: string, base: string): Promise<Chan
     git(["diff", "--name-status", "-M", "-z", ...DIFF_FLAGS, assertRef(base)], { cwd: worktree }),
     git(["ls-files", "--others", "--exclude-standard", "--full-name", "-z", "--", ":/"], { cwd: worktree }),
   ]);
-  const files = new Map<string, ChangedFile>();
-  const parts = diff.split("\0");
-  for (let i = 0; i < parts.length; ) {
-    const code = parts[i++];
-    if (!code) continue;
-    const letter = code[0];
-    if (letter === "R") {
-      const oldPath = parts[i++]!;
-      const path = parts[i++]!;
-      files.set(path, { path, status: "R", oldPath });
-    } else if (letter === "C") {
-      i++;
-      const path = parts[i++]!;
-      files.set(path, { path, status: "A" });
-    } else {
-      const path = parts[i++]!;
-      const status: FileStatus = letter === "A" ? "A" : letter === "D" ? "D" : "M";
-      files.set(path, { path, status });
-    }
-  }
+  const files = new Map(parseNameStatus(diff).map((f) => [f.path, f]));
   for (const path of untracked.split("\0")) {
     // Entries ending in "/" are nested repositories, not files.
     if (path && !path.endsWith("/") && !files.has(path)) files.set(path, { path, status: "A" });
@@ -399,4 +389,172 @@ export async function snapshotWorktree(worktree: string): Promise<Snapshot> {
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Commit-to-commit helpers. The change model diffs the base against a worktree snapshot commit, so untracked
+// files are ordinary additions and the snapshot id doubles as a cache key.
+
+export interface TreeEntry {
+  path: string;
+  oid: string;
+}
+
+/** Every blob in `commit` (submodules and symlink targets excluded). */
+export async function lsTree(cwd: string, commit: string): Promise<TreeEntry[]> {
+  const out = await git(["ls-tree", "-r", "-z", "--full-tree", assertRef(commit)], { cwd });
+  const entries: TreeEntry[] = [];
+  for (const record of out.split("\0")) {
+    const tab = record.indexOf("\t");
+    if (tab < 0) continue;
+    const [mode, type, oid] = record.slice(0, tab).split(" ");
+    if (type === "blob" && mode !== "120000" && oid) entries.push({ path: record.slice(tab + 1), oid });
+  }
+  return entries;
+}
+
+function parseNameStatus(out: string): ChangedFile[] {
+  const files: ChangedFile[] = [];
+  const parts = out.split("\0");
+  for (let i = 0; i < parts.length; ) {
+    const code = parts[i++];
+    if (!code) continue;
+    const letter = code[0];
+    if (letter === "R" || letter === "C") {
+      const oldPath = parts[i++]!;
+      const path = parts[i++]!;
+      files.push(letter === "R" ? { path, status: "R", oldPath } : { path, status: "A" });
+    } else {
+      const path = parts[i++]!;
+      files.push({ path, status: letter === "A" ? "A" : letter === "D" ? "D" : "M" });
+    }
+  }
+  return files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+
+/** Files that differ between two commits, with rename detection. */
+export async function diffNameStatus(cwd: string, a: string, b: string): Promise<ChangedFile[]> {
+  return parseNameStatus(
+    await git(["diff", "--name-status", "-M", "-z", ...DIFF_FLAGS, assertRef(a), assertRef(b)], { cwd }),
+  );
+}
+
+/** Zero-context hunks between two commits for `paths` (include both sides of a rename). */
+export async function diffTreeHunks(
+  cwd: string,
+  a: string,
+  b: string,
+  paths: readonly string[],
+): Promise<Map<string, Hunk[]>> {
+  const result = new Map<string, Hunk[]>();
+  assertRef(a);
+  assertRef(b);
+  await Promise.all(
+    chunks(paths).map(async (batch) => {
+      const out = await git(
+        [
+          "diff",
+          "-U0",
+          "-M",
+          ...DIFF_FLAGS,
+          "--src-prefix=a/",
+          "--dst-prefix=b/",
+          a,
+          b,
+          "--",
+          ...batch.map(literalPathspec),
+        ],
+        { cwd },
+      );
+      for (const [path, hunks] of parseUnifiedDiff(out)) result.set(path, hunks);
+    }),
+  );
+  return result;
+}
+
+export interface Blob {
+  oid: string;
+  content: string;
+}
+
+/**
+ * Reads many `<rev>:<path>` objects through one `git cat-file --batch` process. Missing objects map to null.
+ * Specs containing a newline can't be expressed in batch input and are read individually.
+ */
+export function catFileBatch(cwd: string, specs: readonly string[]): Promise<Map<string, Blob | null>> {
+  const result = new Map<string, Blob | null>();
+  const batchable = specs.filter((s) => !s.includes("\n"));
+  const odd = specs.filter((s) => s.includes("\n"));
+  if (batchable.length === 0) return readOdd(cwd, odd, result);
+  return new Promise((resolve, reject) => {
+    const child = spawn("git", [...BASE_ARGS_FOR_SPAWN, "cat-file", "--batch"], {
+      cwd,
+      env: spawnEnv(),
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    const chunksOut: Buffer[] = [];
+    let stderr = "";
+    // Generous per-object budget: a slow disk delays us, it must not fail the whole batch.
+    const timer = setTimeout(() => child.kill("SIGKILL"), 30_000 + batchable.length * 5);
+    // If git exits early the pending stdin write fails with EPIPE; the close handler reports the real error.
+    child.stdin.on("error", (err: NodeJS.ErrnoException) => {
+      if (err.code !== "EPIPE") stderr += String(err);
+    });
+    child.stdout.on("data", (d: Buffer) => chunksOut.push(d));
+    child.stderr.on("data", (d: Buffer) => {
+      stderr += d.toString();
+    });
+    child.on("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      if (code !== 0) {
+        reject(
+          new GitError(
+            `git cat-file --batch exited with ${code}: ${stderr.trim()}`,
+            ["cat-file"],
+            code,
+            stderr,
+          ),
+        );
+        return;
+      }
+      const buf = Buffer.concat(chunksOut);
+      let pos = 0;
+      for (const spec of batchable) {
+        const nl = buf.indexOf(10, pos);
+        if (nl < 0) break;
+        const header = buf.toString("utf8", pos, nl);
+        pos = nl + 1;
+        const m = /^([0-9a-f]+) (\w+) (\d+)$/.exec(header);
+        if (!m) {
+          result.set(spec, null);
+          continue;
+        }
+        const size = Number(m[3]);
+        result.set(
+          spec,
+          m[2] === "blob" ? { oid: m[1]!, content: buf.toString("utf8", pos, pos + size) } : null,
+        );
+        pos += size + 1;
+      }
+      readOdd(cwd, odd, result).then(resolve, reject);
+    });
+    child.stdin.end(`${batchable.join("\n")}\n`);
+  });
+}
+
+async function readOdd(
+  cwd: string,
+  specs: readonly string[],
+  into: Map<string, Blob | null>,
+): Promise<Map<string, Blob | null>> {
+  for (const spec of specs) {
+    const colon = spec.indexOf(":");
+    const content = await fileAt(cwd, spec.slice(0, colon), spec.slice(colon + 1));
+    into.set(spec, content === null ? null : { oid: "", content });
+  }
+  return into;
 }

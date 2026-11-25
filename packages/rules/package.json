@@ -1,0 +1,29 @@
+{
+  "name": "@lanekeeper/rules",
+  "version": "0.1.0",
+  "description": "Deterministic clash rules engine, merge planner and decisions for Lanekeeper (pure TypeScript)",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js"
+      }
+    }
+  },
+  "scripts": {
+    "build": "tsup src/index.ts --format esm --dts --clean",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
+    "coverage": "vitest run --coverage"
+  },
+  "dependencies": {
+    "@lanekeeper/protocol": "workspace:*"
+  }
+}

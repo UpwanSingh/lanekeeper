@@ -82,6 +82,8 @@ export interface ParsedFile {
   envReads: { name: string; line: number }[];
   routes: RouteDecl[];
   facts: SpecialFact[];
+  /** Qualified name of the default export (`export default`, `module.exports = x`), if any. */
+  defaultExport?: string;
   /**
    * The source has syntax errors, so declarations may be missing (swallowed by error nodes). Consumers must
    * not report symbols absent from a partial parse as removed.

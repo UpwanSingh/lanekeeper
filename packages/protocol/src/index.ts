@@ -1,3 +1,4 @@
+export * from "./canonical.ts";
 export * from "./config.ts";
 export * from "./hash.ts";
 export * from "./ids.ts";

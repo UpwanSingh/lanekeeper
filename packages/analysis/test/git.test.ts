@@ -4,14 +4,18 @@ import { isAbsolute, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { type FixtureRepo, makeRepo } from "../../../e2e/fixtures/make-repo.ts";
 import {
+  catFileBatch,
   changedFiles,
   defaultBase,
   diffHunks,
+  diffNameStatus,
+  diffTreeHunks,
   fileAt,
   GitError,
   gitCommonDir,
   gitVersion,
   listWorktrees,
+  lsTree,
   mergeBase,
   mergeTree,
   repoRoot,
@@ -319,5 +323,39 @@ describe("robustness against user config and odd input", () => {
     expect(unquoteGitPath('"docs/\\"hi\\"😀.md"')).toBe('docs/"hi"😀.md');
     expect(unquoteGitPath('"a\\303\\274b"')).toBe("aüb");
     expect(unquoteGitPath("plain.ts")).toBe("plain.ts");
+  });
+});
+
+describe("tree-level helpers", () => {
+  it("lists blobs, diffs two commits and reads many files in one process", async () => {
+    const r = repo({ "a.ts": "a\n", "dir/b c.ts": "b\n", "gone.ts": "g\n" });
+    const base = r.git("rev-parse", "HEAD");
+    r.write({ "a.ts": "A\nmore\n", "new.ts": "n\n" });
+    r.remove("gone.ts");
+    const head = r.commit("change");
+    const tree = await lsTree(r.dir, base);
+    expect(tree.map((e) => e.path).sort()).toEqual(["a.ts", "dir/b c.ts", "gone.ts"]);
+    expect(tree[0]!.oid).toMatch(/^[0-9a-f]{40}$/);
+    expect(await diffNameStatus(r.dir, base, head)).toEqual([
+      { path: "a.ts", status: "M" },
+      { path: "gone.ts", status: "D" },
+      { path: "new.ts", status: "A" },
+    ]);
+    const hunks = await diffTreeHunks(r.dir, base, head, ["a.ts", "new.ts"]);
+    expect(hunks.get("a.ts")).toEqual([{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 2 }]);
+    expect(hunks.get("new.ts")).toEqual([{ oldStart: 0, oldLines: 0, newStart: 1, newLines: 1 }]);
+    const blobs = await catFileBatch(r.dir, [`${head}:a.ts`, `${base}:dir/b c.ts`, `${head}:gone.ts`]);
+    expect(blobs.get(`${head}:a.ts`)?.content).toBe("A\nmore\n");
+    expect(blobs.get(`${base}:dir/b c.ts`)?.content).toBe("b\n");
+    expect(blobs.get(`${head}:gone.ts`)).toBeNull();
+    expect((await catFileBatch(r.dir, [])).size).toBe(0);
+  });
+
+  it("reads binary and multi-byte content with correct sizes", async () => {
+    const r = repo({ "u.txt": "héllo ✓\n", "z.txt": "after\n" });
+    const head = r.git("rev-parse", "HEAD");
+    const blobs = await catFileBatch(r.dir, [`${head}:u.txt`, `${head}:z.txt`]);
+    expect(blobs.get(`${head}:u.txt`)?.content).toBe("héllo ✓\n");
+    expect(blobs.get(`${head}:z.txt`)?.content).toBe("after\n");
   });
 });

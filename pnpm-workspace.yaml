@@ -4,7 +4,7 @@ packages:
   - bench
   - e2e
 allowBuilds:
-  '@tree-sitter-grammars/tree-sitter-kotlin': false
+  "@tree-sitter-grammars/tree-sitter-kotlin": false
   esbuild: true
   tree-sitter-c-sharp: false
   tree-sitter-go: false
