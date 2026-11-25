@@ -4,6 +4,7 @@ import {
   type LaneChangeSet,
   type LanekeeperConfig,
   parseSymbolId,
+  type SymbolChange,
 } from "@lanekeeper/protocol";
 import { matchesGlob } from "@lanekeeper/rules";
 import { structuredPatch } from "diff";
@@ -18,9 +19,11 @@ import {
 } from "../git/index.ts";
 import { isSkippedPath, type ParsedFile, type ParsedSymbol } from "../parse/index.ts";
 import { contentKey, diffFile, type FileDiff, pairRenames, subtractRefs } from "./file-changes.ts";
+import { findExport } from "./resolve.ts";
 import {
   buildSymbolIndex,
   type IndexedFile,
+  type IndexView,
   MemoryParseCache,
   type ParseCache,
   parseCached,
@@ -103,12 +106,31 @@ function sortSet(cs: LaneChangeSet): LaneChangeSet {
   return cs;
 }
 
+/**
+ * A top-level symbol that left its file but is still importable from there (`from ._internal import unquote`
+ * kept for backwards compatibility) hasn't gone away for callers: it is reported as changed in place, with the
+ * signature of wherever it now lives.
+ */
+function keepReexported(changes: SymbolChange[], view: IndexView): SymbolChange[] {
+  return changes.map((c) => {
+    if (c.changeType !== "removed" && c.changeType !== "moved" && c.changeType !== "renamed") return c;
+    const at = parseSymbolId(c.symbolId);
+    if (!at || at.qualifiedName.includes(".") || !view.file(at.file)) return c;
+    const now = findExport(at.file, at.qualifiedName, view);
+    if (!now || now === c.symbolId || (c.renamedTo && now !== c.renamedTo)) return c;
+    const { renamedTo: _to, ...rest } = c;
+    const newArity = c.renamedTo && JSON.stringify(c.arityBefore) !== JSON.stringify(c.arityAfter);
+    return { ...rest, changeType: newArity ? "signature_changed" : "body_changed" };
+  });
+}
+
 function assemble(
   laneId: string,
   baseCommit: string,
   files: FileChange[],
   diffs: FileDiff[],
   contents: { before: (path: string) => string | undefined; after: (path: string) => string | undefined },
+  view: IndexView,
 ): LaneChangeSet {
   const removed: ParsedSymbol[] = [];
   const added: ParsedSymbol[] = [];
@@ -135,6 +157,7 @@ function assemble(
     diffs.flatMap((d) => d.baseRefKeys),
   );
   cs.symbolChanges.push(...pairRenames(laneId, removed, added, contents, suppressed));
+  cs.symbolChanges = keepReexported(cs.symbolChanges, view);
   return sortSet(cs);
 }
 
@@ -207,6 +230,7 @@ export async function computeChangeSet(
     versions.map((v) => v.file),
     diffs,
     { before: (p) => before.get(p), after: (p) => after.get(p) },
+    view,
   );
   const baseBlobs = new Map<string, Blob>();
   for (const f of files) {
@@ -335,7 +359,10 @@ export async function projectEdit(
     ...current,
     computedAt: new Date().toISOString(),
     files: [...current.files.filter((f) => f.path !== path), ...(baseBlob?.content === next ? [] : [file])],
-    symbolChanges: [...others, ...keptIn, ...lostIn, ...movesOut, ...diff.changes, ...local],
+    symbolChanges: keepReexported(
+      [...others, ...keptIn, ...lostIn, ...movesOut, ...diff.changes, ...local],
+      view,
+    ),
     referencesAdded: [
       ...current.referencesAdded.filter((r) => r.file !== path),
       ...subtractRefs(diff.refs, diff.baseRefKeys),

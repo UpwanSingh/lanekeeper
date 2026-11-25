@@ -182,6 +182,22 @@ function silenced(item: { suppressedRules?: string[] | undefined }, rule: RuleId
   return item.suppressedRules?.some((r) => r === "*" || r === rule) ?? false;
 }
 
+/**
+ * Constructor calls of a class (`Cls(...)`, `new Cls(...)`) that the new constructor no longer accepts but the
+ * old one did (a call that never fitted isn't the other lane's doing).
+ */
+function brokenConstructions(change: SymbolChange, refs: readonly ReferenceAdded[]): ReferenceAdded[] {
+  const { arityBefore: before, arityAfter: after } = change;
+  if (change.kind !== "class" || !after) return [];
+  return refs.filter(
+    (r) =>
+      (r.usage === "call" || r.usage === "new") &&
+      r.argCount !== undefined &&
+      !fits(after, r.argCount, r.keywords) &&
+      (!before || fits(before, r.argCount, r.keywords)),
+  );
+}
+
 function apiRules(x: LaneChangeSet, y: LaneChangeSet, ctx: Ctx): Draft[] {
   const out: Draft[] = [];
   const ySame = laneIndex(y).changes;
@@ -216,6 +232,7 @@ function apiRules(x: LaneChangeSet, y: LaneChangeSet, ctx: Ctx): Draft[] {
       key: [change.symbolId],
       inputs: JSON.stringify([change.changeType, change.after, change.renamedTo, refs.map(at)]),
     };
+    const broken = brokenConstructions(change, refs);
     if (GONE.has(change.changeType)) {
       const target = change.renamedTo;
       const verb = change.changeType;
@@ -256,6 +273,17 @@ function apiRules(x: LaneChangeSet, y: LaneChangeSet, ctx: Ctx): Draft[] {
           : `${name}'s signature is changing in lane ${lx}; the new call at ${at(first)} in lane ${ly} uses the old form.`,
         detail: `Lane ${lx} changes ${change.symbolId}${newSig}. Lane ${ly} adds ${refs.length === 1 ? "a use" : `${refs.length} uses`} at ${uses}.`,
         suggestion: `Update the call at ${at(first)} to the new signature of ${name}, or coordinate with lane ${lx} before merging.`,
+      });
+    } else if (broken.length > 0) {
+      const newSig = change.signatureText ? `: ${change.signatureText}` : "";
+      out.push({
+        ...base,
+        rule: "R2",
+        severity: "high",
+        confidence: Math.min(...broken.map((r) => r.confidence), 0.95),
+        summary: `${name}'s constructor is changing in lane ${lx}; the new construction at ${at(broken[0]!)} in lane ${ly} uses the old form.`,
+        detail: `Lane ${lx} changes the constructor of ${change.symbolId}${newSig}. Lane ${ly} constructs it at ${broken.map(at).join(", ")}.`,
+        suggestion: `Update ${name}(…) at ${at(broken[0]!)} to the new constructor, or coordinate with lane ${lx} before merging.`,
       });
     } else {
       out.push({

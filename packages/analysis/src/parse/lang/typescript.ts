@@ -336,6 +336,7 @@ function declareClass(ctx: Ctx, node: Node, prefix: string, exported: boolean, f
   // Methods are symbols of their own; leaving them out of the class body hash keeps an edit to one method
   // from also marking the whole class as changed.
   const methodIds = new Set<number>();
+  const ctorArities: Arity[] = [];
   for (const member of body?.namedChildren ?? []) {
     if (!member) continue;
     switch (member.type) {
@@ -374,7 +375,9 @@ function declareClass(ctx: Ctx, node: Node, prefix: string, exported: boolean, f
         methodIds.add(member.id);
         const methodName = memberName.text;
         if (methodName === "constructor") {
-          shape.push("ctor", ...callableParts(ctx, member).parts);
+          const ctor = callableParts(ctx, member);
+          shape.push("ctor", ...ctor.parts);
+          ctorArities.push(ctor.arity);
         }
         const accessor = member.children.find((c) => c && (c.type === "get" || c.type === "set"))?.type ?? "";
         const isStatic = hasChild(member, "static");
@@ -404,7 +407,8 @@ function declareClass(ctx: Ctx, node: Node, prefix: string, exported: boolean, f
     shape,
     body,
     `class ${name}${tp ? squash(tp.text) : ""}${heritage ? ` ${squash(heritage.text)}` : ""}`,
-    undefined,
+    // `new Cls(...)` takes the constructor's arguments; overloads or an inherited constructor leave it unknown.
+    ctorArities.length === 1 ? ctorArities[0] : undefined,
     methodIds,
   );
 }
@@ -473,6 +477,18 @@ function declareVariables(ctx: Ctx, node: Node, prefix: string, exported: boolea
     const value = d.childForFieldName("value");
     if (value && isRequireCall(value) && nameNode) {
       declareRequire(ctx, nameNode, value);
+      continue;
+    }
+    // `var setCharset = require('./utils').setCharset` imports one export under a local name.
+    const required = value?.type === "member_expression" ? value.childForFieldName("object") : null;
+    const member = value?.childForFieldName("property");
+    if (
+      required &&
+      isRequireCall(required) &&
+      member?.type === "property_identifier" &&
+      nameNode?.type === "identifier"
+    ) {
+      declareRequire(ctx, nameNode, required, member.text);
       continue;
     }
     if (nameNode?.type !== "identifier") continue;
@@ -546,10 +562,13 @@ function isRequireCall(node: Node): boolean {
   );
 }
 
-function declareRequire(ctx: Ctx, nameNode: Node, call: Node): void {
+function declareRequire(ctx: Ctx, nameNode: Node, call: Node, member?: string): void {
   const source = stringValue(call.childForFieldName("arguments")?.namedChild(0))!;
   const decl: ImportDecl = { source, names: [], line: lineOf(call) };
-  if (nameNode.type === "identifier") {
+  if (member) {
+    decl.names.push({ imported: member, local: nameNode.text });
+    ctx.importLocals.add(nameNode.text);
+  } else if (nameNode.type === "identifier") {
     decl.names.push({ imported: "*", local: nameNode.text });
     ctx.namespaceLocals.add(nameNode.text);
   } else if (nameNode.type === "object_pattern") {

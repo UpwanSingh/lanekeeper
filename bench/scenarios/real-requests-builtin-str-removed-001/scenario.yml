@@ -1,0 +1,226 @@
+id: real-requests-builtin-str-removed-001
+lang: py
+description: "requests: lane a drops the Python 2 era builtin_str alias from compat.py and uses str in _internal_utils; lane b appends a to_native_header helper to _internal_utils that still uses builtin_str through the import lane a deleted."
+source:
+  repo: psf/requests
+  license: Apache-2.0
+  ref: v2.32.3
+  paths:
+    - src/requests/__init__.py
+    - src/requests/compat.py
+    - src/requests/_internal_utils.py
+base:
+  files:
+    src/requests/__init__.py: |
+      #   __
+      #  /__)  _  _     _   _ _/   _
+      # / (   (- (/ (/ (- _)  /  _)
+      #          /
+      from . import packages, utils
+      from .exceptions import (
+          ConnectionError,
+          ConnectTimeout,
+          FileModeWarning,
+          HTTPError,
+          JSONDecodeError,
+          ReadTimeout,
+          RequestException,
+          Timeout,
+          TooManyRedirects,
+          URLRequired,
+      )
+      from .models import PreparedRequest, Request, Response
+      from .sessions import Session, session
+      from .status_codes import codes
+    src/requests/compat.py: |
+      """
+      requests.compat
+      ~~~~~~~~~~~~~~~
+
+      This module previously handled import compatibility issues
+      between Python 2 and Python 3. It remains for backwards
+      compatibility until the next major version.
+      """
+
+      import importlib
+      import sys
+
+      # -------------------
+      # Character Detection
+      # -------------------
+
+
+      def _resolve_char_detection():
+          """Find supported character detection libraries."""
+          chardet = None
+          for lib in ("chardet", "charset_normalizer"):
+              if chardet is None:
+                  try:
+                      chardet = importlib.import_module(lib)
+                  except ImportError:
+                      pass
+          return chardet
+
+
+      chardet = _resolve_char_detection()
+
+      # -------
+      # Pythons
+      # -------
+
+      # Syntax sugar.
+      _ver = sys.version_info
+
+      #: Python 2.x?
+      is_py2 = _ver[0] == 2
+
+      #: Python 3.x?
+      is_py3 = _ver[0] == 3
+
+      # json/simplejson module import resolution
+      has_simplejson = False
+      try:
+          import simplejson as json
+
+          has_simplejson = True
+      except ImportError:
+          import json
+
+      if has_simplejson:
+          from simplejson import JSONDecodeError
+      else:
+          from json import JSONDecodeError
+
+      # Keep OrderedDict for backwards compatibility.
+      from collections import OrderedDict
+      from collections.abc import Callable, Mapping, MutableMapping
+      from http import cookiejar as cookielib
+      from http.cookies import Morsel
+      from io import StringIO
+
+      # --------------
+      # Legacy Imports
+      # --------------
+      from urllib.parse import (
+          quote,
+          quote_plus,
+          unquote,
+          unquote_plus,
+          urldefrag,
+          urlencode,
+          urljoin,
+          urlparse,
+          urlsplit,
+          urlunparse,
+      )
+      from urllib.request import (
+          getproxies,
+          getproxies_environment,
+          parse_http_list,
+          proxy_bypass,
+          proxy_bypass_environment,
+      )
+
+      builtin_str = str
+      str = str
+      bytes = bytes
+      basestring = (str, bytes)
+      numeric_types = (int, float)
+      integer_types = (int,)
+    src/requests/_internal_utils.py: |
+      """
+      requests._internal_utils
+      ~~~~~~~~~~~~~~
+
+      Provides utility functions that are consumed internally by Requests
+      which depend on extremely few external helpers (such as compat)
+      """
+      import re
+
+      from .compat import builtin_str
+
+      _VALID_HEADER_NAME_RE_BYTE = re.compile(rb"^[^:\s][^:\r\n]*$")
+      _VALID_HEADER_NAME_RE_STR = re.compile(r"^[^:\s][^:\r\n]*$")
+      _VALID_HEADER_VALUE_RE_BYTE = re.compile(rb"^\S[^\r\n]*$|^$")
+      _VALID_HEADER_VALUE_RE_STR = re.compile(r"^\S[^\r\n]*$|^$")
+
+      _HEADER_VALIDATORS_STR = (_VALID_HEADER_NAME_RE_STR, _VALID_HEADER_VALUE_RE_STR)
+      _HEADER_VALIDATORS_BYTE = (_VALID_HEADER_NAME_RE_BYTE, _VALID_HEADER_VALUE_RE_BYTE)
+      HEADER_VALIDATORS = {
+          bytes: _HEADER_VALIDATORS_BYTE,
+          str: _HEADER_VALIDATORS_STR,
+      }
+
+
+      def to_native_string(string, encoding="ascii"):
+          """Given a string object, regardless of type, returns a representation of
+          that string in the native string type, encoding and decoding where
+          necessary. This assumes ASCII unless told otherwise.
+          """
+          if isinstance(string, builtin_str):
+              out = string
+          else:
+              out = string.decode(encoding)
+
+          return out
+
+
+      def unicode_is_ascii(u_string):
+          """Determine if unicode string only contains ASCII characters.
+
+          :param str u_string: unicode string to check. Must be unicode
+              and not Python 2 `str`.
+          :rtype: bool
+          """
+          assert isinstance(u_string, str)
+          try:
+              u_string.encode("ascii")
+              return True
+          except UnicodeEncodeError:
+              return False
+lanes:
+  a:
+    edits:
+      - file: src/requests/compat.py
+        replace:
+          from: |
+            builtin_str = str
+          to: ""
+      - file: src/requests/_internal_utils.py
+        replace:
+          from: |
+            import re
+
+            from .compat import builtin_str
+          to: |
+            import re
+      - file: src/requests/_internal_utils.py
+        replace:
+          from: |2
+                if isinstance(string, builtin_str):
+          to: |2
+                if isinstance(string, str):
+  b:
+    edits:
+      - file: src/requests/_internal_utils.py
+        append: |
+          
+
+          def to_native_header(name, value):
+              """Return a header (name, value) pair as native strings, decoding bytes
+              as latin-1 the way http.client does.
+              """
+              if not isinstance(name, builtin_str):
+                  name = to_native_string(name, "latin-1")
+              if not isinstance(value, builtin_str):
+                  value = to_native_string(value, "latin-1")
+              return name, value
+expect:
+  clashes:
+    - rule: R3
+      severity: high
+      symbols:
+        - py:src/requests/compat.py#builtin_str
+      lanes:
+        - a
+        - b

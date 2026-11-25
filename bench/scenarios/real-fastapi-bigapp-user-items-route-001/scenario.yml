@@ -1,0 +1,170 @@
+id: real-fastapi-bigapp-user-items-route-001
+lang: py
+description: "FastAPI bigger-applications example: lane a adds GET /users/{username}/items to the users router; lane b adds a new user_items router with GET /users/{user_id}/items. Same method and path shape; one handler shadows the other."
+source:
+  repo: fastapi/fastapi
+  license: MIT
+  ref: 0.115.5
+  paths:
+    - docs_src/bigger_applications/app/__init__.py
+    - docs_src/bigger_applications/app/main.py
+    - docs_src/bigger_applications/app/dependencies.py
+    - docs_src/bigger_applications/app/routers/__init__.py
+    - docs_src/bigger_applications/app/routers/items.py
+    - docs_src/bigger_applications/app/routers/users.py
+    - docs_src/bigger_applications/app/internal/__init__.py
+    - docs_src/bigger_applications/app/internal/admin.py
+base:
+  files:
+    docs_src/bigger_applications/app/__init__.py: ""
+    docs_src/bigger_applications/app/main.py: |
+      from fastapi import Depends, FastAPI
+
+      from .dependencies import get_query_token, get_token_header
+      from .internal import admin
+      from .routers import items, users
+
+      app = FastAPI(dependencies=[Depends(get_query_token)])
+
+
+      app.include_router(users.router)
+      app.include_router(items.router)
+      app.include_router(
+          admin.router,
+          prefix="/admin",
+          tags=["admin"],
+          dependencies=[Depends(get_token_header)],
+          responses={418: {"description": "I'm a teapot"}},
+      )
+
+
+      @app.get("/")
+      async def root():
+          return {"message": "Hello Bigger Applications!"}
+    docs_src/bigger_applications/app/dependencies.py: |
+      from fastapi import Header, HTTPException
+
+
+      async def get_token_header(x_token: str = Header()):
+          if x_token != "fake-super-secret-token":
+              raise HTTPException(status_code=400, detail="X-Token header invalid")
+
+
+      async def get_query_token(token: str):
+          if token != "jessica":
+              raise HTTPException(status_code=400, detail="No Jessica token provided")
+    docs_src/bigger_applications/app/routers/__init__.py: ""
+    docs_src/bigger_applications/app/routers/items.py: |
+      from fastapi import APIRouter, Depends, HTTPException
+
+      from ..dependencies import get_token_header
+
+      router = APIRouter(
+          prefix="/items",
+          tags=["items"],
+          dependencies=[Depends(get_token_header)],
+          responses={404: {"description": "Not found"}},
+      )
+
+
+      fake_items_db = {"plumbus": {"name": "Plumbus"}, "gun": {"name": "Portal Gun"}}
+
+
+      @router.get("/")
+      async def read_items():
+          return fake_items_db
+
+
+      @router.get("/{item_id}")
+      async def read_item(item_id: str):
+          if item_id not in fake_items_db:
+              raise HTTPException(status_code=404, detail="Item not found")
+          return {"name": fake_items_db[item_id]["name"], "item_id": item_id}
+
+
+      @router.put(
+          "/{item_id}",
+          tags=["custom"],
+          responses={403: {"description": "Operation forbidden"}},
+      )
+      async def update_item(item_id: str):
+          if item_id != "plumbus":
+              raise HTTPException(
+                  status_code=403, detail="You can only update the item: plumbus"
+              )
+          return {"item_id": item_id, "name": "The great Plumbus"}
+    docs_src/bigger_applications/app/routers/users.py: |
+      from fastapi import APIRouter
+
+      router = APIRouter()
+
+
+      @router.get("/users/", tags=["users"])
+      async def read_users():
+          return [{"username": "Rick"}, {"username": "Morty"}]
+
+
+      @router.get("/users/me", tags=["users"])
+      async def read_user_me():
+          return {"username": "fakecurrentuser"}
+
+
+      @router.get("/users/{username}", tags=["users"])
+      async def read_user(username: str):
+          return {"username": username}
+    docs_src/bigger_applications/app/internal/__init__.py: ""
+    docs_src/bigger_applications/app/internal/admin.py: |
+      from fastapi import APIRouter
+
+      router = APIRouter()
+
+
+      @router.post("/")
+      async def update_admin():
+          return {"message": "Admin getting schwifty"}
+lanes:
+  a:
+    edits:
+      - file: docs_src/bigger_applications/app/routers/users.py
+        append: |
+          
+
+          @router.get("/users/{username}/items", tags=["users"])
+          async def read_user_items(username: str):
+              return [{"item_id": "plumbus", "owner": username}]
+  b:
+    edits:
+      - file: docs_src/bigger_applications/app/routers/user_items.py
+        write: |
+          from fastapi import APIRouter, Depends
+
+          from ..dependencies import get_token_header
+
+          router = APIRouter(tags=["items"], dependencies=[Depends(get_token_header)])
+
+          fake_ownership = {"rick": ["portal-gun"], "morty": ["plumbus"]}
+
+
+          @router.get("/users/{user_id}/items")
+          async def list_items_for_user(user_id: str):
+              return {"user_id": user_id, "items": fake_ownership.get(user_id, [])}
+      - file: docs_src/bigger_applications/app/main.py
+        replace:
+          from: |
+            from .routers import items, users
+          to: |
+            from .routers import items, user_items, users
+      - file: docs_src/bigger_applications/app/main.py
+        replace:
+          from: |
+            app.include_router(items.router)
+          to: |
+            app.include_router(items.router)
+            app.include_router(user_items.router)
+expect:
+  clashes:
+    - rule: R9
+      severity: warn
+      lanes:
+        - a
+        - b

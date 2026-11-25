@@ -1,0 +1,71 @@
+id: real-requests-identical-hook-fix-neg-001
+lang: py
+description: 'requests hooks.py: both lanes apply the same pyupgrade-style fix (hasattr(hooks, "__call__") -> callable(hooks)) to dispatch_hook; lane b also documents default_hooks. Identical edits merge cleanly.'
+source:
+  repo: psf/requests
+  license: Apache-2.0
+  ref: v2.32.3
+  paths:
+    - src/requests/hooks.py
+base:
+  files:
+    src/requests/hooks.py: |
+      """
+      requests.hooks
+      ~~~~~~~~~~~~~~
+
+      This module provides the capabilities for the Requests hooks system.
+
+      Available hooks:
+
+      ``response``:
+          The response generated from a Request.
+      """
+      HOOKS = ["response"]
+
+
+      def default_hooks():
+          return {event: [] for event in HOOKS}
+
+
+      # TODO: response is the only one
+
+
+      def dispatch_hook(key, hooks, hook_data, **kwargs):
+          """Dispatches a hook dictionary on a given piece of data."""
+          hooks = hooks or {}
+          hooks = hooks.get(key)
+          if hooks:
+              if hasattr(hooks, "__call__"):
+                  hooks = [hooks]
+              for hook in hooks:
+                  _hook_data = hook(hook_data, **kwargs)
+                  if _hook_data is not None:
+                      hook_data = _hook_data
+          return hook_data
+lanes:
+  a:
+    edits:
+      - file: src/requests/hooks.py
+        replace:
+          from: |2
+                    if hasattr(hooks, "__call__"):
+          to: |2
+                    if callable(hooks):
+  b:
+    edits:
+      - file: src/requests/hooks.py
+        replace:
+          from: |
+            def default_hooks():
+          to: |
+            def default_hooks():
+                """Return an empty hook registry for every known event."""
+      - file: src/requests/hooks.py
+        replace:
+          from: |2
+                    if hasattr(hooks, "__call__"):
+          to: |2
+                    if callable(hooks):
+expect:
+  clashes: []

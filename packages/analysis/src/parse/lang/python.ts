@@ -351,6 +351,10 @@ function declareClass(
       declareDefinition(ctx, member, qualified, member.type !== "class_definition", exported);
     }
   }
+  // `Cls(...)` calls `__init__`, so its signature is part of the class's and its arity is the class's. Without
+  // one here (inherited, dataclass, pydantic model) the constructor stays unknown.
+  const init = ctx.symbols.get(`${qualified}__init__`);
+  if (init) shape.push(`ctor:${init.signatureHash}`);
   addSymbol(
     ctx,
     outer,
@@ -361,7 +365,7 @@ function declareClass(
     shape,
     body,
     `class ${name}${bases ? squash(bases.text) : ""}`,
-    undefined,
+    init?.arity,
     skip,
   );
 }

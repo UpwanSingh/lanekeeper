@@ -462,3 +462,55 @@ describe("Python submodule imports", () => {
     });
   });
 });
+
+describe("realistic-corpus regressions", () => {
+  it("resolves absolute Python imports when the package lives below the repo root", async () => {
+    const { repo, ctx } = await setup({
+      "backend/app/__init__.py": "",
+      "backend/app/crud.py": "def create_user(*, session, user_create):\n    pass\n",
+    });
+    const { cs } = await laneSet(ctx, repo, "b", {
+      "backend/app/seed.py":
+        "from app import crud\nfrom app.crud import create_user\n\ncrud.create_user(session=1, user_create=2)\ncreate_user(session=1, user_create=2)\n",
+    });
+    expect(
+      cs.referencesAdded
+        .filter((r) => r.resolved === "py:backend/app/crud.py#create_user")
+        .map((r) => r.line),
+    ).toEqual([4, 5]);
+  });
+
+  it("does not report a symbol as removed when its old module re-imports it", async () => {
+    const utils =
+      "def unquote(v):\n    return v.strip('\"').replace('x', 'y').lower()\n\ndef other():\n    return 1\n";
+    const { repo, ctx } = await setup({
+      "pkg/__init__.py": "",
+      "pkg/utils.py": utils,
+      "pkg/_internal.py": "",
+    });
+    const { cs } = await laneSet(ctx, repo, "a", {
+      "pkg/_internal.py": "def unquote(v):\n    return v.strip('\"').replace('x', 'y').lower()\n",
+      "pkg/utils.py": "from ._internal import unquote\n\ndef other():\n    return 1\n",
+    });
+    // Still a change in place (another lane editing unquote in utils.py overlaps it), but not a removal.
+    expect(
+      cs.symbolChanges.filter((c) => c.symbolId === "py:pkg/utils.py#unquote").map((c) => c.changeType),
+    ).toEqual(["body_changed"]);
+  });
+
+  it("gives classes the arity and keywords of their constructor", async () => {
+    const { repo, ctx } = await setup({
+      "m.py":
+        "class Err(Exception):\n    def __init__(self, *, argument_name: str, default):\n        self.argument_name = argument_name\n",
+    });
+    const { cs } = await laneSet(ctx, repo, "a", {
+      "m.py":
+        "class Err(Exception):\n    def __init__(self, *, param_name: str, default):\n        self.param_name = param_name\n",
+    });
+    expect(cs.symbolChanges.find((c) => c.symbolId === "py:m.py#Err")?.arityAfter).toEqual({
+      min: 2,
+      max: 2,
+      keywords: ["param_name", "default"],
+    });
+  });
+});

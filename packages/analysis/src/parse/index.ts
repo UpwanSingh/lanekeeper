@@ -1,3 +1,4 @@
+import { symbolIdOf } from "@lanekeeper/protocol";
 import { Parser } from "web-tree-sitter";
 import { extractPython } from "./lang/python.ts";
 import { LANGS, langForPath, loadLanguage } from "./lang/registry.ts";
@@ -120,4 +121,17 @@ async function parseSource(path: string, lang: LangId, content: string): Promise
     tree.delete();
   }
   return out;
+}
+
+/** `file#name` and `lang:file#name` are symbol claims; anything else is a path glob. */
+export function parseClaimTarget(
+  raw: string,
+): { type: "symbol"; symbolId: string } | { type: "path"; glob: string } {
+  if (/^[a-z]+:.+#.+/.test(raw)) return { type: "symbol", symbolId: raw };
+  const hash = raw.indexOf("#");
+  if (hash > 0) {
+    const file = raw.slice(0, hash);
+    return { type: "symbol", symbolId: symbolIdOf(langForPath(file) ?? "txt", file, raw.slice(hash + 1)) };
+  }
+  return { type: "path", glob: raw };
 }

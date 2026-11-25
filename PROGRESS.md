@@ -11,8 +11,8 @@ Running log for the build. Read this first every session. Plan: `docs/plan/PLAN.
 | M2  | Parsing                           | done        | 170 analysis tests (Tier 1 TS/TSX/JS/Python, Tier 2 Go/Rust/Java/Kotlin/Swift/Ruby/C#/PHP, special files); 10k synthetic files parse in 5.2 s (budget 15 s), 194 MB RSS; built `dist/` verified for all tiers |
 | M3  | Change model + rules              | done        | rules: 87 tests, 100% statements/branches/functions/lines, guard mutations caught; change model: 33 tests incl. 11 golden end-to-end scenarios (R1–R9 on real worktrees, merge-tree-confirmed R4, compatible-arity R2 downgrade, no-clash control); 2,000-line pre-edit projection < 50 ms |
 | M4  | Store + daemon + CLI (v0.1)       | done        | store 8 tests; daemon 25 tests (engine on 3-worktree fixture, JSON-RPC over socket, watcher, single-instance lock, idle/close draining, auto-start incl. early-exit detection); CLI 8 e2e tests: `lk status` on a 3-worktree fixture shows the R2 clash, daemon auto-starts/stops, `kill -9` → next command restarts it; checkEdit over IPC p95 < 100 ms (in-process daemon) |
-| M5  | Bench suite                       | in progress | 154 synthetic scenarios (R1–R9 × TS/TSX/JS/Py pos/neg/edge + 12 controls): high P 100% R 100%, warn P 100%; realistic OSS scenarios being written (first attempt lost to a network error) |
-| M6  | Claude Code hooks + plugin        | in progress | hook replay E2E (payloads recorded from a real Claude Code 2.1.308 session) 6/6; hook p95 57–62 ms (budget 100) on the built binary; real headless sessions: warn mode delivers context with the tool call (after the write), block mode denies before the write and Claude adapts; plugin + marketplace pass `claude plugin validate`, plugin installs from the local marketplace (isolated CLAUDE_CONFIG_DIR) |
+| M5  | Bench suite                       | done        | 187 scenarios: 154 synthetic (R1–R9 × TS/TSX/JS/Py pos/neg/edge + controls) + 33 realistic from 7 MIT/Apache upstreams (bench/NOTICE). Gates passed: high P 100% R 100% (69 TP), warn P 98.1% R 96.4%. Realistic only: high 14/14 P/R 100%, warn P 90% R 81.8%. 3 realistic scenarios differ and stay as recorded misses (see Unverified). `pnpm bench` writes bench/REPORT.md |
+| M6  | Claude Code hooks + plugin        | done        | hook replay E2E (payloads recorded from a real Claude Code 2.1.308 session) 6/6; hook p95 57–62 ms (budget 100) on the built binary; real headless sessions: warn mode delivers context with the tool call (after the write), block mode denies before the write and Claude adapts; plugin + marketplace pass `claude plugin validate`, plugin installs from the local marketplace (isolated CLAUDE_CONFIG_DIR) |
 | M7  | MCP + other agents (v0.2)         | todo        |          |
 | M8  | GitHub Action (v0.3)              | todo        |          |
 | M9  | Website + docs                    | todo        |          |
@@ -49,6 +49,8 @@ Running log for the build. Read this first every session. Plan: `docs/plan/PLAN.
 ## Unverified in this environment
 
 - Synthetic bench scenarios were written by agents that could run the tool; their perfect score is weaker evidence than it looks. Realistic upstream-derived scenarios are the less biased check.
+- Realistic scenarios are not a blind holdout either. The first 21 (Python) initially scored high P 0.83 / R 0.63; the engine was then fixed for what they exposed: Python packages below the repo root, re-exported moves, and constructor keyword breaks. Of the 12 TS/JS ones, 8 passed on first run. Then CommonJS `require('./m').name` was added and one authoring error was corrected (zod-typescript-bump omitted the R4 conflict both same-line edits cause). Expectations were otherwise not changed to fit results.
+- Recorded bench misses: committed `.env` is deliberately not an env source (value hashes of real secrets would sync); R6 can't tell an added optional field from a breaking shape change (hono headers-neg FP); a class whose constructor break is reported as R2 doesn't also get R6 (typer).
 - Plugin install was verified with `claude plugin marketplace add/install` under a temporary CLAUDE_CONFIG_DIR, not in the user's own Claude Code configuration (deliberately not modified).
 
 - M0: the 3-OS CI matrix has not run — pushing is not authorized in this build. Local macOS arm64 only.
@@ -59,6 +61,8 @@ Running log for the build. Read this first every session. Plan: `docs/plan/PLAN.
 
 - Parser cleanup (simplify findings left for later, behaviour-neutral): share one `makeSymbol`, one cursor walk with enclosing/shadow stacks, and one `refFrom` helper across typescript.ts / python.ts / tags.ts.
 - Tier 2: no arity for callables; Ruby paren-less calls not detected; Kotlin one-line nested classes lost; overload additions in Java/C# show as signature changes (capped at warn).
+
+- R6 precision: mark additive shape changes (new optional fields only) so they don't warn (hono-httpexception-headers-neg).
 
 - `catFileBatch` could fold into `runGit` once `runGit` supports stdin input and Buffer output (simplify finding, deferred).
 

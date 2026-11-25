@@ -118,6 +118,15 @@ describe("TypeScript symbols", () => {
     expect(sym(p, "formatDate").arity).toEqual({ min: 1, max: 2 });
     expect(sym(p, "AuthService.logout").arity).toEqual({ min: 1, max: 1 });
   });
+
+  it("gives a class its constructor's arity only when there is exactly one constructor", async () => {
+    expect(sym(await parseFile("src/auth.ts", AUTH), "AuthService").arity).toEqual({ min: 1, max: 1 });
+    const overloads =
+      "export class P {\n  constructor(a: string);\n  constructor(a: number, b: number);\n  constructor(a: unknown, b?: number) {}\n}\nexport class Q extends P {}\n";
+    const p = await parseFile("src/p.ts", overloads);
+    expect(sym(p, "P").arity).toBeUndefined();
+    expect(sym(p, "Q").arity).toBeUndefined();
+  });
 });
 
 describe("TypeScript hashing", () => {
@@ -245,6 +254,7 @@ export { h as H } from "./h";
 export * from "./all";
 const { a, b: bee } = require("./c");
 const r = require("./r");
+var setCharset = require("./utils").setCharset;
 `,
     );
     expect(p.imports).toEqual([
@@ -270,6 +280,7 @@ const r = require("./r");
         ],
       },
       { source: "./r", line: 7, names: [{ imported: "*", local: "r" }] },
+      { source: "./utils", line: 8, names: [{ imported: "setCharset", local: "setCharset" }] },
     ]);
   });
 

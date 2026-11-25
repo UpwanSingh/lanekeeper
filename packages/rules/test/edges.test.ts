@@ -686,3 +686,97 @@ describe("keyword arguments", () => {
     ).toBe("warn");
   });
 });
+
+describe("constructor calls", () => {
+  const cls = "py:m.py#Err";
+  const change = (after: { min: number; max: number | null; keywords?: string[] | null } | undefined) =>
+    sig("A", cls, "s1", {
+      kind: "class",
+      ...(after
+        ? { arityBefore: { min: 2, max: 2, keywords: ["argument_name", "default"] }, arityAfter: after }
+        : {}),
+    });
+  const use = (usage: "call" | "type", keywords?: string[]) =>
+    cs("B", {
+      referencesAdded: [
+        {
+          laneId: "B",
+          fromSymbolId: null,
+          file: "b.py",
+          line: 1,
+          targetName: "Err",
+          resolved: cls,
+          confidence: 0.95,
+          usage,
+          argCount: 2,
+          ...(keywords ? { keywords } : {}),
+        },
+      ],
+    });
+
+  it("is R2 high when a new constructor call no longer fits", () => {
+    const changed = {
+      ...change({ min: 2, max: 2, keywords: ["param_name", "default"] }),
+      signatureText: "class Err(Exception)",
+    };
+    const [c] = detectClashes(
+      [cs("A", { symbolChanges: [changed] }), use("call", ["argument_name", "default"])],
+      [],
+      cfg,
+    );
+    expect(c).toMatchObject({ rule: "R2", severity: "high" });
+    expect(c?.detail).toContain("constructor of py:m.py#Err: class Err(Exception)");
+    const [plain] = detectClashes(
+      [
+        cs("A", { symbolChanges: [change({ min: 2, max: 2, keywords: ["param_name", "default"] })] }),
+        use("call", ["argument_name", "default"]),
+      ],
+      [],
+      cfg,
+    );
+    expect(plain?.detail).toContain("constructor of py:m.py#Err. Lane B");
+  });
+
+  it("stays R6 warn for fitting calls, type uses and unknown constructors", () => {
+    expect(
+      detectClashes(
+        [
+          cs("A", {
+            symbolChanges: [change({ min: 2, max: 3, keywords: ["argument_name", "default", "x"] })],
+          }),
+          use("call", ["argument_name", "default"]),
+        ],
+        [],
+        cfg,
+      )[0],
+    ).toMatchObject({ rule: "R6" });
+    expect(
+      detectClashes(
+        [
+          cs("A", { symbolChanges: [change({ min: 2, max: 2, keywords: ["param_name", "default"] })] }),
+          use("type"),
+        ],
+        [],
+        cfg,
+      )[0],
+    ).toMatchObject({ rule: "R6" });
+    // A call that didn't fit the old constructor either isn't broken by lane A.
+    expect(
+      detectClashes(
+        [
+          cs("A", { symbolChanges: [change({ min: 2, max: 2, keywords: ["param_name", "default"] })] }),
+          use("call", ["nonsense", "default"]),
+        ],
+        [],
+        cfg,
+      )[0],
+    ).toMatchObject({ rule: "R6" });
+    expect(
+      detectClashes(
+        [cs("A", { symbolChanges: [change(undefined)] }), use("call", ["argument_name"])],
+        [],
+        cfg,
+      )[0],
+    ).toMatchObject({ rule: "R6" });
+  });
+});

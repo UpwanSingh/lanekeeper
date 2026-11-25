@@ -60,6 +60,21 @@ function pyModuleFile(view: IndexView, dir: string, dotted: string): string | nu
   return firstExisting(view, [`${rel}.py`, `${rel}.pyi`, `${rel}/__init__.py`]);
 }
 
+/**
+ * Directories an absolute Python import may be rooted at: the repo root, `src/`, then each ancestor of the
+ * importing file from the top down, since projects often keep their package below the root (backend/app/…)
+ * and run with that directory on sys.path.
+ */
+function pyRoots(from: string): string[] {
+  const roots = ["", "src"];
+  const parts = posix.dirname(from).split("/");
+  for (let i = 1; i <= parts.length; i++) {
+    const dir = parts.slice(0, i).join("/");
+    if (dir !== "." && dir !== "src") roots.push(dir);
+  }
+  return roots;
+}
+
 function resolvePy(from: string, source: string, view: IndexView): ModuleTarget {
   const dots = /^\.*/.exec(source)![0].length;
   if (dots > 0) {
@@ -68,7 +83,7 @@ function resolvePy(from: string, source: string, view: IndexView): ModuleTarget 
     const hit = pyModuleFile(view, dir === "." ? "" : dir, source.slice(dots));
     return hit ? { kind: "file", path: hit } : { kind: "missing" };
   }
-  for (const root of ["", "src"]) {
+  for (const root of pyRoots(from)) {
     const hit = pyModuleFile(view, root, source);
     if (hit) return { kind: "file", path: hit };
   }

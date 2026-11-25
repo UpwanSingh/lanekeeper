@@ -2,9 +2,9 @@
 // compares the reported clashes with the expected ones.
 import { readdirSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
+import { parseClaimTarget } from "@lanekeeper/analysis";
 import { Engine } from "@lanekeeper/daemon";
 import type { RuleId, Severity } from "@lanekeeper/protocol";
-import { parseClaimTarget } from "lanekeeper";
 import { parse as parseYaml } from "yaml";
 import { makeRepo } from "../../e2e/fixtures/make-repo.ts";
 import { type Edit, type ExpectedClash, type Scenario, ScenarioSchema } from "./schema.ts";

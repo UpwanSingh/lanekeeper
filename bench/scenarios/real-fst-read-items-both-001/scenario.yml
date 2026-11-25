@@ -1,0 +1,190 @@
+id: real-fst-read-items-both-001
+lang: py
+description: "full-stack-fastapi-template: lane a orders read_items results by title (body only); lane b adds a q search parameter to read_items and rewrites the same superuser query line. Same function, overlapping lines."
+source:
+  repo: fastapi/full-stack-fastapi-template
+  license: MIT
+  ref: 0.8.0
+  paths:
+    - backend/app/__init__.py
+    - backend/app/api/__init__.py
+    - backend/app/api/routes/__init__.py
+    - backend/app/core/__init__.py
+    - backend/app/api/routes/items.py
+base:
+  files:
+    backend/app/__init__.py: ""
+    backend/app/api/__init__.py: ""
+    backend/app/api/routes/__init__.py: ""
+    backend/app/core/__init__.py: ""
+    backend/app/api/routes/items.py: |
+      import uuid
+      from typing import Any
+
+      from fastapi import APIRouter, HTTPException
+      from sqlmodel import func, select
+
+      from app.api.deps import CurrentUser, SessionDep
+      from app.models import Item, ItemCreate, ItemPublic, ItemsPublic, ItemUpdate, Message
+
+      router = APIRouter(prefix="/items", tags=["items"])
+
+
+      @router.get("/", response_model=ItemsPublic)
+      def read_items(
+          session: SessionDep, current_user: CurrentUser, skip: int = 0, limit: int = 100
+      ) -> Any:
+          """
+          Retrieve items.
+          """
+
+          if current_user.is_superuser:
+              count_statement = select(func.count()).select_from(Item)
+              count = session.exec(count_statement).one()
+              statement = select(Item).offset(skip).limit(limit)
+              items = session.exec(statement).all()
+          else:
+              count_statement = (
+                  select(func.count())
+                  .select_from(Item)
+                  .where(Item.owner_id == current_user.id)
+              )
+              count = session.exec(count_statement).one()
+              statement = (
+                  select(Item)
+                  .where(Item.owner_id == current_user.id)
+                  .offset(skip)
+                  .limit(limit)
+              )
+              items = session.exec(statement).all()
+
+          return ItemsPublic(data=items, count=count)
+
+
+      @router.get("/{id}", response_model=ItemPublic)
+      def read_item(session: SessionDep, current_user: CurrentUser, id: uuid.UUID) -> Any:
+          """
+          Get item by ID.
+          """
+          item = session.get(Item, id)
+          if not item:
+              raise HTTPException(status_code=404, detail="Item not found")
+          if not current_user.is_superuser and (item.owner_id != current_user.id):
+              raise HTTPException(status_code=400, detail="Not enough permissions")
+          return item
+
+
+      @router.post("/", response_model=ItemPublic)
+      def create_item(
+          *, session: SessionDep, current_user: CurrentUser, item_in: ItemCreate
+      ) -> Any:
+          """
+          Create new item.
+          """
+          item = Item.model_validate(item_in, update={"owner_id": current_user.id})
+          session.add(item)
+          session.commit()
+          session.refresh(item)
+          return item
+
+
+      @router.put("/{id}", response_model=ItemPublic)
+      def update_item(
+          *,
+          session: SessionDep,
+          current_user: CurrentUser,
+          id: uuid.UUID,
+          item_in: ItemUpdate,
+      ) -> Any:
+          """
+          Update an item.
+          """
+          item = session.get(Item, id)
+          if not item:
+              raise HTTPException(status_code=404, detail="Item not found")
+          if not current_user.is_superuser and (item.owner_id != current_user.id):
+              raise HTTPException(status_code=400, detail="Not enough permissions")
+          update_dict = item_in.model_dump(exclude_unset=True)
+          item.sqlmodel_update(update_dict)
+          session.add(item)
+          session.commit()
+          session.refresh(item)
+          return item
+
+
+      @router.delete("/{id}")
+      def delete_item(
+          session: SessionDep, current_user: CurrentUser, id: uuid.UUID
+      ) -> Message:
+          """
+          Delete an item.
+          """
+          item = session.get(Item, id)
+          if not item:
+              raise HTTPException(status_code=404, detail="Item not found")
+          if not current_user.is_superuser and (item.owner_id != current_user.id):
+              raise HTTPException(status_code=400, detail="Not enough permissions")
+          session.delete(item)
+          session.commit()
+          return Message(message="Item deleted successfully")
+lanes:
+  a:
+    edits:
+      - file: backend/app/api/routes/items.py
+        replace:
+          from: |2
+                    statement = select(Item).offset(skip).limit(limit)
+          to: |2
+                    statement = select(Item).order_by(Item.title).offset(skip).limit(limit)
+      - file: backend/app/api/routes/items.py
+        replace:
+          from: |2
+                        .where(Item.owner_id == current_user.id)
+                        .offset(skip)
+          to: |2
+                        .where(Item.owner_id == current_user.id)
+                        .order_by(Item.title)
+                        .offset(skip)
+  b:
+    edits:
+      - file: backend/app/api/routes/items.py
+        replace:
+          from: |
+            from sqlmodel import func, select
+          to: |
+            from sqlmodel import col, func, select
+      - file: backend/app/api/routes/items.py
+        replace:
+          from: |2-
+                session: SessionDep, current_user: CurrentUser, skip: int = 0, limit: int = 100
+            ) -> Any:
+          to: |2-
+                session: SessionDep,
+                current_user: CurrentUser,
+                skip: int = 0,
+                limit: int = 100,
+                q: str | None = None,
+            ) -> Any:
+      - file: backend/app/api/routes/items.py
+        replace:
+          from: |2
+                    statement = select(Item).offset(skip).limit(limit)
+          to: |2
+                    statement = select(Item)
+                    if q:
+                        statement = statement.where(col(Item.title).contains(q))
+                    statement = statement.offset(skip).limit(limit)
+expect:
+  clashes:
+    - rule: R1
+      severity: warn
+      symbols:
+        - py:backend/app/api/routes/items.py#read_items
+      lanes:
+        - a
+        - b
+    - rule: R4
+      severity: high
+      lanes:
+        - a
+        - b

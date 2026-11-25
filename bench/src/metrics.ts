@@ -66,6 +66,8 @@ export function renderReport(m: Metrics, results: readonly ScenarioResult[], whe
   const row = (name: string, c: Counts) =>
     `| ${name} | ${c.tp} | ${c.fp} | ${c.fn} | ${pct(precision(c))} | ${pct(recall(c))} |`;
   const failures = gateFailures(m);
+  // The synthetic corpus was written alongside the engine; the realistic subset is the less biased measure.
+  const real = aggregate(results.filter((r) => r.realistic)).bySeverity;
   const lines = [
     "# Bench report",
     "",
@@ -79,6 +81,8 @@ export function renderReport(m: Metrics, results: readonly ScenarioResult[], whe
     "|---|---:|---:|---:|---:|---:|",
     row("high", m.bySeverity.high),
     row("warn", m.bySeverity.warn),
+    row("high (realistic only)", real.high),
+    row("warn (realistic only)", real.warn),
     "",
     "## By rule",
     "",

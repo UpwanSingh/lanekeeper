@@ -1,0 +1,140 @@
+id: real-hono-httpexception-ctor-001
+lang: ts
+description: "hono: lane a folds HTTPException's status into its options object (new HTTPException({ status, message })); lane b adds a require-auth middleware that throws new HTTPException(401, { message }). The new construction passes two arguments to a one-argument constructor."
+source:
+  repo: honojs/hono
+  license: MIT
+  ref: 9c2f2948498434506f9ebc77a213bf67a2da5603
+  paths:
+    - src/http-exception.ts
+base:
+  files:
+    src/http-exception.ts: |
+      /**
+       * @module
+       * This module provides the `HTTPException` class.
+       */
+
+      import type { ContentfulStatusCode } from './utils/http-status'
+
+      /**
+       * Options for creating an `HTTPException`.
+       * @property res - Optional response object to use.
+       * @property message - Optional custom error message.
+       * @property cause - Optional cause of the error.
+       */
+      type HTTPExceptionOptions = {
+        res?: Response
+        message?: string
+        cause?: unknown
+      }
+
+      /**
+       * `HTTPException` must be used when a fatal error such as authentication failure occurs.
+       *
+       * @see {@link https://hono.dev/docs/api/exception}
+       *
+       * @param {StatusCode} status - status code of HTTPException
+       * @param {HTTPExceptionOptions} options - options of HTTPException
+       * @param {HTTPExceptionOptions["res"]} options.res - response of options of HTTPException
+       * @param {HTTPExceptionOptions["message"]} options.message - message of options of HTTPException
+       * @param {HTTPExceptionOptions["cause"]} options.cause - cause of options of HTTPException
+       *
+       * @example
+       * ```ts
+       * import { HTTPException } from 'hono/http-exception'
+       *
+       * // ...
+       *
+       * app.post('/auth', async (c, next) => {
+       *   // authentication
+       *   if (authorized === false) {
+       *     throw new HTTPException(401, { message: 'Custom error message' })
+       *   }
+       *   await next()
+       * })
+       * ```
+       */
+      export class HTTPException extends Error {
+        readonly res?: Response
+        readonly status: ContentfulStatusCode
+
+        /**
+         * Creates an instance of `HTTPException`.
+         * @param status - HTTP status code for the exception. Defaults to 500.
+         * @param options - Additional options for the exception.
+         */
+        constructor(status: ContentfulStatusCode = 500, options?: HTTPExceptionOptions) {
+          super(options?.message, { cause: options?.cause })
+          this.res = options?.res
+          this.status = status
+        }
+
+        /**
+         * Returns the response object associated with the exception.
+         * If a response object is not provided, a new response is created with the error message and status code.
+         * @returns The response object.
+         */
+        getResponse(): Response {
+          if (this.res) {
+            const newResponse = new Response(this.res.body, {
+              status: this.status,
+              headers: this.res.headers,
+            })
+            return newResponse
+          }
+          return new Response(this.message, {
+            status: this.status,
+          })
+        }
+      }
+lanes:
+  a:
+    edits:
+      - file: src/http-exception.ts
+        replace:
+          from: |-
+            type HTTPExceptionOptions = {
+              res?: Response
+          to: |-
+            type HTTPExceptionOptions = {
+              status?: ContentfulStatusCode
+              res?: Response
+      - file: src/http-exception.ts
+        replace:
+          from: |2-
+              constructor(status: ContentfulStatusCode = 500, options?: HTTPExceptionOptions) {
+                super(options?.message, { cause: options?.cause })
+                this.res = options?.res
+                this.status = status
+              }
+          to: |2-
+              constructor(options: HTTPExceptionOptions = {}) {
+                super(options.message, { cause: options.cause })
+                this.res = options.res
+                this.status = options.status ?? 500
+              }
+  b:
+    edits:
+      - file: src/middleware/require-auth/index.ts
+        write: |
+          import type { MiddlewareHandler } from '../../types'
+          import { HTTPException } from '../../http-exception'
+
+          export const requireAuth = (): MiddlewareHandler => {
+            return async function requireAuth(c, next) {
+              if (!c.req.header('Authorization')) {
+                throw new HTTPException(401, { message: 'Unauthorized' })
+              }
+              await next()
+            }
+          }
+expect:
+  clashes:
+    - rule: R2
+      severity: high
+      symbols:
+        - ts:src/http-exception.ts#HTTPException
+      lanes:
+        - a
+        - b
