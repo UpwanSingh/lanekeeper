@@ -1,0 +1,8 @@
+dist/
+.astro/
+# Generated before every build by scripts/generate.ts.
+src/generated/
+public/og/
+public/schema/
+# Written by `pnpm audit` (DESIGN.md §11); reviewed per milestone, not versioned.
+screenshots/

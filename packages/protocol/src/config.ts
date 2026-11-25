@@ -18,33 +18,73 @@ export const RuleOverrideSchema = z.strictObject({
   severity: SeveritySchema.optional(),
 });
 
+/** `.lanekeeper/config.yml`. Field descriptions are published as the config reference on the website. */
 export const LanekeeperConfigSchema = z.strictObject({
-  /** Base ref lanes are compared against. Auto-detected (origin/HEAD → origin/main → …) when unset. */
-  base: z.string().optional(),
-  /** warn: never block edits. block: deny edits that introduce a high-confidence high-severity clash. */
-  mode: z.enum(["warn", "block"]).default("warn"),
-  languages: z.union([z.literal("auto"), z.array(z.string())]).default("auto"),
-  /** Globs excluded from analysis. */
-  ignore: z.array(z.string()).default([]),
-  /** Minimum confidence for a clash to be reported. */
-  reportThreshold: z.number().min(0).max(1).default(0.6),
-  rules: z.partialRecord(RuleIdSchema, RuleOverrideSchema).default({}),
-  claims: z.strictObject({ defaultTtl: DurationSchema.default("30m") }).prefault({}),
-  daemon: z.strictObject({ idleTimeout: DurationSchema.default("30m") }).prefault({}),
+  base: z
+    .string()
+    .optional()
+    .describe(
+      "Branch lanes are compared against. Auto-detected (origin/HEAD, then origin/main, …) when unset.",
+    ),
+  mode: z
+    .enum(["warn", "block"])
+    .default("warn")
+    .describe("warn: tell agents about clashes. block: deny edits that would create a high-severity clash."),
+  languages: z
+    .union([z.literal("auto"), z.array(z.string())])
+    .default("auto")
+    .describe("Reserved: every supported language is analyzed today, whatever this says."),
+  ignore: z.array(z.string()).default([]).describe('Globs left out of analysis, e.g. ["**/*.generated.ts"].'),
+  reportThreshold: z
+    .number()
+    .min(0)
+    .max(1)
+    .default(0.6)
+    .describe("Minimum confidence for a clash to be reported."),
+  rules: z
+    .partialRecord(RuleIdSchema, RuleOverrideSchema)
+    .default({})
+    .describe(
+      "Per-rule overrides by rule id (R1–R9): enabled, severity. R10 comes from CI and isn't affected.",
+    ),
+  claims: z
+    .strictObject({
+      defaultTtl: DurationSchema.default("30m").describe("How long a claim lasts unless renewed by edits."),
+    })
+    .prefault({}),
+  daemon: z
+    .strictObject({
+      idleTimeout: DurationSchema.default("30m").describe(
+        "The daemon stops after this long without activity.",
+      ),
+    })
+    .prefault({}),
   ci: z
     .strictObject({
-      testCommand: z.string().optional(),
-      buildCommand: z.string().optional(),
-      maxPairs: z.number().int().min(0).max(50).default(6),
+      testCommand: z.string().optional().describe("Test command for the GitHub Action's combined check."),
+      buildCommand: z.string().optional().describe("Build command for the GitHub Action's combined check."),
+      maxPairs: z
+        .number()
+        .int()
+        .min(0)
+        .max(50)
+        .default(6)
+        .describe("Most pull request pairs the Action builds and tests together."),
     })
     .prefault({}),
   sync: z
     .strictObject({
-      enabled: z.boolean().default(false),
-      /** HMAC symbol names and paths client-side before they leave the machine (enterprise). */
-      hashedSymbols: z.boolean().default(false),
-      /** Send the one-line session intent to the team room. Off by default: intents stay local. */
-      shareIntents: z.boolean().default(false),
+      enabled: z.boolean().default(false).describe("Sync lanes with your team (Team plan, in development)."),
+      hashedSymbols: z
+        .boolean()
+        .default(false)
+        .describe("HMAC symbol names and paths before they leave the machine (Enterprise, in development)."),
+      shareIntents: z
+        .boolean()
+        .default(false)
+        .describe(
+          "Send each session's one-line intent to the team (in development). Off by default: intents stay local.",
+        ),
     })
     .prefault({}),
 });

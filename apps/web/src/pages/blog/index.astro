@@ -1,0 +1,47 @@
+---
+import { getCollection } from "astro:content";
+import Base from "../../layouts/Base.astro";
+
+const posts = (await getCollection("blog")).sort((a, b) => b.data.date.getTime() - a.data.date.getTime());
+const fmt = new Intl.DateTimeFormat("en", {
+  year: "numeric",
+  month: "long",
+  day: "numeric",
+  timeZone: "UTC",
+});
+---
+<Base title="Blog" description="Notes from the people building Lanekeeper: parallel coding agents, merges, and keeping them in their lanes.">
+  <div class="wrap page">
+    <h1>Blog</h1>
+    <ul class="posts">
+      {posts.map((p) => (
+        <li>
+          <time datetime={p.data.date.toISOString().slice(0, 10)}>{fmt.format(p.data.date)}</time>
+          <h2 class="h3"><a href={`/blog/${p.id}`}>{p.data.title}</a></h2>
+          <p class="muted">{p.data.description}</p>
+        </li>
+      ))}
+    </ul>
+  </div>
+</Base>
+<style>
+  .page {
+    padding-block: 64px 128px;
+  }
+  .posts {
+    margin: 48px 0 0;
+    padding: 0;
+    list-style: none;
+    max-width: 68ch;
+  }
+  .posts li {
+    display: grid;
+    gap: 8px;
+    padding: 24px 0;
+    border-top: 1px solid var(--border);
+  }
+  time {
+    font: 400 0.875rem/1 var(--mono);
+    color: var(--text-2);
+  }
+</style>

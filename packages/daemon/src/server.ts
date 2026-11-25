@@ -17,6 +17,7 @@ import {
   type IpcMethod,
   IpcParams,
   JSONRPC_VERSION,
+  parseDuration,
   RPC_ERRORS,
   type RpcError,
   RpcRequestSchema,
@@ -150,7 +151,8 @@ export async function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     rmSync(paths.lockFile, { force: true });
     throw err;
   }
-  const idleMs = opts.idleMs ?? 30 * 60_000;
+  // daemon.idleTimeout in .lanekeeper/config.yml (read once at start; a running daemon keeps its timeout).
+  const idleMs = opts.idleMs ?? parseDuration(engine.config.daemon.idleTimeout);
   const pollMs = opts.pollMs ?? 5_000;
   const debounceMs = opts.debounceMs ?? 150;
   const maxRss = opts.maxRssBytes ?? 800 * 1024 * 1024;

@@ -1,0 +1,57 @@
+---
+import { GENERATED_DOCS } from "../../data/docs-titles.ts";
+import cli from "../../generated/cli.json";
+import Docs from "../../layouts/Docs.astro";
+
+const meta = GENERATED_DOCS.cli!;
+const groups = [...new Set(cli.commands.map((c) => c.group))];
+const anchor = (name: string) => name.replaceAll(" ", "-");
+---
+<Docs title={meta.title} description={meta.description} slug="cli">
+  <p>
+    <code>lanekeeper</code> and its short name <code>lk</code> are the same program (version {cli.version}). Every
+    command accepts <code>-C &lt;dir&gt;</code> to run as if in another directory and <code>--help</code>; commands
+    that list a <code>--json</code> option below print machine-readable output with it. Commands exit 0 when they succeed and 2 on a usage or runtime error;
+    <code>lk check</code> exits 1 when there are high-severity clashes, <code>lk claim</code> when the claim is
+    refused, and <code>lk doctor</code> when a check fails.
+  </p>
+  {groups.map((group) => (
+    <section>
+      <h2>{group}</h2>
+      {cli.commands.filter((c) => c.group === group).map((c) => (
+        <div class="command">
+          <h3 id={anchor(c.name)}><code>lk {c.name}</code></h3>
+          <p>{c.summary}</p>
+          <pre tabindex="0"><code>{c.usage}</code></pre>
+          {c.options.length > 0 && (
+            <table>
+              <thead><tr><th scope="col">Option</th><th scope="col">Description</th></tr></thead>
+              <tbody>
+                {c.options.map((o) => (
+                  <tr>
+                    <td class="opt"><code>--{o.name}{o.type === "string" ? " <value>" : ""}</code>{o.short && <> <code>-{o.short}</code></>}</td>
+                    <td>{o.description}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      ))}
+    </section>
+  ))}
+</Docs>
+<style>
+  .command {
+    padding-top: 8px;
+  }
+  .command + .command {
+    margin-top: 32px;
+  }
+  .command > * + * {
+    margin-top: 12px;
+  }
+  .opt {
+    white-space: nowrap;
+  }
+</style>

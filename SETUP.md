@@ -35,3 +35,15 @@ The sections below are filled in as each milestone lands (cloud, billing, SSO, r
 - Users add the workflow `lk init --ci` writes (permissions: contents read, pull-requests write, issues write,
   checks write). For the combined check they set `build-command` (including the dependency install) and
   `test-command`.
+
+### Website (apps/web)
+
+- Domain: register `lanekeeper.dev` (or change `site` in `apps/web/astro.config.mjs` and the URLs in the docs).
+- Cloudflare Pages: create a project from the repository, build command `pnpm --filter web build`, output
+  directory `apps/web/dist`, Node version from `.nvmrc`.
+- Demo video: record the 30-second demo and set `PUBLIC_DEMO_VIDEO_URL` in the Pages environment; the home page
+  shows it only when set.
+- Legal: have counsel review `apps/web/src/pages/privacy.astro` and `terms.astro` before launch, and set up the
+  addresses they name (privacy@, legal@, security@, sales@lanekeeper.dev).
+- GitHub organization `lanekeeper` with the repository `lanekeeper/lanekeeper` (the plugin marketplace,
+  docs and footer link to it).

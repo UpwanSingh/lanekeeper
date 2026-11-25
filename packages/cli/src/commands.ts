@@ -200,7 +200,7 @@ const claim: CommandDef = {
     {
       name: "ttl",
       type: "string",
-      description: "Lease length, e.g. 30m or 2h (renewed while you keep editing).",
+      description: "How long the claim lasts, e.g. 30m or 2h (default: claims.defaultTtl, 30m).",
     },
     JSON_OPTION,
   ],
@@ -542,7 +542,9 @@ const doctor: CommandDef = {
       add(
         "Claude Code hooks",
         hooked,
-        hooked ? ".claude/settings.json" : "not installed (lk init installs them)",
+        hooked
+          ? ".claude/settings.json"
+          : "not in .claude/settings.json (lk init adds them; fine if you use the plugin)",
       );
     }
     add("team sync", true, "off (local only)");
@@ -559,7 +561,7 @@ const telemetry: CommandDef = {
   name: "telemetry",
   usage: "lk telemetry on|off|status",
   summary:
-    "Opt in to anonymous usage stats (command, duration, version, OS — never paths, symbols or code). Off by default.",
+    "Your choice about anonymous usage stats (command, duration, version, OS; never paths, symbols or code). Off by default; nothing is sent yet.",
   group: "Setup",
   async run(ctx) {
     const arg = ctx.positionals[0] ?? "status";
@@ -639,7 +641,7 @@ const init: CommandDef = {
     for (const r of report) print(`  ${r.action.padEnd(9)} ${r.path}${r.note ? c.dim(` (${r.note})`) : ""}`);
     if (ctx.values.plugin)
       print(
-        "\nClaude Code: install the plugin in a session:\n  /plugin marketplace add UpwanSingh/lanekeeper\n  /plugin install lanekeeper@lanekeeper",
+        "\nClaude Code: install the plugin in a session:\n  /plugin marketplace add lanekeeper/lanekeeper\n  /plugin install lanekeeper@lanekeeper",
       );
     print(
       '\nCodex reads AGENTS.md. For its MCP server, add to ~/.codex/config.toml:\n  [mcp_servers.lanekeeper]\n  command = "lanekeeper"\n  args = ["mcp"]',

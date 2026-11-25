@@ -6,6 +6,7 @@ packages:
 allowBuilds:
   "@tree-sitter-grammars/tree-sitter-kotlin": false
   esbuild: true
+  workerd: true
   tree-sitter-c-sharp: false
   tree-sitter-go: false
   tree-sitter-java: false
@@ -27,3 +28,7 @@ minimumReleaseAgeExclude:
   - "@biomejs/cli-linux-x64@2.6.9"
   - "@biomejs/cli-win32-arm64@2.6.9"
   - "@biomejs/cli-win32-x64@2.6.9"
+  - "@axe-core/playwright@4.14.1"
+  - hono@4.13.22
+  - miniflare@5.20261123.1-beta
+  - wrangler@4.168.0

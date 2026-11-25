@@ -1,0 +1,38 @@
+---
+import Page from "../layouts/Page.astro";
+---
+<Page title="Privacy policy" description="What Lanekeeper collects, why, and what it never collects." updated="November 25, 2026">
+  <p>
+    Lanekeeper is built so that your source code stays on your machine and in your own CI. This policy explains what
+    we process when you use the website, the free tools, and the paid team service. The technical details are in
+    <a href="/docs/privacy">Privacy and data</a>.
+  </p>
+  <h2>The free tools</h2>
+  <p>
+    The CLI, daemon, hooks, MCP server and GitHub Action run on your machine or in your workflow. They send nothing to
+    us. Optional usage statistics are off by default; if you turn them on they will contain the command, its duration,
+    the version and the operating system, never paths, symbol names or code.
+  </p>
+  <h2>The team service</h2>
+  <p>When you turn on Team sync we process, to provide the service:</p>
+  <ul>
+    <li>your account: name, email address and GitHub username, and your organization's members and roles;</li>
+    <li>lane metadata: branch names, symbol names, file paths, content hashes, clashes and claims (on Enterprise, names and paths can be hashed before they leave your machine);</li>
+    <li>billing records, handled by our payment provider, which acts as merchant of record;</li>
+    <li>service logs, kept for 30 days to keep the service secure and running.</li>
+  </ul>
+  <p>We never receive your source code, diffs, file contents or prompts.</p>
+  <h2>The website</h2>
+  <p>The website uses no cookies and no third-party trackers. Our host keeps standard request logs for security.</p>
+  <h2>Sharing</h2>
+  <p>
+    We don't sell personal data. We use sub-processors only to run the service (hosting, email, payments, sign-in),
+    under contracts that require them to protect it. The list is available on request.
+  </p>
+  <h2>Retention and your rights</h2>
+  <p>
+    Team history is kept for 90 days, Enterprise audit logs for as long as your contract says (one year by default).
+    Deleting an organization deletes its data within 30 days. You can ask to see, correct, export or delete your
+    personal data at privacy@lanekeeper.dev.
+  </p>
+</Page>

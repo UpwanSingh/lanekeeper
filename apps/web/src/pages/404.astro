@@ -1,0 +1,16 @@
+---
+import Base from "../layouts/Base.astro";
+---
+<Base title="Page not found" description="This page doesn't exist.">
+  <div class="wrap page">
+    <h1>Page not found</h1>
+    <p>This address doesn't lead anywhere. The <a href="/docs/quick-start">quick start</a> or the <a href="/">home page</a> will get you back on the road.</p>
+  </div>
+</Base>
+<style>
+  .page {
+    display: grid;
+    gap: 16px;
+    padding-block: 96px 160px;
+  }
+</style>

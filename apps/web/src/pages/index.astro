@@ -1,0 +1,464 @@
+---
+import Install from "../components/Install.astro";
+import Road from "../components/Road.astro";
+import { PLANS } from "../data/plans.ts";
+import { RULES } from "../data/rules.ts";
+import bench from "../generated/bench.json";
+import example from "../generated/example.json";
+import Base from "../layouts/Base.astro";
+
+const DEMO_VIDEO = import.meta.env.PUBLIC_DEMO_VIDEO_URL as string | undefined;
+
+const steps = [
+  {
+    title: "It sees every lane",
+    text: "Each git worktree or branch an agent works in is a lane. A small local daemon watches all of them, including uncommitted changes.",
+  },
+  {
+    title: "It maps changes to code",
+    text: "Changes are read as functions, classes, types, routes, migrations and dependencies, not just lines. TypeScript, JavaScript and Python in depth; Go, Rust, Java, Kotlin, Swift, Ruby, C# and PHP by name.",
+  },
+  {
+    title: "It tells the agent while it works",
+    text: "Claude Code hooks, Cursor hooks and an MCP server put the clash in front of the agent right after the edit, with the other lane's new signature and what to do. In block mode the breaking edit is refused before it is written.",
+  },
+  {
+    title: "It checks pull requests together",
+    text: "The GitHub Action compares each pull request with the other open ones, confirms real conflicts with an in-memory merge, suggests a merge order, and, given your build and test commands, builds the risky pairs together.",
+  },
+];
+
+const agents = [
+  { name: "Claude Code", how: "Hooks before and after every edit, or the plugin. Session briefs on start." },
+  { name: "Cursor", how: "Hooks on writes, the MCP server, and a project rule." },
+  { name: "Codex", how: "The MCP server and an AGENTS.md section." },
+  {
+    name: "GitHub",
+    how: "An Action that comments, annotates, and fails a pull request that breaks another.",
+  },
+];
+
+const faq = [
+  {
+    q: "Does my code go to your servers?",
+    a: "No. Everything runs on your machine and in your own CI. Team sync, which is in development, will send symbol names, file paths, hashes and clash metadata, never source.",
+  },
+  {
+    q: "Is this an AI code reviewer?",
+    a: "No. Lanekeeper is deterministic: the same changes always give the same clashes. It doesn't call a language model and doesn't comment on code quality.",
+  },
+  {
+    q: "What if the daemon is down or slow?",
+    a: "Agents carry on. Hooks have a 250 ms budget and say nothing if the daemon doesn't answer; the next edit catches up.",
+  },
+  {
+    q: "Do I need to change how I use git?",
+    a: "No. Lanekeeper never touches your index, stash, refs or config. It reads worktrees and makes its own private snapshots.",
+  },
+  {
+    q: "What does it cost for a solo developer?",
+    a: "Nothing. Everything that runs on one machine is free, and so is the Action on public repositories.",
+  },
+];
+---
+<Base
+  title="Your agents write correct code. Together, they break it."
+  description="Lanekeeper keeps every AI coding agent in its lane: it warns agents before they write code that breaks another lane, and checks their pull requests together before they merge."
+  bareTitle
+>
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="wrap">
+      <Road />
+      <div class="hero-copy">
+        <h1 id="hero-title" class="display">Your agents write correct code. Together, they break it.</h1>
+        <p class="lede">
+          Lanekeeper keeps every AI coding agent in its lane. It warns them before they collide, and checks their
+          work together before it merges.
+        </p>
+        <div class="start">
+          <Install commands={["npm i -g lanekeeper", "lk init"]} />
+          <a class="button button-secondary" href="/docs/quick-start">Read the quick start</a>
+        </div>
+        {DEMO_VIDEO && (
+          <video class="demo" src={DEMO_VIDEO} controls preload="none" width="960" height="540">
+            <track kind="captions" />
+          </video>
+        )}
+      </div>
+    </div>
+  </section>
+
+  <hr class="lane-divider" />
+
+  <section class="section" aria-labelledby="problem">
+    <div class="wrap grid">
+      <div class="intro">
+        <h2 id="problem">Two lanes, both green, main broken</h2>
+        <p>
+          Claude works in <code>moscow</code> and adds an option to <code>login()</code>. Cursor works in
+          <code>berlin</code> and writes a report that calls <code>login(admin)</code>. Each passes its own tests.
+          Git merges them without a conflict. The build on main fails.
+        </p>
+      </div>
+      <figure class="lane-code">
+        <figcaption><span class="lane-name">moscow</span> src/auth.ts</figcaption>
+        <pre tabindex="0"><code>{example.moscow}</code></pre>
+      </figure>
+      <figure class="lane-code">
+        <figcaption><span class="lane-name">berlin</span> src/report.ts</figcaption>
+        <pre tabindex="0"><code>{example.berlin}</code></pre>
+      </figure>
+      <figure class="message">
+        <figcaption>What Cursor is told about the call (in block mode, before the write)</figcaption>
+        <pre tabindex="0"><code>{example.message}</code></pre>
+      </figure>
+    </div>
+  </section>
+
+  <section class="section" aria-labelledby="how">
+    <div class="wrap grid">
+      <h2 id="how" class="intro">How it works</h2>
+      <ol class="steps">
+        {steps.map((s) => (
+          <li>
+            <h3>{s.title}</h3>
+            <p>{s.text}</p>
+          </li>
+        ))}
+      </ol>
+    </div>
+  </section>
+
+  <section class="section" aria-labelledby="catches">
+    <div class="wrap grid">
+      <div class="intro">
+        <h2 id="catches">What it catches</h2>
+        <p>
+          Ten rules, measured on {bench.scenarios} clash scenarios, {bench.realistic} of them taken from open-source
+          projects.
+        </p>
+      </div>
+      <div class="table-wrap">
+        <table class="stack">
+          <thead>
+            <tr><th scope="col">Rule</th><th scope="col">When</th><th scope="col">Severity</th></tr>
+          </thead>
+          <tbody>
+            {RULES.map((r) => (
+              <tr>
+                <td class="rule"><span class="mono">{r.id}</span> <span class="rule-name mono">{r.name}</span></td>
+                <td>{r.catches}</td>
+                <td><span class={`badge ${r.severity === "warn" ? "badge-warn" : "badge-high"}`}>{r.severity}</span></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p class="more"><a href="/docs/rules">Every rule with examples</a></p>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" aria-labelledby="privacy">
+    <div class="wrap grid">
+      <h2 id="privacy" class="intro">Your code never leaves your machine</h2>
+      <div class="split">
+        <div>
+          <h3>Stays on your machine</h3>
+          <ul>
+            <li>Source code, diffs and file contents</li>
+            <li>What your agents are asked to do</li>
+            <li>The analysis itself: parsing, rules and clash detection run locally and in your CI</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Leaves only with Team sync <span class="soon">in development</span></h3>
+          <ul>
+            <li>Symbol names and file paths (or their hashes on Enterprise)</li>
+            <li>Content hashes and argument counts, to compare lanes</li>
+            <li>Clash records: rule, severity, lanes and line numbers</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" aria-labelledby="works">
+    <div class="wrap grid">
+      <h2 id="works" class="intro">Works with the agents you already run</h2>
+      <dl class="agents">
+        {agents.map((a) => (
+          <div>
+            <dt>{a.name}</dt>
+            <dd>{a.how}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  </section>
+
+  <section class="section" aria-labelledby="pricing">
+    <div class="wrap grid">
+      <div class="intro">
+        <h2 id="pricing">Free on your machine</h2>
+        <p>Pay when lanes on different machines need to see each other. Team and Enterprise are in development.</p>
+      </div>
+      <div class="table-wrap">
+        <table class="stack">
+          <thead><tr><th scope="col">Plan</th><th scope="col">For</th><th scope="col" class="num">Price</th></tr></thead>
+          <tbody>
+            {PLANS.map((p) => (
+              <tr>
+                <td><strong>{p.name}</strong></td>
+                <td>{p.summary}</td>
+                <td class="num">{p.price}{p.id === "team" && <span class="per"> / developer / month</span>}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p class="more"><a href="/pricing">Compare plans</a></p>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" aria-labelledby="faq">
+    <div class="wrap grid">
+      <h2 id="faq" class="intro">Questions</h2>
+      <div class="faq">
+        {faq.map((f) => (
+          <details>
+            <summary>{f.q}</summary>
+            <p>{f.a}</p>
+          </details>
+        ))}
+      </div>
+    </div>
+  </section>
+</Base>
+
+<style>
+  .hero {
+    padding-block: 32px 96px;
+  }
+  .hero-copy {
+    display: grid;
+    gap: 24px;
+    margin-top: 56px;
+    max-width: 960px;
+  }
+  .lede {
+    max-width: 58ch;
+    font-size: 1.25rem;
+    line-height: 1.5;
+  }
+  .start {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 16px;
+    margin-top: 8px;
+  }
+  .demo {
+    width: 100%;
+    height: auto;
+    background: var(--asphalt);
+  }
+  .intro {
+    grid-column: 1 / -1;
+    display: grid;
+    gap: 16px;
+    max-width: 62ch;
+    margin-bottom: 48px;
+  }
+  .lane-code {
+    grid-column: span 6;
+    margin: 0;
+    min-width: 0;
+  }
+  .message {
+    grid-column: 1 / -1;
+    margin: 24px 0 0;
+  }
+  figcaption {
+    padding: 8px 0;
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--text-2);
+  }
+  .lane-name {
+    display: inline-block;
+    margin-right: 8px;
+    padding: 0 6px;
+    background: var(--asphalt);
+    color: #eceae4;
+    font: 600 0.8125rem/1.6 var(--mono);
+    border-left: 3px solid var(--marking);
+  }
+  .message pre {
+    white-space: pre-wrap;
+    border-left: 3px solid var(--red);
+  }
+  .steps {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 32px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    counter-reset: step;
+  }
+  .steps li {
+    counter-increment: step;
+    display: grid;
+    align-content: start;
+    gap: 12px;
+    padding-top: 16px;
+    border-top: 3px solid var(--text);
+  }
+  .steps li::before {
+    content: counter(step);
+    font: 600 0.875rem/1 var(--mono);
+    color: var(--text-2);
+  }
+  .steps p {
+    color: var(--text-2);
+  }
+  .table-wrap {
+    grid-column: 1 / -1;
+    overflow-x: auto;
+  }
+  .rule {
+    white-space: nowrap;
+  }
+  .rule-name {
+    font-size: 0.8125rem;
+    color: var(--text-2);
+  }
+  .more {
+    margin-top: 24px;
+    font-weight: 600;
+  }
+  .split {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 48px;
+  }
+  .split h3 {
+    margin-bottom: 12px;
+  }
+  .split ul {
+    margin: 0;
+    padding-left: 1.2em;
+  }
+  .split li + li {
+    margin-top: 8px;
+  }
+  .agents {
+    grid-column: 1 / -1;
+    margin: 0;
+    display: grid;
+  }
+  .agents > div {
+    display: grid;
+    grid-template-columns: 200px 1fr;
+    gap: 24px;
+    padding: 16px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .agents > div:first-child {
+    border-top: 1px solid var(--border);
+  }
+  dt {
+    font-weight: 800;
+  }
+  dd {
+    margin: 0;
+  }
+  .per {
+    font-family: var(--font);
+    font-size: 0.875rem;
+    color: var(--text-2);
+  }
+  .faq {
+    grid-column: 1 / span 8;
+  }
+  .soon {
+    margin-left: 8px;
+    font: 600 0.75rem/1 var(--font);
+    color: var(--text-2);
+    vertical-align: middle;
+  }
+  details {
+    border-bottom: 1px solid var(--border);
+  }
+  details:first-child {
+    border-top: 1px solid var(--border);
+  }
+  summary {
+    padding: 16px 0;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  summary:hover {
+    text-decoration: underline;
+    text-decoration-color: var(--marking);
+    text-decoration-thickness: 2px;
+  }
+  details p {
+    padding-bottom: 16px;
+    max-width: 62ch;
+    color: var(--text-2);
+  }
+  @media (max-width: 900px) {
+    .steps {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .faq {
+      grid-column: 1 / -1;
+    }
+  }
+  @media (max-width: 720px) {
+    /* Tables become one block per row: name and the last column on top, the description below. */
+    .stack thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    .stack tr {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 8px 16px;
+      padding: 14px 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .stack td {
+      display: block;
+      padding: 0;
+      border: 0;
+    }
+    .stack td:nth-child(2) {
+      grid-column: 1 / -1;
+      grid-row: 2;
+    }
+    .stack td:last-child {
+      text-align: right;
+    }
+    .lane-code {
+      grid-column: 1 / -1;
+    }
+    .lane-code + .lane-code {
+      margin-top: 24px;
+    }
+    .steps,
+    .split {
+      grid-template-columns: 1fr;
+    }
+    .agents > div {
+      grid-template-columns: 1fr;
+      gap: 4px;
+    }
+  }
+</style>

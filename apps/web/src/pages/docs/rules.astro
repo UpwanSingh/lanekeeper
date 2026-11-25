@@ -1,0 +1,66 @@
+---
+import { GENERATED_DOCS } from "../../data/docs-titles.ts";
+import { RULES } from "../../data/rules.ts";
+import Docs from "../../layouts/Docs.astro";
+
+const meta = GENERATED_DOCS.rules!;
+---
+<Docs title={meta.title} description={meta.description} slug="rules">
+  <p>
+    Every clash comes from one of these rules. They compare two lanes at a time and are deterministic: the same
+    changes always give the same clashes. R1–R9 can be turned off or given a different severity in
+    <a href="/docs/config">the config</a>. Clashes found only by name, in Go, Rust, Java, Kotlin, Swift, Ruby, C# and
+    PHP, are capped at warn: those languages are analyzed without imports and argument counts.
+  </p>
+  {RULES.map((r) => (
+    <section class="rule">
+      <h2 id={r.id}><span class="mono">{r.id}</span> {r.name}</h2>
+      <p>{r.catches}</p>
+      <dl>
+        <div><dt>Severity</dt><dd><span class={`badge ${r.severity === "warn" ? "badge-warn" : "badge-high"}`}>{r.severity}</span></dd></div>
+        <div><dt>Detected</dt><dd>{r.where === "CI only" ? "In the GitHub Action, when it builds pull requests together" : r.where === "local only" ? "On your machine (claims are local)" : "On your machine and in the GitHub Action"}</dd></div>
+        <div><dt>Example</dt><dd>One lane {r.example.a}; the other {r.example.b}.</dd></div>
+      </dl>
+    </section>
+  ))}
+  <h2>Silencing a rule on one line</h2>
+  <p>
+    A comment with <code>lanekeeper-ignore</code> and rule ids on its own line covers the next line; after code on
+    the same line it covers only that line; without rule ids it covers every rule it applies to. It works in any
+    language's comment syntax and applies to clashes that come from a definition or a use on that line: R1, R2, R3,
+    R6, and R5 for symbol claims. Line overlaps (R4) and migration, dependency, route and environment clashes
+    (R7–R9) can be turned off in the config instead.
+  </p>
+  <pre tabindex="0"><code>{`// Kept in the old form on purpose until v3.
+// lanekeeper-ignore R2
+legacyLogin(user);`}</code></pre>
+</Docs>
+<style>
+  .rule {
+    padding-top: 8px;
+  }
+  .rule + .rule {
+    margin-top: 40px;
+  }
+  .rule > * + * {
+    margin-top: 12px;
+  }
+  dl {
+    display: grid;
+    margin: 16px 0 0;
+  }
+  dl > div {
+    display: grid;
+    grid-template-columns: 120px 1fr;
+    gap: 16px;
+    padding: 10px 0;
+    border-top: 1px solid var(--border);
+  }
+  dt {
+    font-weight: 600;
+    font-size: 0.9375rem;
+  }
+  dd {
+    margin: 0;
+  }
+</style>

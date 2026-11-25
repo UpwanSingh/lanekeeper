@@ -1,0 +1,58 @@
+---
+import overpass400 from "@fontsource/overpass/files/overpass-latin-400-normal.woff2?url";
+// Every page: SEO head (title, description, canonical, OG image), theme, skip link, header and footer.
+import overpass800 from "@fontsource/overpass/files/overpass-latin-800-normal.woff2?url";
+import { ogSlug } from "../../scripts/og.ts";
+import Footer from "../components/Footer.astro";
+import Header from "../components/Header.astro";
+import "../styles/global.css";
+
+interface Props {
+  title: string;
+  description: string;
+  /** Use the title as given instead of "<title> | Lanekeeper". */
+  bareTitle?: boolean;
+}
+const { title, description, bareTitle = false } = Astro.props;
+const canonical = new URL(Astro.url.pathname.replace(/(\/index)?\.html$/, "") || "/", Astro.site);
+const fullTitle = bareTitle ? title : `${title} | Lanekeeper`;
+const image = new URL(`/og/${ogSlug(Astro.url.pathname)}.png`, Astro.site);
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{fullTitle}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={canonical} />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="sitemap" href="/sitemap-index.xml" />
+    <meta name="theme-color" content="#EDEAE3" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Lanekeeper" />
+    <meta property="og:title" content={fullTitle} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:image" content={image} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preload" href={overpass400} as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href={overpass800} as="font" type="font/woff2" crossorigin />
+    <script is:inline>
+      // Light by default (DESIGN.md §3); the toggle's choice is remembered. Runs before paint: no flash.
+      try {
+        if (localStorage.getItem("theme") === "dark") document.documentElement.dataset.theme = "dark";
+      } catch (_) {}
+    </script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <Header />
+    <main id="main" tabindex="-1">
+      <slot />
+    </main>
+    <Footer />
+  </body>
+</html>

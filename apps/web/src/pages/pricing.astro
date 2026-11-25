@@ -1,0 +1,154 @@
+---
+import { ACTIVE_DEVELOPER, PLANS } from "../data/plans.ts";
+import Base from "../layouts/Base.astro";
+
+const faq = [
+  { q: "Who counts as an active developer?", a: ACTIVE_DEVELOPER },
+  {
+    q: "Do agents count as seats?",
+    a: "No. You pay per developer, however many agents and worktrees each one runs.",
+  },
+  {
+    q: "What happens if a payment fails?",
+    a: "Everything keeps working for 7 days. After that the team features pause and the free local tools carry on; nothing on your machine stops working.",
+  },
+  {
+    q: "Is there a trial?",
+    a: "Yes: when Team launches, every new team organization gets 14 days of it, no card needed.",
+  },
+  {
+    q: "Can we use it in a company without paying?",
+    a: "Yes. The local tools and the Action on public repositories are free for any use. Team is for sharing lanes between machines.",
+  },
+];
+---
+<Base title="Pricing" description="Lanekeeper is free on your own machine. Team adds live lane sync between machines; Enterprise adds policies, audit, cost tracking and SSO.">
+  <div class="wrap page">
+    <header class="head">
+      <h1>Pricing</h1>
+      <p class="lede">Free on your own machine. Pay when lanes on different machines need to see each other.</p>
+      <p class="muted">Team and Enterprise are in development; the prices below are what they will cost at launch.</p>
+    </header>
+    <div class="plans">
+      {PLANS.map((p) => (
+        <section class={`plan plan-${p.id}`} aria-labelledby={`plan-${p.id}`}>
+          <h2 id={`plan-${p.id}`} class="h3">{p.name}</h2>
+          <p class="price"><span class="amount">{p.price}</span> <span class="per">{p.per}</span></p>
+          {p.annual && <p class="muted annual">{p.annual}</p>}
+          <p class="summary">{p.summary}</p>
+          <ul>
+            {p.includes.map((item) => <li>{item}</li>)}
+          </ul>
+          <a class={`button ${p.id === "team" ? "button-primary" : "button-secondary"}`} href={p.cta.href}>{p.cta.label}</a>
+        </section>
+      ))}
+    </div>
+    <section class="faq" aria-labelledby="pricing-faq">
+      <h2 id="pricing-faq">Questions about plans</h2>
+      {faq.map((f) => (
+        <details>
+          <summary>{f.q}</summary>
+          <p>{f.a}</p>
+        </details>
+      ))}
+    </section>
+  </div>
+</Base>
+<style>
+  .page {
+    padding-block: 64px 128px;
+  }
+  .head {
+    display: grid;
+    gap: 16px;
+    max-width: 62ch;
+    margin-bottom: 64px;
+  }
+  .lede {
+    font-size: 1.25rem;
+    line-height: 1.5;
+  }
+  .plans {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    border-top: 3px solid var(--text);
+  }
+  .plan {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 24px 24px 32px 0;
+  }
+  .plan + .plan {
+    padding-left: 24px;
+    border-left: 1px solid var(--border);
+  }
+  .plan-team {
+    box-shadow: inset 0 3px 0 var(--marking);
+  }
+  .price {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .amount {
+    font: 800 2.25rem/1 var(--font);
+    letter-spacing: -0.02em;
+  }
+  .per,
+  .annual {
+    font-size: 0.875rem;
+    color: var(--text-2);
+  }
+  .summary {
+    font-weight: 600;
+  }
+  ul {
+    margin: 0;
+    padding-left: 1.1em;
+    color: var(--text-2);
+  }
+  li + li {
+    margin-top: 6px;
+  }
+  .plan .button {
+    align-self: flex-start;
+    margin-top: auto;
+  }
+  .plan ul {
+    margin-bottom: 16px;
+  }
+  .faq {
+    max-width: 62ch;
+    margin-top: 96px;
+  }
+  .faq h2 {
+    margin-bottom: 24px;
+  }
+  details {
+    border-top: 1px solid var(--border);
+  }
+  details:last-child {
+    border-bottom: 1px solid var(--border);
+  }
+  summary {
+    padding: 16px 0;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  details p {
+    padding-bottom: 16px;
+    color: var(--text-2);
+  }
+  @media (max-width: 860px) {
+    .plans {
+      grid-template-columns: 1fr;
+    }
+    .plan + .plan {
+      padding-left: 0;
+      border-left: 0;
+      border-top: 1px solid var(--border);
+    }
+  }
+</style>
