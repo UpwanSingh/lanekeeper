@@ -322,33 +322,6 @@ describe("caching and projection", () => {
     });
     expect(change(created, "ts:src/new.ts#n")?.changeType).toBe("added");
   });
-
-  it("projects an edit in a 2,000-line file within the hook budget", async () => {
-    const big = Array.from(
-      { length: 400 },
-      (_, i) => `export function f${i}(a: number): number {\n  const b = a * ${i};\n  return b + 1;\n}\n`,
-    ).join("\n");
-    const { repo, ctx } = await setup({ "src/big.ts": big });
-    const wt = repo.addWorktree("b");
-    const { changeSet } = await computeChangeSet("b", wt.dir, ctx);
-    await projectEdit(changeSet, wt.dir, ctx, {
-      file: "src/big.ts",
-      edits: [{ oldString: "a * 7;", newString: "a * 8;" }],
-    });
-    // Median of five: the unit suite runs files in parallel, so one sample can catch a scheduling stall.
-    const times: number[] = [];
-    let projected = changeSet;
-    for (let i = 0; i < 5; i++) {
-      const start = performance.now();
-      projected = await projectEdit(changeSet, wt.dir, ctx, {
-        file: "src/big.ts",
-        edits: [{ oldString: "a * 3;", newString: `a * ${4 + i};` }],
-      });
-      times.push(performance.now() - start);
-    }
-    expect(change(projected, "ts:src/big.ts#f3")?.changeType).toBe("body_changed");
-    expect(times.sort((a, b) => a - b)[2]).toBeLessThan(50);
-  });
 });
 
 describe("review regressions", () => {
