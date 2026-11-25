@@ -1,0 +1,41 @@
+{
+  "name": "lanekeeper",
+  "version": "0.1.0",
+  "description": "Keeps every AI coding agent in its lane: detects clashes between parallel agents before they merge",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "lanekeeper": "./src/bin.ts",
+    "lk": "./src/bin.ts"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "bin": {
+      "lanekeeper": "./dist/bin.js",
+      "lk": "./dist/bin.js"
+    },
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js"
+      }
+    }
+  },
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "build": "tsup src/bin.ts src/index.ts --format esm --dts --clean",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@lanekeeper/analysis": "workspace:*",
+    "@lanekeeper/daemon": "workspace:*",
+    "@lanekeeper/protocol": "workspace:*"
+  }
+}

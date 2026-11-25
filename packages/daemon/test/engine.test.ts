@@ -1,0 +1,189 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { type FixtureRepo, makeRepo } from "../../../e2e/fixtures/make-repo.ts";
+import { Engine } from "../src/engine.ts";
+
+const AUTH = `export function login(user: string): boolean {
+  return user.length > 0;
+}
+`;
+const APP = `import { login } from "./auth";
+
+export function main(): boolean {
+  return login("x");
+}
+`;
+
+let repos: FixtureRepo[] = [];
+let engines: Engine[] = [];
+afterEach(() => {
+  for (const e of engines) e.close();
+  for (const r of repos) r.cleanup();
+  repos = [];
+  engines = [];
+});
+
+async function setup(config?: string) {
+  const files: Record<string, string> = { "src/auth.ts": AUTH, "src/app.ts": APP };
+  if (config) files[".lanekeeper/config.yml"] = config;
+  const repo = makeRepo(files);
+  repos.push(repo);
+  const moscow = repo.addWorktree("moscow");
+  const berlin = repo.addWorktree("berlin");
+  const engine = await Engine.open({ repoRoot: repo.dir, machineId: "test-machine" });
+  engines.push(engine);
+  return { repo, moscow, berlin, engine };
+}
+
+function breakLogin(engine: Engine, moscow: FixtureRepo | ReturnType<FixtureRepo["addWorktree"]>) {
+  moscow.write({
+    "src/auth.ts": AUTH.replace("login(user: string)", "login(user: string, opts: { remember: boolean })"),
+  });
+  return engine.refresh();
+}
+
+describe("Engine", () => {
+  it("discovers every worktree as a lane with a readable label", async () => {
+    const { engine, moscow } = await setup();
+    const lanes = engine.status().lanes;
+    expect(lanes.map((l) => l.label).sort()).toEqual(["berlin", "main", "moscow"]);
+    expect(engine.laneFor(`${moscow.dir}/src/auth.ts`)?.label).toBe("moscow");
+    expect(engine.laneFor("/somewhere/else")).toBeNull();
+  });
+
+  it("finds clashes between lanes and reports per-lane change counts", async () => {
+    const { engine, moscow, berlin } = await setup();
+    berlin.write({
+      "src/report.ts": 'import { login } from "./auth";\n\nexport const r = () => login("a");\n',
+    });
+    await breakLogin(engine, moscow);
+    const status = engine.status();
+    const r2 = status.clashes.find((c) => c.rule === "R2");
+    expect(r2).toMatchObject({ severity: "high" });
+    expect(r2?.summary).toContain("moscow");
+    expect(status.lanes.find((l) => l.label === "moscow")?.changedSymbols).toBe(1);
+  });
+
+  it("warns before an edit that would break against another lane, and denies in block mode", async () => {
+    const { engine, moscow, berlin } = await setup();
+    await breakLogin(engine, moscow);
+    const edit = {
+      file: `${berlin.dir}/src/app.ts`,
+      edits: [{ oldString: 'return login("x");', newString: 'return login("x") && login("y");' }],
+    };
+    const result = await engine.checkEdit({ cwd: berlin.dir, edit });
+    expect(result.introduced.map((c) => c.rule)).toEqual(["R2"]);
+    expect(result.decision.kind).toBe("warn");
+    // nothing changed on disk
+    expect(berlin.git("status", "--porcelain")).toBe("");
+
+    const blocking = await setup("mode: block\n");
+    await breakLogin(blocking.engine, blocking.moscow);
+    const denied = await blocking.engine.checkEdit({
+      cwd: blocking.berlin.dir,
+      edit: { file: `${blocking.berlin.dir}/src/app.ts`, edits: edit.edits },
+    });
+    expect(denied.decision.kind).toBe("deny");
+  });
+
+  it("does not repeat clashes that existed before the edit as introduced", async () => {
+    const { engine, moscow, berlin } = await setup();
+    berlin.write({
+      "src/report.ts": 'import { login } from "./auth";\n\nexport const r = () => login("a");\n',
+    });
+    await breakLogin(engine, moscow);
+    const result = await engine.checkEdit({
+      cwd: berlin.dir,
+      edit: { file: "src/other.ts", content: "export const x = 1;\n" },
+    });
+    expect(result.introduced).toEqual([]);
+    expect(result.clashes.map((c) => c.rule)).toContain("R2");
+  });
+
+  it("arbitrates claims and reports edits inside another lane's claim", async () => {
+    const { engine, moscow, berlin } = await setup();
+    const first = engine.claim({
+      cwd: moscow.dir,
+      target: { type: "path", glob: "src/auth*" },
+      intent: "rework login",
+      mode: "exclusive",
+    });
+    expect(first.ok).toBe(true);
+    const second = engine.claim({
+      cwd: berlin.dir,
+      target: { type: "path", glob: "src/auth*" },
+      intent: "also auth",
+      mode: "exclusive",
+    });
+    expect(second).toMatchObject({ ok: false, conflict: { laneLabel: "moscow" } });
+    const result = await engine.checkEdit({
+      cwd: berlin.dir,
+      edit: { file: "src/auth.ts", content: `${AUTH}// touch\n` },
+    });
+    expect(result.introduced.map((c) => `${c.rule}:${c.severity}`)).toEqual(["R5:high"]);
+    expect(engine.release({ cwd: moscow.dir, all: true })).toBe(1);
+    expect(engine.listClaims()).toEqual([]);
+  });
+
+  it("acknowledges and suppresses clashes", async () => {
+    const { engine, moscow, berlin } = await setup();
+    berlin.write({
+      "src/report.ts": 'import { login } from "./auth";\n\nexport const r = () => login("a");\n',
+    });
+    await breakLogin(engine, moscow);
+    const id = engine.status().clashes[0]!.id;
+    expect(engine.ack(id.slice(0, 6))).toBe(true);
+    expect(engine.clashes({}).map((c) => c.id)).toEqual([]);
+    expect(engine.clashes({ all: true })[0]?.state).toBe("acknowledged");
+    await engine.refresh();
+    expect(engine.clashes({ all: true })[0]?.state).toBe("acknowledged");
+    expect(engine.ack("no-such-id")).toBe(false);
+  });
+
+  it("suggests a merge order with lane labels", async () => {
+    const { engine, moscow, berlin } = await setup();
+    berlin.write({
+      "src/report.ts": 'import { login } from "./auth";\n\nexport const r = () => login("a");\n',
+    });
+    await breakLogin(engine, moscow);
+    const plan = engine.mergePlan();
+    const labels = plan.order.map((id) => plan.labels[id]);
+    expect(labels.indexOf("moscow")).toBeLessThan(labels.indexOf("berlin"));
+  });
+
+  it("tracks agent sessions and their intent on lanes", async () => {
+    const { engine, moscow } = await setup();
+    engine.sessionStart({ cwd: moscow.dir, sessionId: "s1", kind: "claude-code" });
+    engine.sessionIntent({ cwd: moscow.dir, sessionId: "s1", intent: "Add remember-me to login" });
+    const lane = engine.status().lanes.find((l) => l.label === "moscow")!;
+    expect(lane.agents).toEqual([
+      expect.objectContaining({ sessionId: "s1", kind: "claude-code", intent: "Add remember-me to login" }),
+    ]);
+    engine.sessionEnd({ cwd: moscow.dir, sessionId: "s1" });
+    expect(engine.status().lanes.find((l) => l.label === "moscow")!.agents).toEqual([]);
+  });
+
+  it("picks up new and removed worktrees", async () => {
+    const { engine, repo } = await setup();
+    const lima = repo.addWorktree("lima");
+    await engine.syncWorktrees();
+    expect(engine.status().lanes.map((l) => l.label)).toContain("lima");
+    repo.git("worktree", "remove", "--force", lima.dir);
+    await engine.syncWorktrees();
+    expect(engine.status().lanes.map((l) => l.label)).not.toContain("lima");
+  });
+
+  it("falls back to defaults when the config file is invalid", async () => {
+    const { engine } = await setup("mode: sometimes\n");
+    expect(engine.config.mode).toBe("warn");
+    expect(engine.configError).toMatch(/mode/);
+  });
+
+  it("records audit events for checked edits and claims", async () => {
+    const { engine, moscow } = await setup();
+    engine.claim({ cwd: moscow.dir, target: { type: "path", glob: "src/**" }, intent: "x" });
+    await engine.checkEdit({ cwd: moscow.dir, edit: { file: "src/auth.ts", content: AUTH } });
+    const types = engine.store.listEvents().map((e) => e.type);
+    expect(types).toEqual(expect.arrayContaining(["claim.create", "edit.checked"]));
+    expect(engine.store.verifyEvents().ok).toBe(true);
+  });
+});

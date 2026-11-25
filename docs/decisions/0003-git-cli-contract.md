@@ -30,6 +30,10 @@ https://git-scm.com/docs/git-merge-tree.
 - Snapshots of uncommitted lanes: copy the worktree's index (`git rev-parse --git-path index`) to a temp file,
   run `git add -A -- :/`, `git write-tree`, `git commit-tree -p HEAD` with `GIT_INDEX_FILE=<temp>` and a fixed
   identity/date. The result is a dangling commit; objects land in the shared object store, nothing else changes.
+  The copy must keep the original index's mtime/atime: git decides which entries are "racily clean" (stat
+  can't be trusted, content must be re-read) by comparing entry mtimes with the index file's own mtime, so a
+  copy with a fresh mtime makes git trust stale stat data and miss same-size edits made in the same second the
+  index was written. (Found as an intermittent test failure; reproduced with `core.checkStat=minimal`.)
   `git stash create` is not used (it writes to the shared stash machinery's object graph and is forbidden by the plan).
 
 ## Consequences

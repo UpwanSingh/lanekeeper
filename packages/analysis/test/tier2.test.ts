@@ -744,3 +744,11 @@ describe("tier-2 precision regressions", () => {
     expect(b.bodyHash).not.toBe(a.bodyHash);
   });
 });
+
+describe("bodiless containers", () => {
+  it("still hashes a container definition that has no body node", async () => {
+    const a = (await parseFile("t.go", "package t\ntype ID string\n")).symbols.find((s) => s.name === "ID")!;
+    const b = (await parseFile("t.go", "package t\ntype ID int\n")).symbols.find((s) => s.name === "ID")!;
+    expect(a.signatureHash !== b.signatureHash || a.bodyHash !== b.bodyHash).toBe(true);
+  });
+});

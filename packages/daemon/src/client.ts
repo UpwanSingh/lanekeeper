@@ -1,0 +1,112 @@
+import type { ChildProcess } from "node:child_process";
+import { connect } from "node:net";
+import { repoLocation } from "@lanekeeper/analysis";
+import { type IpcMethod, type IpcParamsOf, JSONRPC_VERSION, type RpcResponse } from "@lanekeeper/protocol";
+import { daemonPaths } from "./paths.ts";
+
+/** No daemon answered in time (not running, starting, or hung). Callers on hot paths treat this as "no opinion". */
+export class DaemonUnavailable extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "DaemonUnavailable";
+  }
+}
+
+/** The daemon answered with a JSON-RPC error. */
+export class DaemonError extends Error {
+  readonly code: number;
+  constructor(code: number, message: string) {
+    super(message);
+    this.name = "DaemonError";
+    this.code = code;
+  }
+}
+
+export interface CallOptions {
+  /** Hard deadline for the whole call, including any auto-start (default 10 s). */
+  timeoutMs?: number;
+  /**
+   * Starts a daemon for the repository when none is listening (the CLI spawns a detached process). Returning
+   * the child lets the call fail at once if that daemon exits during start-up.
+   */
+  spawn?: (repoRoot: string) => ChildProcess | undefined;
+}
+
+let nextId = 1;
+
+function once(socketPath: string, method: string, params: unknown, deadline: number): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const sock = connect(socketPath);
+    let buf = "";
+    let settled = false;
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      sock.destroy();
+      fn();
+    };
+    const timer = setTimeout(
+      () => finish(() => reject(new DaemonUnavailable(`daemon did not answer ${method} in time`))),
+      Math.max(1, deadline - Date.now()),
+    );
+    sock.setEncoding("utf8");
+    sock.on("connect", () =>
+      sock.write(`${JSON.stringify({ jsonrpc: JSONRPC_VERSION, id: nextId++, method, params })}\n`),
+    );
+    sock.on("data", (chunk: string) => {
+      buf += chunk;
+      const nl = buf.indexOf("\n");
+      if (nl < 0) return;
+      const res = JSON.parse(buf.slice(0, nl)) as RpcResponse;
+      finish(() =>
+        "error" in res ? reject(new DaemonError(res.error.code, res.error.message)) : resolve(res.result),
+      );
+    });
+    sock.on("error", (err: NodeJS.ErrnoException) =>
+      finish(() => reject(new DaemonUnavailable(`daemon not reachable (${err.code ?? err.message})`))),
+    );
+    sock.on("close", () => finish(() => reject(new DaemonUnavailable("daemon closed the connection"))));
+  });
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Calls a daemon method for the repository containing `cwd`. With `spawn`, a missing daemon is started and
+ * the call retried until the deadline; without it, an absent daemon fails immediately.
+ */
+export async function callDaemon<M extends IpcMethod>(
+  cwd: string,
+  method: M,
+  params: IpcParamsOf<M>,
+  opts: CallOptions = {},
+): Promise<unknown> {
+  const deadline = Date.now() + (opts.timeoutMs ?? 10_000);
+  let commonDir: string;
+  let root: string;
+  try {
+    ({ root, commonDir } = await repoLocation(cwd));
+  } catch (err) {
+    throw new DaemonUnavailable(`not a git repository: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  const { socket } = daemonPaths(commonDir);
+  let spawned = false;
+  let exited: string | null = null;
+  for (;;) {
+    try {
+      return await once(socket, method, params, deadline);
+    } catch (err) {
+      if (!(err instanceof DaemonUnavailable) || !opts.spawn || Date.now() >= deadline) throw err;
+      if (exited) throw new DaemonUnavailable(`${exited}; see lk daemon logs`);
+      if (!spawned) {
+        spawned = true;
+        const child = opts.spawn(root);
+        child?.once("exit", (code, signal) => {
+          exited = `the daemon exited during start-up (${signal ?? `code ${code}`})`;
+        });
+      }
+      await sleep(Math.min(100, Math.max(1, deadline - Date.now())));
+    }
+  }
+}

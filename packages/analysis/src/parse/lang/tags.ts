@@ -258,9 +258,8 @@ export async function extractTags(root: Node, out: ParsedFile, lang: LangId): Pr
     const signatureHash = hashTokens(leafTokens(def.node, sigSkip, policy));
     // Members of classes, interfaces and modules are symbols of their own and stay out of the body hash, so
     // editing one method doesn't also mark its class as changed.
-    const bodySkip = CONTAINERS.has(def.kind)
-      ? new Set([...defs.keys()].filter((id) => id !== def.node.id))
-      : undefined;
+    // Only skip nested definitions inside a real body; a bodiless container hashes its own node.
+    const bodySkip = body && CONTAINERS.has(def.kind) ? allDefIds : undefined;
     const bodyHash = hashTokens(leafTokens(body ?? def.node, bodySkip, policy));
     const existing = byName.get(qualifiedName);
     if (existing) {

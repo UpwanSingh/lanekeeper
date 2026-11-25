@@ -1,0 +1,29 @@
+{
+  "name": "@lanekeeper/store",
+  "version": "0.1.0",
+  "description": "Local SQLite state for Lanekeeper (lanes, sessions, claims, clashes, caches, audit chain)",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js"
+      }
+    }
+  },
+  "scripts": {
+    "build": "tsup src/index.ts --format esm --dts --clean",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@lanekeeper/analysis": "workspace:*",
+    "@lanekeeper/protocol": "workspace:*"
+  }
+}

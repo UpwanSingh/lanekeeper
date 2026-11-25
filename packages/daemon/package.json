@@ -1,0 +1,33 @@
+{
+  "name": "@lanekeeper/daemon",
+  "version": "0.1.0",
+  "description": "Per-repository Lanekeeper daemon: watcher, indexer, IPC server and client",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js"
+      }
+    }
+  },
+  "scripts": {
+    "build": "tsup src/index.ts --format esm --dts --clean",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@lanekeeper/analysis": "workspace:*",
+    "@lanekeeper/protocol": "workspace:*",
+    "@lanekeeper/rules": "workspace:*",
+    "@lanekeeper/store": "workspace:*",
+    "yaml": "2.9.1",
+    "zod": "^4.6.7"
+  }
+}

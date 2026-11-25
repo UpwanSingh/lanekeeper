@@ -1,7 +1,14 @@
 import type { Claim, Clash, LaneChangeSet, SymbolChange } from "@lanekeeper/protocol";
 import { DEFAULT_CONFIG } from "@lanekeeper/protocol";
 import { describe, expect, it } from "vitest";
-import { detectClashes, matchesGlob, pairKey, planMerge, rulesConfigFrom } from "../src/index.ts";
+import {
+  claimTargetsOverlap,
+  detectClashes,
+  matchesGlob,
+  pairKey,
+  planMerge,
+  rulesConfigFrom,
+} from "../src/index.ts";
 
 const cfg = rulesConfigFrom(DEFAULT_CONFIG);
 const BASE = "b".repeat(40);
@@ -603,5 +610,23 @@ describe("review regressions", () => {
       referencesAdded: [{ ...ref(), resolved: login, targetName: "login", suppressedRules: ["R2"] }],
     });
     expect(detectClashes([cs("A", { symbolChanges: [sig("A", login)] }), ignoredRef], [], cfg)).toEqual([]);
+  });
+});
+
+describe("claimTargetsOverlap", () => {
+  it("compares symbols, globs and mixed targets", () => {
+    const sym = (symbolId: string) => ({ type: "symbol" as const, symbolId });
+    const glob = (g: string) => ({ type: "path" as const, glob: g });
+    expect(claimTargetsOverlap(sym("ts:a.ts#f"), sym("ts:a.ts#f"))).toBe(true);
+    expect(claimTargetsOverlap(sym("ts:a.ts#f"), sym("ts:a.ts#g"))).toBe(false);
+    expect(claimTargetsOverlap(glob("src/auth/**"), glob("src/auth/**"))).toBe(true);
+    expect(claimTargetsOverlap(glob("src/**"), glob("src/auth/*.ts"))).toBe(true);
+    expect(claimTargetsOverlap(glob("src/auth/*.ts"), glob("src/**"))).toBe(true);
+    expect(claimTargetsOverlap(glob("src/auth*"), glob("src/auth*/x"))).toBe(true);
+    expect(claimTargetsOverlap(glob("src/a/**"), glob("lib/**"))).toBe(false);
+    expect(claimTargetsOverlap(sym("ts:src/auth.ts#login"), glob("src/auth*"))).toBe(true);
+    expect(claimTargetsOverlap(glob("lib/**"), sym("ts:src/auth.ts#login"))).toBe(false);
+    expect(claimTargetsOverlap(glob("notes/**"), sym("ts:notes/%231.ts#x"))).toBe(true);
+    expect(claimTargetsOverlap(glob("x/**"), sym("garbage"))).toBe(false);
   });
 });

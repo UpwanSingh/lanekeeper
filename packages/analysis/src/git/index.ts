@@ -1,8 +1,8 @@
 import { spawn } from "node:child_process";
-import { copyFile, mkdtemp, readFile, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, readFile, rm, stat, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import type { FileChange, FileStatus, Hunk } from "@lanekeeper/protocol";
+import type { FileChange, Hunk } from "@lanekeeper/protocol";
 import {
   assertRef,
   BASE_ARGS as BASE_ARGS_FOR_SPAWN,
@@ -47,6 +47,15 @@ export async function gitVersion(cwd = process.cwd()): Promise<GitVersion> {
 
 export async function repoRoot(cwd: string): Promise<string> {
   return await gitLine(["rev-parse", "--show-toplevel"], { cwd });
+}
+
+/** Worktree root and shared git dir in one call (hot path for hook clients). */
+export async function repoLocation(cwd: string): Promise<{ root: string; commonDir: string }> {
+  const out = await git(["rev-parse", "--show-toplevel", "--path-format=absolute", "--git-common-dir"], {
+    cwd,
+  });
+  const [root = "", commonDir = ""] = out.trim().split("\n");
+  return { root, commonDir };
 }
 
 /** The `.git` directory shared by every worktree of the repository (absolute path). */
@@ -373,8 +382,12 @@ export async function snapshotWorktree(worktree: string): Promise<Snapshot> {
   try {
     const env = { ...SNAPSHOT_ENV, GIT_INDEX_FILE: tmpIndex };
     try {
-      // Starting from a copy keeps the stat cache, so `add -A` only rehashes files that actually changed.
+      // Starting from a copy keeps the stat cache, so `add -A` only rehashes files that actually changed. The
+      // copy keeps the original's timestamps: git treats entries as "racily clean" (and re-reads them) by
+      // comparing them with the index file's mtime, and a fresh mtime would make it trust stale stat data.
+      const st = await stat(indexPath);
       await copyFile(indexPath, tmpIndex);
+      await utimes(tmpIndex, st.atime, st.mtime);
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
       await git(["read-tree", head], { cwd: worktree, env });

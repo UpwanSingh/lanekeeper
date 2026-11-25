@@ -1,0 +1,147 @@
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it } from "vitest";
+import { type FixtureRepo, makeRepo } from "../../../e2e/fixtures/make-repo.ts";
+
+const BIN = fileURLToPath(new URL("../src/bin.ts", import.meta.url));
+const AUTH = "export function login(user: string): boolean {\n  return user.length > 0;\n}\n";
+const APP = 'import { login } from "./auth";\n\nexport function main() {\n  return login("x");\n}\n';
+
+let repos: FixtureRepo[] = [];
+afterEach(() => {
+  for (const r of repos) {
+    lk(r.dir, "daemon", "stop");
+    r.cleanup();
+  }
+  repos = [];
+});
+
+function lk(cwd: string, ...args: string[]) {
+  const r = spawnSync(process.execPath, [BIN, ...args], {
+    cwd,
+    encoding: "utf8",
+    env: { ...process.env, NO_COLOR: "1" },
+    timeout: 60_000,
+  });
+  return { code: r.status, out: r.stdout, err: r.stderr };
+}
+
+function fixture() {
+  const repo = makeRepo({ "src/auth.ts": AUTH, "src/app.ts": APP });
+  repos.push(repo);
+  const moscow = repo.addWorktree("moscow");
+  const berlin = repo.addWorktree("berlin");
+  moscow.write({
+    "src/auth.ts": AUTH.replace("login(user: string)", "login(user: string, opts: { remember: boolean })"),
+  });
+  berlin.write({
+    "src/report.ts": 'import { login } from "./auth";\n\nexport const report = () => login("a");\n',
+  });
+  return { repo, moscow, berlin };
+}
+
+function pidOf(repo: FixtureRepo): number {
+  return Number(readFileSync(join(repo.dir, ".git", "lanekeeper", "daemon.pid"), "utf8").trim());
+}
+
+describe("lk on a three-worktree repository", () => {
+  it("shows lanes and the signature-break clash, auto-starting the daemon", async () => {
+    const { repo, berlin } = fixture();
+    expect(existsSync(join(repo.dir, ".git", "lanekeeper", "daemon.pid"))).toBe(false);
+    const status = lk(berlin.dir, "status");
+    expect(status.code).toBe(0);
+    expect(status.out).toMatch(/moscow/);
+    expect(status.out).toMatch(/berlin/);
+    expect(status.out).toMatch(/HIGH\s+R2 SIGNATURE_BREAK/);
+    expect(status.out).toContain("login");
+    expect(existsSync(join(repo.dir, ".git", "lanekeeper", "daemon.pid"))).toBe(true);
+
+    const json = JSON.parse(lk(berlin.dir, "status", "--json").out) as {
+      lanes: unknown[];
+      clashes: { rule: string }[];
+    };
+    expect(json.lanes).toHaveLength(3);
+    expect(json.clashes.map((c) => c.rule)).toContain("R2");
+  });
+
+  it("exits 1 from lk check when there are high clashes and 0 when there are none", () => {
+    const { repo, berlin } = fixture();
+    expect(lk(berlin.dir, "check").code).toBe(1);
+    const clean = makeRepo({ "a.ts": "export const a = 1;\n" });
+    repos.push(clean);
+    expect(lk(clean.dir, "check").code).toBe(0);
+    expect(lk(repo.dir, "check", "README-not-there").code).toBe(0);
+  });
+
+  it("explains, acknowledges and plans", () => {
+    const { berlin } = fixture();
+    const clashes = JSON.parse(lk(berlin.dir, "clashes", "--json").out) as { id: string; rule: string }[];
+    const id = clashes.find((c) => c.rule === "R2")!.id;
+    const explain = lk(berlin.dir, "explain", id.slice(0, 6));
+    expect(explain.code).toBe(0);
+    expect(explain.out).toMatch(/Suggestion/);
+    expect(lk(berlin.dir, "plan").out).toMatch(/1\.\s+moscow[\s\S]*2\.\s+berlin/);
+    expect(lk(berlin.dir, "ack", id.slice(0, 6)).code).toBe(0);
+    expect(JSON.parse(lk(berlin.dir, "clashes", "--json").out)).toEqual([]);
+    expect(lk(berlin.dir, "ack", "zzzz").code).toBe(2);
+  });
+
+  it("claims and releases code for the current lane", () => {
+    const { moscow, berlin } = fixture();
+    const claim = lk(moscow.dir, "claim", "src/auth*", "-m", "rework login", "--exclusive", "--ttl", "20m");
+    expect(claim.code).toBe(0);
+    expect(claim.out).toMatch(/Claimed src\/auth\*/);
+    const conflict = lk(berlin.dir, "claim", "src/auth.ts#login", "-m", "also login", "--exclusive");
+    expect(conflict.code).toBe(1);
+    expect(conflict.out + conflict.err).toMatch(/moscow/);
+    expect(lk(moscow.dir, "status").out).toMatch(/CLAIMS[\s\S]*src\/auth\*[\s\S]*rework login/);
+    expect(lk(moscow.dir, "release", "--all").out).toMatch(/Released 1/);
+  });
+
+  it("stops and restarts the daemon, and recovers after it is killed", () => {
+    const { repo, berlin } = fixture();
+    expect(lk(berlin.dir, "daemon", "start").code).toBe(0);
+    const pid = pidOf(repo);
+    expect(lk(berlin.dir, "daemon", "status").out).toMatch(new RegExp(`running.*pid ${pid}`));
+    process.kill(pid, "SIGKILL");
+    // the next command starts a fresh daemon and still answers
+    const status = lk(berlin.dir, "status");
+    expect(status.code).toBe(0);
+    expect(status.out).toMatch(/R2 SIGNATURE_BREAK/);
+    expect(pidOf(repo)).not.toBe(pid);
+    expect(lk(berlin.dir, "daemon", "stop").code).toBe(0);
+    expect(lk(berlin.dir, "daemon", "status").out).toMatch(/not running/);
+    expect(lk(berlin.dir, "daemon", "logs").out).toMatch(/daemon started/);
+  });
+
+  it("prints doctor checks, help, version and team/enterprise stubs", () => {
+    const { berlin } = fixture();
+    const doctor = lk(berlin.dir, "doctor");
+    expect(doctor.out).toMatch(/git ≥ 2\.38/);
+    expect(doctor.out).toMatch(/daemon/);
+    expect(lk(berlin.dir, "--help").out).toMatch(/lk status/);
+    expect(lk(berlin.dir, "--version").out).toMatch(/^\d+\.\d+\.\d+/);
+    expect(lk(berlin.dir, "login").out).toMatch(/Lanekeeper Team/);
+    expect(lk(berlin.dir, "usage").out).toMatch(/v2/);
+    expect(lk(berlin.dir, "frobnicate").code).toBe(2);
+  });
+
+  it("fails with exit 2 outside a git repository", () => {
+    const r = lk("/", "status");
+    expect(r.code).toBe(2);
+    expect(r.err).toMatch(/not a git repository/i);
+  });
+});
+
+describe("lk check paths", () => {
+  it("resolves the path argument against the current directory", () => {
+    const { berlin } = fixture();
+    expect(lk(berlin.dir, "check", "src").code).toBe(1);
+    expect(lk(berlin.dir, "check", "./src/report.ts").code).toBe(1);
+    expect(lk(`${berlin.dir}/src`, "check", "report.ts").code).toBe(1);
+    expect(lk(berlin.dir, "check", `${berlin.dir}/src`).code).toBe(1);
+    expect(lk(berlin.dir, "check", "docs").code).toBe(0);
+  });
+});

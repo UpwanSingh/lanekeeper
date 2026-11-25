@@ -66,6 +66,19 @@ export async function createChangeContext(
   return { repoRoot, baseCommit, config, index, parseCache, laneCache: new Map() };
 }
 
+/** A lane with no changes (or not analyzed yet). */
+export function emptyChangeSet(laneId: string, baseCommit: string): LaneChangeSet {
+  return {
+    laneId,
+    baseCommit,
+    computedAt: new Date().toISOString(),
+    files: [],
+    symbolChanges: [],
+    referencesAdded: [],
+    special: [],
+  };
+}
+
 export interface ChangeSetResult {
   changeSet: LaneChangeSet;
   /** Snapshot commit of the worktree the change set describes. */

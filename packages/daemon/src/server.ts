@@ -1,0 +1,362 @@
+import {
+  chmodSync,
+  closeSync,
+  existsSync,
+  type FSWatcher,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  watch,
+  writeFileSync,
+} from "node:fs";
+import { createServer, type Server, type Socket } from "node:net";
+import { relative, sep } from "node:path";
+import { gitCommonDir, isSkippedPath, setParseErrorHandler } from "@lanekeeper/analysis";
+import {
+  type IpcMethod,
+  IpcParams,
+  JSONRPC_VERSION,
+  RPC_ERRORS,
+  type RpcError,
+  RpcRequestSchema,
+  type RpcResponse,
+} from "@lanekeeper/protocol";
+import { Engine } from "./engine.ts";
+import { rotatingLog } from "./log.ts";
+import { type DaemonPaths, daemonPaths } from "./paths.ts";
+
+export interface DaemonOptions {
+  repoRoot: string;
+  /** Shut down after this long without requests or file activity (default 30 min). */
+  idleMs?: number;
+  /** Worktree / base-ref polling interval (default 5 s). */
+  pollMs?: number;
+  /** Watcher debounce (default 150 ms). */
+  debounceMs?: number;
+  /** Exit when RSS exceeds this; the next client call restarts the daemon (default 800 MB). */
+  maxRssBytes?: number;
+  machineId?: string;
+}
+
+export interface RunningDaemon {
+  engine: Engine;
+  paths: DaemonPaths;
+  /** Resolves when the initial index and lane analysis are done. */
+  ready: Promise<void>;
+  /** Resolves after the daemon has shut down (idle, shutdown request, memory cap, or close()). */
+  closed: Promise<void>;
+  close(): Promise<void>;
+}
+
+/** Exclusive start-up lock holding the owner's pid; a lock left by a dead process is taken over. */
+function acquireLock(lockFile: string, repoRoot: string): void {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const fd = openSync(lockFile, "wx", 0o600);
+      writeFileSync(fd, `${process.pid}\n`);
+      closeSync(fd);
+      return;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+      const pid = Number(readFileSync(lockFile, "utf8").trim());
+      if (pid > 0 && pidAlive(pid))
+        throw new Error(`a Lanekeeper daemon is already running for ${repoRoot} (pid ${pid})`);
+      rmSync(lockFile, { force: true });
+    }
+  }
+  throw new Error(`could not acquire ${lockFile}`);
+}
+
+function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/** Methods that answer from analysis results, so they wait for the initial index. */
+const NEEDS_ANALYSIS = new Set<IpcMethod>([
+  "status",
+  "checkEdit",
+  "recordEdit",
+  "clashes",
+  "explain",
+  "mergePlan",
+]);
+
+class RpcFailure extends Error {
+  readonly code: number;
+  constructor(code: number, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+/** Starts the per-repository daemon in this process. Rejects if one is already serving the repository. */
+export async function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
+  const commonDir = await gitCommonDir(opts.repoRoot);
+  const paths = daemonPaths(commonDir);
+  mkdirSync(paths.stateDir, { recursive: true, mode: 0o700 });
+  const log = rotatingLog(paths.logFile);
+  setParseErrorHandler((path, err) =>
+    log(`parse ${path}: ${err instanceof Error ? err.message : String(err)}`),
+  );
+
+  // The lock decides who serves this repository; only its holder may touch the socket or pid file.
+  acquireLock(paths.lockFile, opts.repoRoot);
+  if (process.platform !== "win32" && existsSync(paths.socket)) rmSync(paths.socket, { force: true });
+
+  let engine: Engine;
+  try {
+    engine = await Engine.open({
+      repoRoot: opts.repoRoot,
+      ...(opts.machineId ? { machineId: opts.machineId } : {}),
+      log,
+    });
+  } catch (err) {
+    rmSync(paths.lockFile, { force: true });
+    throw err;
+  }
+  const idleMs = opts.idleMs ?? 30 * 60_000;
+  const pollMs = opts.pollMs ?? 5_000;
+  const debounceMs = opts.debounceMs ?? 150;
+  const maxRss = opts.maxRssBytes ?? 800 * 1024 * 1024;
+
+  let lastActivity = Date.now();
+  const activity = () => {
+    lastActivity = Date.now();
+  };
+
+  let closing = false;
+  const ready = engine.refresh().catch((err: unknown) => log(`initial analysis failed: ${String(err)}`));
+
+  // ---- watcher
+  const watchers = new Map<string, FSWatcher>();
+  const dirty = new Set<string>();
+  let debounce: NodeJS.Timeout | null = null;
+  const flush = () => {
+    debounce = null;
+    const lanes = [...dirty];
+    dirty.clear();
+    if (closing) return;
+    void engine.refresh(lanes).catch((err: unknown) => log(`refresh failed: ${String(err)}`));
+  };
+  const syncWatchers = () => {
+    if (closing) return;
+    const wanted = new Set(engine.worktreePaths());
+    for (const [path, w] of watchers) {
+      if (!wanted.has(path)) {
+        w.close();
+        watchers.delete(path);
+      }
+    }
+    for (const path of wanted) {
+      if (watchers.has(path)) continue;
+      try {
+        const w = watch(path, { recursive: true }, (_event, filename) => {
+          if (!filename) return;
+          const rel = filename.toString().split(sep).join("/");
+          if (rel === ".git" || rel.startsWith(".git/") || isSkippedPath(rel)) return;
+          const lane = engine.laneFor(path);
+          if (!lane) return;
+          activity();
+          dirty.add(lane.id);
+          if (debounce) clearTimeout(debounce);
+          debounce = setTimeout(flush, debounceMs);
+        });
+        w.on("error", (err) => log(`watcher ${relative(opts.repoRoot, path) || "."}: ${String(err)}`));
+        watchers.set(path, w);
+      } catch (err) {
+        log(`cannot watch ${path}: ${String(err)}`);
+      }
+    }
+  };
+  syncWatchers();
+
+  // ---- RPC
+  const handlers: { [M in IpcMethod]: (params: never) => unknown } = {
+    ping: () => ({ pong: true, pid: process.pid, repoRoot: opts.repoRoot }),
+    status: async (p: { refresh?: boolean }) => {
+      if (p?.refresh) await engine.refresh();
+      return engine.status();
+    },
+    checkEdit: async (p: Parameters<Engine["checkEdit"]>[0]) => {
+      return engine.checkEdit(p);
+    },
+    recordEdit: async (p: Parameters<Engine["recordEdit"]>[0]) => {
+      return engine.recordEdit(p);
+    },
+    sessionStart: (p: Parameters<Engine["sessionStart"]>[0]) => engine.sessionStart(p),
+    sessionEnd: (p: Parameters<Engine["sessionEnd"]>[0]) => {
+      engine.sessionEnd(p);
+      return { ok: true };
+    },
+    sessionIntent: (p: Parameters<Engine["sessionIntent"]>[0]) => {
+      engine.sessionIntent(p);
+      return { ok: true };
+    },
+    claim: (p: Parameters<Engine["claim"]>[0]) => engine.claim(p),
+    release: (p: Parameters<Engine["release"]>[0]) => ({ released: engine.release(p) }),
+    listClaims: () => engine.listClaims(),
+    clashes: async (p: Parameters<Engine["clashes"]>[0]) => {
+      return engine.clashes(p);
+    },
+    ack: (p: { clashId: string }) => ({ ok: engine.ack(p.clashId) }),
+    explain: (p: { clashId: string }) => engine.explain(p.clashId),
+    suppress: (p: { clashId: string }) => ({ ok: engine.suppress(p.clashId) }),
+    mergePlan: async () => {
+      return engine.mergePlan();
+    },
+    reindex: () => engine.reindex().then(() => ({ ok: true })),
+    syncStatus: () => ({ enabled: false, message: "Team sync is part of Lanekeeper Team (coming in v1)." }),
+    usage: () => ({ rows: [], message: "Cost tracking is part of Lanekeeper Enterprise (coming in v2)." }),
+    shutdown: () => {
+      setImmediate(() => void close());
+      return { ok: true };
+    },
+  };
+
+  const respond = (sock: Socket, res: RpcResponse) => {
+    if (!sock.destroyed) sock.write(`${JSON.stringify(res)}\n`);
+  };
+
+  let inflight = 0;
+  const handleLine = async (sock: Socket, line: string) => {
+    activity();
+    inflight++;
+    let id: number | string | null = null;
+    try {
+      const raw = JSON.parse(line) as unknown;
+      const req = RpcRequestSchema.safeParse(raw);
+      if (!req.success) throw new RpcFailure(RPC_ERRORS.invalidRequest, "invalid request");
+      id = req.data.id;
+      const method = req.data.method as IpcMethod;
+      if (!Object.hasOwn(handlers, method))
+        throw new RpcFailure(RPC_ERRORS.methodNotFound, `method not found: ${req.data.method}`);
+      const params = IpcParams[method].safeParse(req.data.params ?? {});
+      if (!params.success) {
+        throw new RpcFailure(
+          RPC_ERRORS.invalidParams,
+          `invalid params: ${params.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("; ")}`,
+        );
+      }
+      if (NEEDS_ANALYSIS.has(method)) await ready;
+      const result = await (handlers[method] as (p: unknown) => unknown)(params.data);
+      respond(sock, { jsonrpc: JSONRPC_VERSION, id, result: result ?? null });
+    } catch (err) {
+      const error: RpcError =
+        err instanceof RpcFailure
+          ? { code: err.code, message: err.message }
+          : err instanceof SyntaxError
+            ? { code: RPC_ERRORS.parse, message: "parse error" }
+            : (err as { code?: string }).code === "NO_LANE"
+              ? { code: RPC_ERRORS.noLane, message: (err as Error).message }
+              : { code: RPC_ERRORS.internal, message: err instanceof Error ? err.message : String(err) };
+      if (error.code === RPC_ERRORS.internal) log(`rpc error: ${error.message}`);
+      respond(sock, { jsonrpc: JSONRPC_VERSION, id, error });
+    } finally {
+      inflight--;
+    }
+  };
+
+  const connections = new Set<Socket>();
+  const server: Server = createServer((sock) => {
+    if (closing) {
+      sock.destroy();
+      return;
+    }
+    connections.add(sock);
+    sock.on("close", () => connections.delete(sock));
+    let buf = "";
+    sock.setEncoding("utf8");
+    sock.on("data", (chunk: string) => {
+      buf += chunk;
+      for (let nl = buf.indexOf("\n"); nl >= 0; nl = buf.indexOf("\n")) {
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        if (line) void handleLine(sock, line);
+      }
+    });
+    sock.on("error", () => sock.destroy());
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", (err: NodeJS.ErrnoException) =>
+      reject(
+        err.code === "EADDRINUSE"
+          ? new Error(`a Lanekeeper daemon is already running for ${opts.repoRoot}`)
+          : err,
+      ),
+    );
+    server.listen(paths.socket, () => resolve());
+  });
+  if (process.platform !== "win32") chmodSync(paths.socket, 0o600);
+  writeFileSync(paths.pidFile, `${process.pid}\n`, { mode: 0o600 });
+  log(`daemon started pid=${process.pid} repo=${opts.repoRoot}`);
+
+  // ---- housekeeping: new worktrees, moved base, idle shutdown, memory cap
+  const poll = setInterval(
+    () => {
+      if (Date.now() - lastActivity > idleMs) {
+        log("idle timeout, shutting down");
+        void close();
+        return;
+      }
+      if (process.memoryUsage().rss > maxRss) {
+        log(`memory cap exceeded (${Math.round(process.memoryUsage().rss / 1e6)} MB), shutting down`);
+        void close();
+        return;
+      }
+      if (closing) return;
+      // Queued behind refreshes; the refresh it may trigger is queued after it rather than awaited inside it.
+      void engine
+        .serial(async () => {
+          if (closing) return false;
+          const lanesBefore = engine.worktreePaths().length;
+          await engine.syncWorktrees();
+          const baseMoved = await engine.syncBase();
+          return baseMoved || engine.worktreePaths().length !== lanesBefore;
+        })
+        .then((changed) => {
+          if (!changed || closing) return;
+          syncWatchers();
+          return engine.refresh();
+        })
+        .catch((err: unknown) => log(`poll failed: ${String(err)}`));
+    },
+    Math.min(pollMs, idleMs),
+  );
+  poll.unref();
+
+  let resolveClosed!: () => void;
+  const closed = new Promise<void>((r) => {
+    resolveClosed = r;
+  });
+  let closingPromise: Promise<void> | null = null;
+  const close = (): Promise<void> => {
+    closingPromise ??= (async () => {
+      closing = true;
+      clearInterval(poll);
+      if (debounce) clearTimeout(debounce);
+      for (const w of watchers.values()) w.close();
+      const stopped = new Promise<void>((r) => server.close(() => r()));
+      // Let requests already running finish (bounded), then drop idle or stalled connections.
+      for (let i = 0; i < 60 && inflight > 0; i++) await new Promise((r) => setTimeout(r, 50));
+      for (const sock of connections) sock.destroy();
+      await stopped;
+      await engine.idle();
+      rmSync(paths.pidFile, { force: true });
+      if (process.platform !== "win32") rmSync(paths.socket, { force: true });
+      rmSync(paths.lockFile, { force: true });
+      engine.close();
+      log("daemon stopped");
+      resolveClosed();
+    })();
+    return closingPromise;
+  };
+
+  return { engine, paths, ready: ready.then(() => undefined), closed, close };
+}

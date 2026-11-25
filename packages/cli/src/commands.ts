@@ -1,0 +1,697 @@
+import { type ChildProcess, spawn } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, relative, resolve, sep } from "node:path";
+import { gitCommonDir, gitVersion, langForPath, MIN_GIT_VERSION, repoRoot } from "@lanekeeper/analysis";
+import {
+  callDaemon,
+  DaemonUnavailable,
+  daemonPaths,
+  rotatingLog,
+  type StatusResult,
+  startDaemon,
+} from "@lanekeeper/daemon";
+import {
+  type Claim,
+  type Clash,
+  type IpcMethod,
+  type IpcParamsOf,
+  type MergePlan,
+  parseDuration,
+  symbolIdOf,
+} from "@lanekeeper/protocol";
+import { ago, c, clashLine, print, printJson, ruleLabel, severityLabel, table, until } from "./output.ts";
+
+export const VERSION = "0.1.0";
+
+export interface OptionDef {
+  name: string;
+  short?: string;
+  type: "boolean" | "string";
+  description: string;
+}
+
+export interface Ctx {
+  cwd: string;
+  json: boolean;
+  positionals: string[];
+  values: Record<string, string | boolean | undefined>;
+}
+
+export interface CommandDef {
+  /** Command path, e.g. "daemon start". */
+  name: string;
+  usage: string;
+  summary: string;
+  group: "Lanes and clashes" | "Daemon" | "Setup" | "Team (v1)" | "Enterprise (v2)";
+  options?: OptionDef[];
+  run(ctx: Ctx): Promise<number>;
+}
+
+/** Exit codes: 0 ok / no high clashes, 1 high clashes or refused, 2 usage or runtime error. */
+export const EXIT = { ok: 0, clashes: 1, error: 2 } as const;
+
+const JSON_OPTION: OptionDef = { name: "json", type: "boolean", description: "Print machine-readable JSON." };
+
+/** Starts a detached daemon for `root` by re-running this CLI with `daemon run`. */
+export function spawnDaemon(root: string): ChildProcess | undefined {
+  const entry = process.argv[1];
+  if (!entry) return undefined;
+  const child = spawn(process.execPath, [entry, "daemon", "run", "--repo", root], {
+    cwd: root,
+    detached: true,
+    stdio: "ignore",
+    env: { ...process.env, LANEKEEPER_DAEMON: "1" },
+  });
+  child.unref();
+  return child;
+}
+
+async function rpc<M extends IpcMethod>(ctx: Ctx, method: M, params: IpcParamsOf<M>): Promise<unknown> {
+  // Generous deadline: the first call in a large repository waits for the initial index.
+  return callDaemon(ctx.cwd, method, params, { timeoutMs: 120_000, spawn: spawnDaemon });
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Lanes and clashes
+
+function plural(n: number, word: string): string {
+  return `${n} ${word}${n === 1 ? "" : "s"}`;
+}
+
+function renderStatus(s: StatusResult): string {
+  const out: string[] = [];
+  out.push(`${c.bold("Lanekeeper")}  base ${s.base} (${s.baseCommit.slice(0, 7)})  mode ${s.mode}`);
+  if (s.configError) out.push(c.yellow(`  config: ${s.configError} — using defaults`));
+  out.push("", c.bold("LANES"));
+  out.push(
+    table(
+      ["lane", "branch", "agents", "last activity", "changes"],
+      s.lanes.map((l) => [
+        l.label,
+        l.branch ?? "(detached)",
+        l.agents.length ? l.agents.map((a) => a.kind).join(", ") : c.dim("none"),
+        ago(l.lastActivityAt),
+        l.changedFiles
+          ? `${plural(l.changedSymbols, "symbol")}, ${plural(l.changedFiles, "file")}`
+          : c.dim("clean"),
+      ]),
+    ),
+  );
+  const open = s.clashes.filter((x) => x.state === "open");
+  const counts = (["high", "warn", "info"] as const).map(
+    (sev) => [sev, open.filter((x) => x.severity === sev).length] as const,
+  );
+  out.push(
+    "",
+    `${c.bold("CLASHES")}  ${
+      counts
+        .filter(([, n]) => n)
+        .map(([sev, n]) => `${n} ${sev}`)
+        .join(" · ") || c.green("none")
+    }`,
+  );
+  for (const clash of open) out.push(clashLine(clash));
+  if (s.claims.length) {
+    const label = (id: string) => s.lanes.find((l) => l.id === id)?.label ?? id;
+    out.push("", c.bold("CLAIMS"));
+    out.push(
+      table(
+        ["lane", "target", "mode", "intent", "expires", "id"],
+        s.claims.map((cl) => [
+          label(cl.laneId),
+          claimTarget(cl),
+          cl.mode,
+          `"${cl.intent}"`,
+          `in ${until(cl.expiresAt)}`,
+          cl.id,
+        ]),
+      ),
+    );
+  }
+  return out.join("\n");
+}
+
+function claimTarget(claim: Claim): string {
+  return claim.target.type === "symbol" ? claim.target.symbolId : claim.target.glob;
+}
+
+const status: CommandDef = {
+  name: "status",
+  usage: "lk status [--json] [--watch]",
+  summary: "Lanes, agents, open clashes grouped by severity, and active claims.",
+  group: "Lanes and clashes",
+  options: [
+    JSON_OPTION,
+    {
+      name: "watch",
+      short: "w",
+      type: "boolean",
+      description: "Redraw every two seconds until interrupted.",
+    },
+  ],
+  async run(ctx) {
+    const once = async () => (await rpc(ctx, "status", { cwd: ctx.cwd })) as StatusResult;
+    if (ctx.json) {
+      printJson(await once());
+      return EXIT.ok;
+    }
+    if (!ctx.values.watch) {
+      print(renderStatus(await once()));
+      return EXIT.ok;
+    }
+    for (;;) {
+      const text = renderStatus(await once());
+      process.stdout.write(`\x1b[2J\x1b[H${text}\n\n${c.dim("Watching — Ctrl-C to stop")}\n`);
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+  },
+};
+
+const check: CommandDef = {
+  name: "check",
+  usage: "lk check [path] [--json]",
+  summary:
+    "Analyze every lane now. Exit 0 = no high clashes, 1 = high clashes, 2 = error. For scripts and pre-commit.",
+  group: "Lanes and clashes",
+  options: [JSON_OPTION],
+  async run(ctx) {
+    const s = (await rpc(ctx, "status", { cwd: ctx.cwd, refresh: true })) as StatusResult;
+    // Clash files are relative to the worktree root; the argument is relative to where lk runs.
+    const arg = ctx.positionals[0];
+    const filter = arg
+      ? relative(await repoRoot(ctx.cwd), resolve(ctx.cwd, arg))
+          .split(sep)
+          .join("/")
+      : undefined;
+    const relevant = s.clashes.filter(
+      (x) =>
+        x.state === "open" &&
+        (!filter || x.files.some((f) => f === filter || f.startsWith(`${filter.replace(/\/$/, "")}/`))),
+    );
+    if (ctx.json) printJson(relevant);
+    else if (relevant.length === 0) print(c.green("No clashes."));
+    else for (const clash of relevant) print(clashLine(clash));
+    return relevant.some((x) => x.severity === "high") ? EXIT.clashes : EXIT.ok;
+  },
+};
+
+/** `file#name` and `lang:file#name` are symbols; anything else is a path glob. */
+export function parseClaimTarget(raw: string): Claim["target"] {
+  if (/^[a-z]+:.+#.+/.test(raw)) return { type: "symbol", symbolId: raw };
+  const hash = raw.indexOf("#");
+  if (hash > 0) {
+    const file = raw.slice(0, hash);
+    return { type: "symbol", symbolId: symbolIdOf(langForPath(file) ?? "txt", file, raw.slice(hash + 1)) };
+  }
+  return { type: "path", glob: raw };
+}
+
+const claim: CommandDef = {
+  name: "claim",
+  usage: 'lk claim <symbol|glob> -m "<intent>" [--exclusive] [--ttl 30m]',
+  summary:
+    "Reserve code for the current lane so other agents steer around it. Symbols are written file#name.",
+  group: "Lanes and clashes",
+  options: [
+    {
+      name: "message",
+      short: "m",
+      type: "string",
+      description: "What you are doing (shown to other agents).",
+    },
+    {
+      name: "exclusive",
+      type: "boolean",
+      description: "Refuse overlapping exclusive claims; other lanes' edits become high clashes.",
+    },
+    {
+      name: "ttl",
+      type: "string",
+      description: "Lease length, e.g. 30m or 2h (renewed while you keep editing).",
+    },
+    JSON_OPTION,
+  ],
+  async run(ctx) {
+    const raw = ctx.positionals[0];
+    const intent = ctx.values.message;
+    if (!raw || typeof intent !== "string") {
+      process.stderr.write(`usage: ${claim.usage}\n`);
+      return EXIT.error;
+    }
+    const ttl =
+      typeof ctx.values.ttl === "string"
+        ? Math.max(1, Math.round(parseDuration(ctx.values.ttl) / 60_000))
+        : undefined;
+    const result = (await rpc(ctx, "claim", {
+      cwd: ctx.cwd,
+      target: parseClaimTarget(raw),
+      intent,
+      mode: ctx.values.exclusive ? "exclusive" : "soft",
+      ...(ttl ? { ttlMinutes: ttl } : {}),
+    })) as { ok: true; claim: Claim } | { ok: false; conflict: { claim: Claim; laneLabel: string } };
+    if (ctx.json) printJson(result);
+    else if (result.ok)
+      print(
+        `Claimed ${raw} (${result.claim.mode}, id ${result.claim.id}) until ${new Date(result.claim.expiresAt).toLocaleTimeString()}.`,
+      );
+    else
+      print(
+        c.red(
+          `Refused: lane ${result.conflict.laneLabel} holds ${claimTarget(result.conflict.claim)} exclusively for "${result.conflict.claim.intent}".`,
+        ),
+      );
+    return result.ok ? EXIT.ok : EXIT.clashes;
+  },
+};
+
+const release: CommandDef = {
+  name: "release",
+  usage: "lk release [claimId | --all]",
+  summary: "Release one claim, or every claim of the current lane.",
+  group: "Lanes and clashes",
+  options: [{ name: "all", type: "boolean", description: "Release all claims held by this lane." }],
+  async run(ctx) {
+    const claimId = ctx.positionals[0];
+    if (!claimId && !ctx.values.all) {
+      process.stderr.write(`usage: ${release.usage}\n`);
+      return EXIT.error;
+    }
+    const r = (await rpc(ctx, "release", { cwd: ctx.cwd, ...(claimId ? { claimId } : { all: true }) })) as {
+      released: number;
+    };
+    print(`Released ${plural(r.released, "claim")}.`);
+    return EXIT.ok;
+  },
+};
+
+const clashes: CommandDef = {
+  name: "clashes",
+  usage: "lk clashes [--all] [--json]",
+  summary: "List open clashes (--all includes acknowledged and suppressed ones).",
+  group: "Lanes and clashes",
+  options: [
+    { name: "all", type: "boolean", description: "Include acknowledged and suppressed clashes." },
+    JSON_OPTION,
+  ],
+  async run(ctx) {
+    const list = (await rpc(ctx, "clashes", { all: ctx.values.all === true })) as Clash[];
+    if (ctx.json) printJson(list);
+    else if (list.length === 0) print(c.green("No open clashes."));
+    else
+      for (const clash of list)
+        print(`${clashLine(clash)}${clash.state === "open" ? "" : c.dim(` (${clash.state})`)}`);
+    return EXIT.ok;
+  },
+};
+
+function stateCommand(name: "ack" | "suppress", summary: string): CommandDef {
+  return {
+    name,
+    usage: `lk ${name} <clashId>`,
+    summary,
+    group: "Lanes and clashes",
+    async run(ctx) {
+      const id = ctx.positionals[0];
+      if (!id) {
+        process.stderr.write(`usage: lk ${name} <clashId>\n`);
+        return EXIT.error;
+      }
+      const r = (await rpc(ctx, name, { clashId: id })) as { ok: boolean };
+      if (!r.ok) {
+        process.stderr.write(`No clash matches "${id}" (use an id or a unique prefix from lk clashes).\n`);
+        return EXIT.error;
+      }
+      print(
+        name === "ack"
+          ? `Acknowledged ${id}. It stays quiet until either lane changes the code again.`
+          : `Suppressed ${id}.`,
+      );
+      return EXIT.ok;
+    },
+  };
+}
+
+const plan: CommandDef = {
+  name: "plan",
+  usage: "lk plan [--json]",
+  summary: "Suggested merge order for the local lanes, with the reason for each dependency.",
+  group: "Lanes and clashes",
+  options: [JSON_OPTION],
+  async run(ctx) {
+    const p = (await rpc(ctx, "mergePlan", {})) as MergePlan & { labels: Record<string, string> };
+    if (ctx.json) {
+      printJson(p);
+      return EXIT.ok;
+    }
+    if (p.order.length === 0) {
+      print("No lane has changes yet.");
+      return EXIT.ok;
+    }
+    print(c.bold("Merge order"));
+    for (const [i, id] of p.order.entries()) print(`  ${i + 1}. ${p.labels[id] ?? id}`);
+    if (p.edges.length) {
+      print(`\n${c.bold("Why")}`);
+      for (const e of p.edges)
+        print(`  ${p.labels[e.before] ?? e.before} before ${p.labels[e.after] ?? e.after}: ${e.reason}`);
+    }
+    for (const note of p.notes) print(c.yellow(`  ${note}`));
+    return EXIT.ok;
+  },
+};
+
+const explain: CommandDef = {
+  name: "explain",
+  usage: "lk explain <clashId> [--json]",
+  summary: "Everything about one clash: both lanes, symbols, files and lines, and what to do.",
+  group: "Lanes and clashes",
+  options: [JSON_OPTION],
+  async run(ctx) {
+    const id = ctx.positionals[0] ?? "";
+    const clash = id
+      ? ((await rpc(ctx, "explain", { clashId: id })) as (Clash & { laneLabels: string[] }) | null)
+      : null;
+    if (!clash) {
+      process.stderr.write(`No single clash matches "${id}".\n`);
+      return EXIT.error;
+    }
+    if (ctx.json) {
+      printJson(clash);
+      return EXIT.ok;
+    }
+    const label = (laneId: string) => clash.laneLabels[clash.lanes.indexOf(laneId)] ?? laneId;
+    print(
+      `${severityLabel(clash.severity)}  ${c.bold(ruleLabel(clash.rule))}  ${c.dim(`${clash.id} · confidence ${clash.confidence} · ${clash.state}`)}`,
+    );
+    print(`\n${clash.summary}\n\n${clash.detail}`);
+    print(`\nLanes: ${clash.lanes.map(label).join(" and ")}`);
+    if (clash.symbols.length) print(`Symbols: ${clash.symbols.join(", ")}`);
+    for (const loc of clash.locations ?? [])
+      print(`  ${label(loc.laneId)}: ${loc.file}${loc.line ? `:${loc.line}` : ""}`);
+    if (!clash.locations?.length && clash.files.length) print(`Files: ${clash.files.join(", ")}`);
+    print(`\n${c.bold("Suggestion")}: ${clash.suggestion}`);
+    print(c.dim(`First seen ${ago(clash.firstSeenAt)}, last seen ${ago(clash.lastSeenAt)}.`));
+    return EXIT.ok;
+  },
+};
+
+// ---------------------------------------------------------------------------------------------------------
+// Daemon
+
+async function repoPaths(cwd: string) {
+  const [root, common] = await Promise.all([repoRoot(cwd), gitCommonDir(cwd)]);
+  return { root, ...daemonPaths(common) };
+}
+
+const daemonRun: CommandDef = {
+  name: "daemon run",
+  usage: "lk daemon run [--repo <path>]",
+  summary: "Run the daemon in the foreground (normally started automatically).",
+  group: "Daemon",
+  options: [
+    { name: "repo", type: "string", description: "Repository root (defaults to the current directory)." },
+  ],
+  async run(ctx) {
+    const root = await repoRoot(typeof ctx.values.repo === "string" ? ctx.values.repo : ctx.cwd);
+    let daemon: Awaited<ReturnType<typeof startDaemon>>;
+    try {
+      daemon = await startDaemon({ repoRoot: root, machineId: machineId() });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      process.stderr.write(`${message}\n`);
+      // A detached daemon has no terminal: leave the reason where `lk daemon logs` finds it.
+      if (!/already running/.test(message))
+        rotatingLog(daemonPaths(await gitCommonDir(root)).logFile)(`start-up failed: ${message}`);
+      return EXIT.error;
+    }
+    const stop = () => void daemon.close();
+    process.once("SIGTERM", stop);
+    process.once("SIGINT", stop);
+    await daemon.closed;
+    return EXIT.ok;
+  },
+};
+
+const daemonStart: CommandDef = {
+  name: "daemon start",
+  usage: "lk daemon start",
+  summary: "Start the daemon for this repository in the background.",
+  group: "Daemon",
+  async run(ctx) {
+    const r = (await rpc(ctx, "ping", {})) as { pid: number };
+    print(`Daemon running (pid ${r.pid}).`);
+    return EXIT.ok;
+  },
+};
+
+const daemonStop: CommandDef = {
+  name: "daemon stop",
+  usage: "lk daemon stop",
+  summary: "Stop the daemon for this repository.",
+  group: "Daemon",
+  async run(ctx) {
+    try {
+      await callDaemon(ctx.cwd, "shutdown", {}, { timeoutMs: 2000 });
+    } catch (err) {
+      if (!(err instanceof DaemonUnavailable)) throw err;
+      print("Daemon not running.");
+      return EXIT.ok;
+    }
+    const { pidFile } = await repoPaths(ctx.cwd);
+    for (let i = 0; i < 50 && existsSync(pidFile); i++) await new Promise((r) => setTimeout(r, 100));
+    print("Daemon stopped.");
+    return EXIT.ok;
+  },
+};
+
+const daemonStatus: CommandDef = {
+  name: "daemon status",
+  usage: "lk daemon status",
+  summary: "Whether the daemon is running, its pid and socket.",
+  group: "Daemon",
+  async run(ctx) {
+    const { socket } = await repoPaths(ctx.cwd);
+    try {
+      const r = (await callDaemon(ctx.cwd, "ping", {}, { timeoutMs: 1000 })) as { pid: number };
+      print(`Daemon running, pid ${r.pid}, socket ${socket}`);
+    } catch (err) {
+      if (!(err instanceof DaemonUnavailable)) throw err;
+      print("Daemon not running.");
+    }
+    return EXIT.ok;
+  },
+};
+
+const daemonLogs: CommandDef = {
+  name: "daemon logs",
+  usage: "lk daemon logs",
+  summary: "Print the last 200 lines of the daemon log.",
+  group: "Daemon",
+  async run(ctx) {
+    const { logFile } = await repoPaths(ctx.cwd);
+    if (!existsSync(logFile)) {
+      print("No daemon log yet.");
+      return EXIT.ok;
+    }
+    print(readFileSync(logFile, "utf8").trimEnd().split("\n").slice(-200).join("\n"));
+    return EXIT.ok;
+  },
+};
+
+// ---------------------------------------------------------------------------------------------------------
+// Setup
+
+/** `~/.lanekeeper`, created user-only. */
+export function globalDir(): string {
+  const dir = process.env.LANEKEEPER_HOME ?? join(homedir(), ".lanekeeper");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return dir;
+}
+
+function machineId(): string {
+  const file = join(globalDir(), "machine-id");
+  if (existsSync(file)) return readFileSync(file, "utf8").trim();
+  const id = crypto.randomUUID();
+  writeFileSync(file, `${id}\n`, { mode: 0o600 });
+  return id;
+}
+
+interface GlobalSettings {
+  telemetry?: boolean;
+}
+
+function readSettings(): GlobalSettings {
+  const file = join(globalDir(), "settings.json");
+  if (!existsSync(file)) return {};
+  try {
+    return JSON.parse(readFileSync(file, "utf8")) as GlobalSettings;
+  } catch (err) {
+    process.stderr.write(`lanekeeper: ignoring unreadable ${file}: ${String(err)}\n`);
+    return {};
+  }
+}
+
+const doctor: CommandDef = {
+  name: "doctor",
+  usage: "lk doctor [--json]",
+  summary: "Check git version, Node version, daemon health, config, permissions and integrations.",
+  group: "Setup",
+  options: [JSON_OPTION],
+  async run(ctx) {
+    const checks: { name: string; ok: boolean; detail: string }[] = [];
+    const add = (name: string, ok: boolean, detail: string) => checks.push({ name, ok, detail });
+    const v = await gitVersion(ctx.cwd).catch(() => null);
+    add(
+      `git ≥ ${MIN_GIT_VERSION.major}.${MIN_GIT_VERSION.minor}`,
+      !!v && v.major * 100 + v.minor >= MIN_GIT_VERSION.major * 100 + MIN_GIT_VERSION.minor,
+      v?.raw ?? "git not found",
+    );
+    const [major, minor] = process.versions.node.split(".").map(Number) as [number, number];
+    add("Node ≥ 22.13", major > 22 || (major === 22 && minor >= 13), `node ${process.versions.node}`);
+    let paths: Awaited<ReturnType<typeof repoPaths>> | null = null;
+    try {
+      paths = await repoPaths(ctx.cwd);
+      add("git repository", true, paths.root);
+    } catch {
+      add("git repository", false, "run lk inside a git repository");
+    }
+    if (paths) {
+      try {
+        const s = (await rpc(ctx, "status", {})) as StatusResult;
+        add("daemon", true, `${s.lanes.length} lanes, base ${s.base}`);
+        add("config", !s.configError, s.configError ?? ".lanekeeper/config.yml valid (or defaults)");
+      } catch (err) {
+        add("daemon", false, err instanceof Error ? err.message : String(err));
+      }
+      const mode = existsSync(paths.stateDir) ? statSync(paths.stateDir).mode & 0o777 : 0o700;
+      add(
+        "state dir permissions",
+        process.platform === "win32" || mode === 0o700,
+        `${paths.stateDir} (${mode.toString(8)})`,
+      );
+      const settings = join(paths.root, ".claude", "settings.json");
+      const hooked = existsSync(settings) && readFileSync(settings, "utf8").includes("lanekeeper hook");
+      add(
+        "Claude Code hooks",
+        hooked,
+        hooked ? ".claude/settings.json" : "not installed (lk init installs them)",
+      );
+    }
+    add("team sync", true, "off (local only)");
+    add("telemetry", true, readSettings().telemetry ? "on (anonymous)" : "off");
+    if (ctx.json) printJson(checks);
+    else
+      for (const ch of checks)
+        print(`  ${ch.ok ? c.green("✓") : c.red("✗")} ${ch.name.padEnd(22)} ${c.dim(ch.detail)}`);
+    return checks.every((ch) => ch.ok || ch.name === "Claude Code hooks") ? EXIT.ok : EXIT.clashes;
+  },
+};
+
+const telemetry: CommandDef = {
+  name: "telemetry",
+  usage: "lk telemetry on|off|status",
+  summary:
+    "Opt in to anonymous usage stats (command, duration, version, OS — never paths, symbols or code). Off by default.",
+  group: "Setup",
+  async run(ctx) {
+    const arg = ctx.positionals[0] ?? "status";
+    const settings = readSettings();
+    if (arg === "on" || arg === "off") {
+      settings.telemetry = arg === "on";
+      writeFileSync(join(globalDir(), "settings.json"), `${JSON.stringify(settings, null, 2)}\n`, {
+        mode: 0o600,
+      });
+    } else if (arg !== "status") {
+      process.stderr.write("usage: lk telemetry on|off|status\n");
+      return EXIT.error;
+    }
+    print(`Telemetry is ${settings.telemetry ? "on" : "off"}.`);
+    return EXIT.ok;
+  },
+};
+
+function stub(
+  name: string,
+  usage: string,
+  summary: string,
+  group: CommandDef["group"],
+  message: string,
+): CommandDef {
+  return {
+    name,
+    usage,
+    summary,
+    group,
+    async run() {
+      print(message);
+      return EXIT.ok;
+    },
+  };
+}
+
+const TEAM =
+  "Cross-machine sync is part of Lanekeeper Team (coming in v1). Everything local works without an account.";
+const ENTERPRISE = "This is part of Lanekeeper Enterprise (coming in v2).";
+
+export const COMMANDS: CommandDef[] = [
+  status,
+  check,
+  claim,
+  release,
+  clashes,
+  stateCommand("ack", "Acknowledge a clash: it stops repeating until either lane changes the code again."),
+  stateCommand("suppress", "Suppress a clash permanently."),
+  plan,
+  explain,
+  doctor,
+  telemetry,
+  stub(
+    "init",
+    "lk init [--yes]",
+    "Set up Lanekeeper in this repository (config, Claude Code hooks, MCP, agent instructions).",
+    "Setup",
+    "lk init arrives in v0.2 (hooks, MCP and agent instructions).",
+  ),
+  stub(
+    "uninstall",
+    "lk uninstall",
+    "Remove everything lk init added.",
+    "Setup",
+    "lk uninstall arrives in v0.2 together with lk init.",
+  ),
+  daemonStart,
+  daemonStop,
+  daemonStatus,
+  daemonLogs,
+  daemonRun,
+  stub("login", "lk login [--server <url>]", "Sign in to Lanekeeper Cloud (device flow).", "Team (v1)", TEAM),
+  stub("logout", "lk logout", "Sign out of Lanekeeper Cloud.", "Team (v1)", TEAM),
+  stub("whoami", "lk whoami", "Show the signed-in account.", "Team (v1)", TEAM),
+  stub("sync", "lk sync on|off|status", "Enable team sync for this repository.", "Team (v1)", TEAM),
+  stub(
+    "policy test",
+    "lk policy test [file]",
+    "Evaluate policies against current changes.",
+    "Enterprise (v2)",
+    ENTERPRISE,
+  ),
+  stub(
+    "usage",
+    "lk usage [--by agent|lane|day]",
+    "Agent cost report.",
+    "Enterprise (v2)",
+    `Agent cost tracking: ${ENTERPRISE}`,
+  ),
+  stub(
+    "audit export",
+    "lk audit export --format jsonl|csv",
+    "Export audit events.",
+    "Enterprise (v2)",
+    ENTERPRISE,
+  ),
+];
+
+export function errorExit(err: unknown): number {
+  process.stderr.write(`lanekeeper: ${err instanceof Error ? err.message : String(err)}\n`);
+  return EXIT.error;
+}

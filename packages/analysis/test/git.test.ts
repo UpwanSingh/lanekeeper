@@ -359,3 +359,25 @@ describe("tree-level helpers", () => {
     expect(blobs.get(`${head}:z.txt`)?.content).toBe("after\n");
   });
 });
+
+describe("snapshot racy-clean protection", () => {
+  it("sees a same-size edit made in the same second the index was written", async () => {
+    const { utimesSync } = await import("node:fs");
+    const r = repo({ "a.ts": "1\n2\n3\n" });
+    const wt = r.addWorktree("lane");
+    // Second-granularity stat checks, as in git builds without nanosecond timestamps.
+    wt.git("config", "core.checkStat", "minimal");
+    wt.git("config", "core.trustctime", "false");
+    const file = join(wt.dir, "a.ts");
+    const indexPath = wt.git("rev-parse", "--path-format=absolute", "--git-path", "index");
+    const t = new Date(Math.floor(Date.now() / 1000) * 1000 - 10_000);
+    utimesSync(file, t, t);
+    wt.git("update-index", "--refresh");
+    // The entry and the index file share a timestamp, so the entry is "racily clean" and git must re-read it.
+    utimesSync(indexPath, t, t);
+    writeFileSync(file, "1\nX\n3\n");
+    utimesSync(file, t, t);
+    const snap = await snapshotWorktree(wt.dir);
+    expect(wt.git("show", `${snap.commit}:a.ts`)).toBe("1\nX\n3");
+  });
+});

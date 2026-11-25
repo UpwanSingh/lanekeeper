@@ -597,7 +597,7 @@ function declareCommonJsExport(ctx: Ctx, node: Node): void {
 
 function argCount(call: Node): number | undefined {
   const args = call.childForFieldName("arguments");
-  if (!args || args.type !== "arguments") return undefined;
+  if (args?.type !== "arguments") return undefined;
   let n = 0;
   for (const a of args.namedChildren) {
     if (!a || a.type === "comment") continue;

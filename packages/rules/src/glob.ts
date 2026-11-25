@@ -1,3 +1,5 @@
+import { type ClaimTarget, parseSymbolId } from "@lanekeeper/protocol";
+
 const cache = new Map<string, RegExp>();
 
 /**
@@ -42,4 +44,29 @@ export function globToRegExp(glob: string): RegExp {
 
 export function matchesGlob(path: string, glob: string): boolean {
   return globToRegExp(glob).test(path);
+}
+
+/** Literal directory prefix of a glob: everything before its first wildcard, without a trailing slash. */
+function stem(glob: string): string {
+  return glob.split(/[*?{[]/)[0]!.replace(/\/$/, "");
+}
+
+/**
+ * Whether two claim targets can cover the same code: equal symbols; globs where either matches the other's
+ * literal prefix; a symbol whose file a glob matches.
+ */
+export function claimTargetsOverlap(a: ClaimTarget, b: ClaimTarget): boolean {
+  if (a.type === "symbol" && b.type === "symbol") return a.symbolId === b.symbolId;
+  if (a.type === "path" && b.type === "path") {
+    return (
+      a.glob === b.glob ||
+      matchesGlob(stem(b.glob), a.glob) ||
+      matchesGlob(stem(a.glob), b.glob) ||
+      stem(a.glob) === stem(b.glob)
+    );
+  }
+  const symbol = a.type === "symbol" ? a.symbolId : (b as { symbolId: string }).symbolId;
+  const glob = a.type === "path" ? a.glob : (b as { glob: string }).glob;
+  const file = parseSymbolId(symbol)?.file;
+  return file !== undefined && matchesGlob(file, glob);
 }
