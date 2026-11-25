@@ -1,0 +1,34 @@
+id: ts-r2-signature-break-001
+lang: ts
+description: Lane a adds a required parameter to login(); lane b adds a new call using the old form.
+base:
+  files:
+    src/auth.ts: |
+      export interface User { id: string }
+
+      export function login(user: User): boolean {
+        return user.id.length > 0;
+      }
+    src/app.ts: |
+      import { login, type User } from "./auth";
+
+      export function main(u: User) {
+        return login(u);
+      }
+lanes:
+  a:
+    edits:
+      - file: src/auth.ts
+        replace: { from: "login(user: User)", to: "login(user: User, opts: { remember: boolean })" }
+  b:
+    edits:
+      - file: src/report.ts
+        write: |
+          import { login, type User } from "./auth";
+
+          export function report(u: User) {
+            return login(u) ? "in" : "out";
+          }
+expect:
+  clashes:
+    - { rule: R2, severity: high, symbols: ["ts:src/auth.ts#login"], lanes: [a, b] }

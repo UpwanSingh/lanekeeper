@@ -42,7 +42,7 @@ function tsFile(i: number, count: number): SyntheticFile {
       "",
       `export function helper${i}_${k}(a: number, b = ${k}): number {`,
       `  if (a > b) return helper${i}_${(k + 1) % 8}(a - 1, b);`,
-      "  return a * b + LIMIT_" + i + ";",
+      `  return a * b + LIMIT_${i};`,
       "}",
     );
   }
