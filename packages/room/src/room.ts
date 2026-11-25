@@ -135,6 +135,14 @@ export class Room {
 
   apply(msg: ClientMessage, ctx: RoomContext): RoomOutput {
     if (msg.type === "ping") return { ...NONE, reply: [{ type: "pong", id: msg.id }] };
+    if (msg.type === "watch")
+      return {
+        ...NONE,
+        reply: [
+          { type: "welcome", roomVersion: this.version, serverTime: ctx.now },
+          { type: "room_state", version: this.version, state: this.state() },
+        ],
+      };
     const machineId = msg.type === "hello" ? msg.machineId : ctx.machineId;
     const owner = this.machines.get(machineId);
     if (owner && owner !== ctx.userId)
@@ -225,7 +233,10 @@ export class Room {
     return out;
   }
 
-  private handle(msg: Exclude<ClientMessage, { type: "hello" | "ping" }>, ctx: RoomContext): RoomOutput {
+  private handle(
+    msg: Exclude<ClientMessage, { type: "hello" | "ping" | "watch" }>,
+    ctx: RoomContext,
+  ): RoomOutput {
     const forbidden = (what: string): RoomOutput => ({
       ...NONE,
       reply: [
@@ -318,7 +329,8 @@ export class Room {
       case "clash_ack": {
         const clash = this.clashes.get(msg.clashId);
         if (!clash) return notFound(`clash ${msg.clashId}`);
-        if (!clash.lanes.some((id) => this.lanes.get(id)?.machineId === ctx.machineId))
+        // Whoever owns one of the clash's lanes may acknowledge it, from that machine or the dashboard.
+        if (!clash.lanes.some((id) => this.machines.get(this.lanes.get(id)?.machineId ?? "") === ctx.userId))
           return forbidden(`clash ${msg.clashId} (it is between other machines' lanes)`);
         const acked: Clash = { ...clash, state: "acknowledged" };
         this.clashes.set(clash.id, acked);

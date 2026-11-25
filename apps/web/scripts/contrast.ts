@@ -1,9 +1,12 @@
 // WCAG 2.2 AA contrast of every text/background pair the design uses (DESIGN.md §3), computed from the values
-// in src/styles/global.css so the check can't drift from the tokens. Exits 1 on any failure.
+// in the shared token file (packages/ui/src/tokens.css) so the check can't drift from the tokens. Exits 1 on any failure.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-const css = readFileSync(fileURLToPath(new URL("../src/styles/global.css", import.meta.url)), "utf8");
+const css = readFileSync(
+  fileURLToPath(new URL("../../../packages/ui/src/tokens.css", import.meta.url)),
+  "utf8",
+);
 
 /** Value of a custom property in the light (`:root {`) or dark (`[data-theme="dark"] {`) block. */
 function token(name: string, theme: "light" | "dark" = "light"): string {

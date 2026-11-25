@@ -542,4 +542,13 @@ describe("Room", () => {
       code: "bad_message",
     });
   });
+
+  it("lets an observer watch without joining", () => {
+    const { room } = twoMachines();
+    const version = room.version;
+    const out = room.apply({ id: "w1", type: "watch" }, { machineId: "", userId: "viewer", now: T0, config });
+    expect(out.reply.map((m) => m.type)).toEqual(["welcome", "room_state"]);
+    expect(out.broadcast).toEqual([]);
+    expect(room.version).toBe(version);
+  });
 });

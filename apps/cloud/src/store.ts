@@ -1,5 +1,6 @@
 // Queries for the cloud API. Every function takes a Db, so both hosts share them.
 import type { Clash } from "@lanekeeper/protocol";
+import { type Billing, newOrgBilling, type Plan, type SubStatus } from "./billing/state.ts";
 import { newApiToken, newId, newSecret, newUserCode, sha256Hex } from "./crypto.ts";
 import type { Db } from "./db.ts";
 
@@ -271,8 +272,9 @@ export async function createOrg(db: Db, owner: string, slug: string, name: strin
   const org: Org = { id: newId(), slug, name, plan: "free", created_at: iso() };
   await db.batch([
     {
-      sql: "INSERT INTO orgs (id, slug, name, plan, created_at) VALUES (?, ?, ?, ?, ?)",
-      params: [org.id, slug, name, org.plan, org.created_at],
+      // Every new org starts with 14 days of Team (PLAN.md §22).
+      sql: "INSERT INTO orgs (id, slug, name, plan, created_at, trial_ends_at) VALUES (?, ?, ?, ?, ?, ?)",
+      params: [org.id, slug, name, org.plan, org.created_at, newOrgBilling(org.created_at).trialEndsAt],
     },
     {
       sql: "INSERT INTO memberships (org_id, user_id, role, created_at) VALUES (?, ?, 'owner', ?)",
@@ -411,4 +413,255 @@ export function clashHistory(
     opts.since ?? null,
     opts.limit,
   );
+}
+
+// ---- billing state (orgs.trial_ends_at / grace_until + subscriptions)
+
+export async function getBilling(db: Db, orgId: string): Promise<Billing> {
+  const org = await db.first<{
+    trial_ends_at: string | null;
+    grace_until: string | null;
+    created_at: string;
+  }>("SELECT trial_ends_at, grace_until, created_at FROM orgs WHERE id = ?", orgId);
+  const sub = await db.first<{
+    status: SubStatus;
+    plan: Plan;
+    seats: number;
+    current_period_end: string | null;
+    last_event_at: string;
+  }>(
+    "SELECT status, plan, seats, current_period_end, last_event_at FROM subscriptions WHERE org_id = ?",
+    orgId,
+  );
+  if (!sub)
+    return {
+      ...newOrgBilling(org?.created_at ?? iso()),
+      trialEndsAt: org?.trial_ends_at ?? null,
+      graceUntil: org?.grace_until ?? null,
+    };
+  return {
+    plan: sub.plan,
+    status: sub.status,
+    trialEndsAt: org?.trial_ends_at ?? null,
+    graceUntil: org?.grace_until ?? null,
+    currentPeriodEnd: sub.current_period_end,
+    seats: sub.seats,
+    lastEventAt: sub.last_event_at,
+  };
+}
+
+export async function saveBilling(
+  db: Db,
+  orgId: string,
+  b: Billing,
+  provider: {
+    name: string;
+    customerId?: string | null;
+    subscriptionId?: string | null;
+    priceId?: string | null | undefined;
+  },
+): Promise<void> {
+  await db.batch([
+    {
+      sql: "UPDATE orgs SET trial_ends_at = ?, grace_until = ?, plan = ? WHERE id = ?",
+      params: [b.trialEndsAt, b.graceUntil, b.plan, orgId],
+    },
+    {
+      sql: `INSERT INTO subscriptions (org_id, provider, provider_customer_id, provider_sub_id, price_id, status, plan, seats, current_period_end, updated_at, last_event_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (org_id) DO UPDATE SET provider_customer_id = COALESCE(excluded.provider_customer_id, provider_customer_id),
+              provider_sub_id = COALESCE(excluded.provider_sub_id, provider_sub_id), price_id = COALESCE(excluded.price_id, price_id), status = excluded.status, plan = excluded.plan,
+              seats = excluded.seats, current_period_end = excluded.current_period_end, updated_at = excluded.updated_at,
+              last_event_at = excluded.last_event_at`,
+      params: [
+        orgId,
+        provider.name,
+        provider.customerId ?? null,
+        provider.subscriptionId ?? null,
+        provider.priceId ?? null,
+        b.status ?? "canceled",
+        b.plan,
+        b.seats,
+        b.currentPeriodEnd,
+        iso(),
+        b.lastEventAt ?? iso(),
+      ],
+    },
+  ]);
+}
+
+export function subscriptionFor(db: Db, orgId: string) {
+  return db.first<{ provider_customer_id: string | null; provider_sub_id: string | null }>(
+    "SELECT provider_customer_id, provider_sub_id FROM subscriptions WHERE org_id = ?",
+    orgId,
+  );
+}
+
+/** True the first time an event id is seen (webhook idempotency). */
+export async function firstDelivery(db: Db, provider: string, eventId: string): Promise<boolean> {
+  const r = await db.run(
+    "INSERT OR IGNORE INTO webhook_events (provider, event_id, received_at) VALUES (?, ?, ?)",
+    provider,
+    eventId,
+    iso(),
+  );
+  return r.changes > 0;
+}
+
+export async function activeDevCount(db: Db, orgId: string, month: string): Promise<number> {
+  const row = await db.first<{ n: number }>(
+    "SELECT COUNT(*) AS n FROM active_devs WHERE org_id = ? AND month = ?",
+    orgId,
+    month,
+  );
+  return Number(row?.n ?? 0);
+}
+
+// ---- invites
+
+export const INVITE_DAYS = 14;
+
+export async function createInvite(
+  db: Db,
+  orgId: string,
+  githubLogin: string,
+  role: "admin" | "member",
+  by: string,
+) {
+  const token = newSecret(32);
+  const id = newId();
+  await db.run(
+    "INSERT INTO invites (id, org_id, github_login, role, token_hash, created_by, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    id,
+    orgId,
+    githubLogin.toLowerCase(),
+    role,
+    await sha256Hex(token),
+    by,
+    iso(Date.now() + INVITE_DAYS * 86_400_000),
+  );
+  return { id, token };
+}
+
+export function listInvites(db: Db, orgId: string) {
+  return db.all<{ id: string; github_login: string; role: string; expires_at: string }>(
+    "SELECT id, github_login, role, expires_at FROM invites WHERE org_id = ? AND expires_at > ? ORDER BY github_login",
+    orgId,
+    iso(),
+  );
+}
+
+/** Accepts an invite for the signed-in user; the invite names their GitHub login. */
+export async function acceptInvite(db: Db, token: string, user: { id: string; login: string }) {
+  const hash = await sha256Hex(token);
+  const inv = await db.first<{
+    id: string;
+    org_id: string;
+    github_login: string;
+    role: Role;
+    expires_at: string;
+  }>("SELECT id, org_id, github_login, role, expires_at FROM invites WHERE token_hash = ?", hash);
+  if (!inv || inv.expires_at <= iso() || inv.github_login !== user.login.toLowerCase()) return null;
+  await db.batch([
+    {
+      sql: "INSERT OR IGNORE INTO memberships (org_id, user_id, role, created_at) VALUES (?, ?, ?, ?)",
+      params: [inv.org_id, user.id, inv.role, iso()],
+    },
+    { sql: "DELETE FROM invites WHERE id = ?", params: [inv.id] },
+  ]);
+  return inv.org_id;
+}
+
+export async function removeMember(
+  db: Db,
+  orgId: string,
+  userId: string,
+): Promise<"removed" | "last_owner" | "not_found"> {
+  const role = await roleIn(db, orgId, userId);
+  if (!role) return "not_found";
+  if (role === "owner") {
+    const owners = await db.first<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM memberships WHERE org_id = ? AND role = 'owner'",
+      orgId,
+    );
+    if (Number(owners?.n) <= 1) return "last_owner";
+  }
+  await db.run("DELETE FROM memberships WHERE org_id = ? AND user_id = ?", orgId, userId);
+  return "removed";
+}
+
+// ---- CI reports (from the GitHub Action with a ci token)
+
+export async function addCiReport(
+  db: Db,
+  r: { repoId: string; prNumber: number; headSha: string; verdict: string; json: string },
+): Promise<void> {
+  await db.run(
+    "INSERT INTO ci_reports (id, repo_id, pr_number, head_sha, verdict, json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    newId(),
+    r.repoId,
+    r.prNumber,
+    r.headSha,
+    r.verdict,
+    r.json,
+    iso(),
+  );
+}
+
+/** The latest report per pull request. */
+export function latestCiReports(db: Db, repoId: string) {
+  return db.all<{ pr_number: number; head_sha: string; verdict: string; json: string; created_at: string }>(
+    `SELECT pr_number, head_sha, verdict, json, created_at FROM ci_reports r
+     WHERE repo_id = ? AND created_at = (SELECT MAX(created_at) FROM ci_reports WHERE repo_id = r.repo_id AND pr_number = r.pr_number)
+     ORDER BY pr_number DESC LIMIT 100`,
+    repoId,
+  );
+}
+
+// ---- history stats for the dashboard
+
+export async function historyStats(db: Db, repoId: string, sinceDays: number) {
+  const since = iso(Date.now() - sinceDays * 86_400_000);
+  const [perDay, mttr, top] = await Promise.all([
+    db.all<{ day: string; severity: string; n: number }>(
+      `SELECT substr(opened_at, 1, 10) AS day, severity, COUNT(*) AS n FROM clash_history
+       WHERE repo_id = ? AND opened_at >= ? GROUP BY day, severity ORDER BY day`,
+      repoId,
+      since,
+    ),
+    db.first<{ minutes: number | null }>(
+      `SELECT AVG((julianday(resolved_at) - julianday(opened_at)) * 1440) AS minutes FROM clash_history
+       WHERE repo_id = ? AND resolved_at IS NOT NULL AND opened_at >= ?`,
+      repoId,
+      since,
+    ),
+    db.all<{ symbols_json: string }>(
+      "SELECT symbols_json FROM clash_history WHERE repo_id = ? AND opened_at >= ?",
+      repoId,
+      since,
+    ),
+  ]);
+  const counts = new Map<string, number>();
+  for (const r of top)
+    for (const s of JSON.parse(r.symbols_json) as string[]) counts.set(s, (counts.get(s) ?? 0) + 1);
+  return {
+    perDay: perDay.map((r) => ({ day: r.day, severity: r.severity, count: Number(r.n) })),
+    meanMinutesToResolve:
+      mttr?.minutes === null || mttr?.minutes === undefined ? null : Math.round(Number(mttr.minutes)),
+    topSymbols: [...counts.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 10)
+      .map(([symbol, count]) => ({ symbol, count })),
+  };
+}
+
+/** Paid subscriptions whose seat count may need updating. */
+export function activeSubscriptions(db: Db) {
+  return db.all<{ org_id: string; provider_sub_id: string; price_id: string; seats: number }>(
+    "SELECT org_id, provider_sub_id, price_id, seats FROM subscriptions WHERE status IN ('active', 'past_due') AND provider_sub_id IS NOT NULL AND price_id IS NOT NULL",
+  );
+}
+
+export async function setSeats(db: Db, orgId: string, seats: number): Promise<void> {
+  await db.run("UPDATE subscriptions SET seats = ?, updated_at = ? WHERE org_id = ?", seats, iso(), orgId);
 }

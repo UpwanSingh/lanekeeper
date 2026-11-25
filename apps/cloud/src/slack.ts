@@ -1,0 +1,203 @@
+// Slack (PLAN.md §21): an org installs the app (OAuth v2, `chat:write` + `channels:read`), picks a channel, and
+// gets Block Kit alerts for new high clashes and pull requests that break. Messages carry names and links, never
+// code. Contract: docs/decisions/0012.
+import { z } from "zod";
+import type { AppEnv } from "./auth.ts";
+import { decryptSecret, newId } from "./crypto.ts";
+import { d1 } from "./db.ts";
+
+export const SLACK_SCOPES = ["chat:write", "channels:read"];
+
+export interface SlackMessage {
+  text: string;
+  blocks: unknown[];
+}
+
+/** Escapes the three characters Slack's mrkdwn treats as control characters. */
+export function mrkdwn(text: string): string {
+  return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
+
+const severityMark = { high: "Breaks", warn: "Needs a look", info: "Info" } as const;
+
+/** A new high-severity clash: what, where, what to do, and a link to the live view. */
+export function clashMessage(
+  c: {
+    rule: string;
+    severity: "high" | "warn" | "info";
+    summary: string;
+    suggestion: string;
+    files: string[];
+  },
+  repo: { displayName: string },
+  link: string,
+): SlackMessage {
+  const files = c.files
+    .slice(0, 5)
+    .map((f) => `\`${mrkdwn(f)}\``)
+    .join(", ");
+  return {
+    text: `${severityMark[c.severity]} in ${repo.displayName}: ${c.summary}`.slice(0, 3000),
+    blocks: [
+      {
+        type: "section",
+        text: {
+          type: "mrkdwn",
+          text: `*${severityMark[c.severity]}* in *${mrkdwn(repo.displayName)}*\n${mrkdwn(c.summary)}`.slice(
+            0,
+            3000,
+          ),
+        },
+      },
+      {
+        type: "section",
+        text: { type: "mrkdwn", text: `*Do this:* ${mrkdwn(c.suggestion)}`.slice(0, 3000) },
+      },
+      {
+        type: "context",
+        elements: [{ type: "mrkdwn", text: `${mrkdwn(c.rule)}${files ? ` · ${files}` : ""}`.slice(0, 3000) }],
+      },
+      {
+        type: "actions",
+        elements: [
+          {
+            type: "button",
+            text: { type: "plain_text", text: "Open the live view" },
+            url: link,
+            action_id: "open_live_view",
+          },
+        ],
+      },
+    ],
+  };
+}
+
+/** A pull request whose Lanekeeper verdict turned to "breaks". */
+export function ciBreakMessage(
+  repo: { displayName: string },
+  pr: number,
+  summary: string,
+  link: string,
+): SlackMessage {
+  return {
+    text: `Pull request #${pr} in ${repo.displayName} breaks with another pull request: ${summary}`.slice(
+      0,
+      3000,
+    ),
+    blocks: [
+      {
+        type: "section",
+        text: {
+          type: "mrkdwn",
+          text: `*Pull request #${pr}* in *${mrkdwn(repo.displayName)}* breaks with another open pull request.\n${mrkdwn(summary)}`.slice(
+            0,
+            3000,
+          ),
+        },
+      },
+      {
+        type: "actions",
+        elements: [
+          {
+            type: "button",
+            text: { type: "plain_text", text: "See the checks" },
+            url: link,
+            action_id: "open_checks",
+          },
+        ],
+      },
+    ],
+  };
+}
+
+const SlackOk = z.looseObject({ ok: z.boolean(), error: z.string().optional() });
+
+/** Calls a Slack Web API method with the bot token; throws on `ok: false`. */
+export async function slackApi<T extends z.ZodType>(
+  env: AppEnv,
+  token: string,
+  method: string,
+  body: Record<string, unknown>,
+  schema: T,
+): Promise<z.infer<T>> {
+  const res = await fetch(`${env.SLACK_API_URL ?? "https://slack.com/api"}/${method}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json; charset=utf-8" },
+    body: JSON.stringify(body),
+  });
+  const json: unknown = await res.json();
+  const ok = SlackOk.parse(json);
+  if (!ok.ok) throw new Error(`Slack ${method}: ${ok.error ?? res.status}`);
+  return schema.parse(json);
+}
+
+interface Install {
+  bot_token_enc: string;
+  channel_id: string | null;
+  settings_json: string;
+}
+
+const SettingsSchema = z.object({
+  highClashes: z.boolean().default(true),
+  ciBreaks: z.boolean().default(true),
+});
+export type SlackSettings = z.infer<typeof SettingsSchema>;
+
+export function parseSettings(json: string): SlackSettings {
+  return SettingsSchema.parse(JSON.parse(json));
+}
+
+/**
+ * Sends an alert to the org's channel unless it was already sent (dedupe key) or Slack isn't set up. Never throws:
+ * a notification failing must not break the room or the API.
+ */
+export async function notify(
+  env: AppEnv,
+  orgId: string,
+  kind: keyof SlackSettings,
+  dedupeKey: string,
+  message: SlackMessage,
+): Promise<boolean> {
+  try {
+    const db = d1(env.DB);
+    const install = await db.first<Install>(
+      "SELECT bot_token_enc, channel_id, settings_json FROM slack_installs WHERE org_id = ?",
+      orgId,
+    );
+    if (!install?.channel_id || !env.SECRETS_KEY || !parseSettings(install.settings_json)[kind]) return false;
+    const claimed = await db.run(
+      "INSERT OR IGNORE INTO notifications (id, org_id, kind, dedupe_key, sent_at) VALUES (?, ?, ?, ?, ?)",
+      newId(),
+      orgId,
+      kind,
+      dedupeKey,
+      new Date().toISOString(),
+    );
+    if (claimed.changes === 0) return false;
+    try {
+      const token = await decryptSecret(env.SECRETS_KEY, install.bot_token_enc);
+      await slackApi(
+        env,
+        token,
+        "chat.postMessage",
+        { channel: install.channel_id, ...message, unfurl_links: false },
+        SlackOk,
+      );
+      return true;
+    } catch (err) {
+      // The send failed (Slack down, token expired): release the dedupe claim so the alert can be retried.
+      await db
+        .run(
+          "DELETE FROM notifications WHERE org_id = ? AND kind = ? AND dedupe_key = ?",
+          orgId,
+          kind,
+          dedupeKey,
+        )
+        .catch(() => {});
+      throw err;
+    }
+  } catch (err) {
+    console.error(`slack: ${kind} for org ${orgId}: ${err instanceof Error ? err.message : String(err)}`);
+    return false;
+  }
+}

@@ -16,6 +16,7 @@
     "@astrojs/sitemap": "3.7.6",
     "@fontsource/overpass": "5.3.0",
     "@fontsource/overpass-mono": "5.3.0",
+    "@lanekeeper/ui": "workspace:*",
     "astro": "7.4.13"
   },
   "devDependencies": {

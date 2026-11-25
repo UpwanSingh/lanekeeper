@@ -1,0 +1,95 @@
+// Sends a pull request's verdict to Lanekeeper Team (the dashboard's PR checks page) when a `cloud-token` is set.
+// The token is org-scoped; the repository must already be linked (`lk sync on`, or the dashboard). Fails open:
+// a reporting problem is a notice, never a failed check. No code leaves the runner — names, paths and the verdict.
+import { repoIdFromRemote } from "@lanekeeper/protocol/ids";
+import { z } from "zod";
+import type { Analysis } from "./analyze.ts";
+import type { Pull } from "./inputs.ts";
+import { verdictOf } from "./report.ts";
+
+const OrgsSchema = z.object({ orgs: z.array(z.object({ slug: z.string() })) });
+const ReposSchema = z.object({ repos: z.array(z.object({ id: z.string(), repo_key: z.string() })) });
+
+export interface CloudOptions {
+  apiBase: string;
+  token: string;
+  /** The repository's canonical remote, e.g. `https://github.com/acme/app`. */
+  remote: string;
+  pull: Pull;
+  analysis: Analysis;
+  fetch?: typeof fetch;
+  write: (line: string) => void;
+}
+
+/** The report body the dashboard reads (apps/dashboard CiReport): a summary, the clashes, no code. */
+export function cloudReport(a: Analysis, pull: Pull): Record<string, unknown> {
+  const prOf = (laneId: string) => Number(a.labels[laneId]?.replace("#", "")) || null;
+  const clashes = a.clashes.map((c) => ({
+    rule: c.rule,
+    severity: c.severity,
+    summary: c.summary,
+    with: c.lanes.map(prOf).filter((n): n is number => n !== null && n !== pull.number),
+  }));
+  const failures = a.combined.filter((r) => r.outcome === "failed-together");
+  const verdict = verdictOf(a);
+  const summary =
+    verdict === "safe"
+      ? "No clashes with the other open pull requests."
+      : failures.length
+        ? `Fails to build or test together with ${failures.map((r) => `#${r.other}`).join(", ")}.`
+        : `${a.clashes.length} ${a.clashes.length === 1 ? "clash" : "clashes"} with other open pull requests.`;
+  return { summary, clashes };
+}
+
+/** Resolves the linked repository's id from the token's orgs by matching the remote's key. */
+async function resolveRepoId(o: CloudOptions, f: typeof fetch): Promise<string | null> {
+  const key = repoIdFromRemote(o.remote);
+  const call = async <T>(path: string, schema: z.ZodType<T>): Promise<T | null> => {
+    const res = await f(`${o.apiBase}/v1${path}`, { headers: { Authorization: `Bearer ${o.token}` } });
+    if (!res.ok) {
+      o.write(`::notice::Lanekeeper cloud: ${path} returned ${res.status}; not reporting to the dashboard.`);
+      return null;
+    }
+    return schema.parse(await res.json());
+  };
+  const orgs = await call("/orgs", OrgsSchema);
+  if (!orgs) return null;
+  for (const org of orgs.orgs) {
+    const repos = await call(`/orgs/${encodeURIComponent(org.slug)}/repos`, ReposSchema);
+    const match = repos?.repos.find((r) => r.repo_key === key);
+    if (match) return match.id;
+  }
+  o.write(
+    "::notice::Lanekeeper cloud: this repository isn't linked to your org yet; skipping the dashboard report.",
+  );
+  return null;
+}
+
+/** Reports the verdict to the dashboard; never throws. */
+export async function reportToCloud(o: CloudOptions): Promise<void> {
+  const f = o.fetch ?? fetch;
+  try {
+    const repoId = await resolveRepoId(o, f);
+    if (!repoId) return;
+    const verdict = verdictOf(o.analysis);
+    const res = await f(`${o.apiBase}/v1/repos/${repoId}/ci-report`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${o.token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        prNumber: o.pull.number,
+        headSha: o.pull.headSha,
+        verdict,
+        report: cloudReport(o.analysis, o.pull),
+      }),
+    });
+    if (!res.ok) {
+      o.write(`::notice::Lanekeeper cloud: the dashboard report returned ${res.status}.`);
+      return;
+    }
+    o.write(`Dashboard: reported #${o.pull.number} (${verdict}).`);
+  } catch (err) {
+    o.write(
+      `::warning::Lanekeeper cloud: could not report to the dashboard: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+}

@@ -1,0 +1,73 @@
+/* Lanekeeper design tokens (docs/plan/DESIGN.md §3), shared by the website and the dashboard.
+   Roles (--bg, --text, …) switch with [data-theme="dark"]; signal colors are for meaning only. */
+:root {
+  --concrete: #edeae3;
+  --paper: #f7f5f0;
+  --asphalt: #1b1c1e;
+  --asphalt-2: #2a2c2f;
+  --graphite: #5b5e63;
+  --line: #cfcac0;
+  --line-dark: #3a3c40;
+  --marking: #f2b705;
+  --signal-red: #c62d1f;
+  --signal-amber: #d98e04;
+  --signal-green: #1f6e43;
+  --sign-blue: #1d4e89;
+
+  /* Roles (light). */
+  --bg: var(--concrete);
+  --surface: var(--paper);
+  --text: var(--asphalt);
+  --text-2: var(--graphite);
+  --border: var(--line);
+  --focus: var(--asphalt);
+  --red: var(--signal-red);
+  /* --signal-amber is 2.5:1 on concrete/paper; darkened ~16% for the 3:1 UI minimum (DESIGN.md §3 lightens signals
+     on dark for the same reason). */
+  --amber: #b67703;
+  --green: var(--signal-green);
+  --blue: var(--sign-blue);
+
+  --font: "Overpass", sans-serif;
+  --mono: "Overpass Mono", monospace;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --measure: 68ch;
+  --max: 1200px;
+  --gutter: 24px;
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --bg: #141517;
+  --surface: #1e1f22;
+  --text: #eceae4;
+  --text-2: #a3a39e;
+  --border: var(--line-dark);
+  --focus: var(--marking);
+  /* Signal colors lightened ~8% for contrast on dark. */
+  --red: #e0493a;
+  --amber: #eba524;
+  --green: #3a9a66;
+  --blue: #5b8fd1;
+  color-scheme: dark;
+}
+
+/* Syntax colors (Shiki css-variables theme), from tokens only. Comments use the dark secondary text color:
+   --graphite on asphalt is 2.6:1, below WCAG AA. */
+:root {
+  --astro-code-foreground: #eceae4;
+  --astro-code-background: var(--asphalt);
+  --astro-code-token-keyword: #eceae4;
+  --astro-code-token-string: var(--marking);
+  --astro-code-token-string-expression: var(--marking);
+  --astro-code-token-comment: #a3a39e;
+  --astro-code-token-constant: #eceae4;
+  --astro-code-token-parameter: #eceae4;
+  --astro-code-token-function: #eceae4;
+  --astro-code-token-punctuation: #a3a39e;
+  --astro-code-token-link: var(--marking);
+}
+
+:root[data-theme="dark"] {
+  --astro-code-background: #0f1011;
+}

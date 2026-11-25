@@ -6,6 +6,7 @@ import { createChangeContext } from "@lanekeeper/analysis";
 import { gitLine, runGit } from "@lanekeeper/analysis/git";
 import { loadConfig } from "@lanekeeper/daemon";
 import { type Analysis, analyze } from "./analyze.ts";
+import { reportToCloud } from "./cloud.ts";
 import { GitHub, GitHubError } from "./github.ts";
 import { type Context, type Inputs, type Pull, readContext, readInputs } from "./inputs.ts";
 import {
@@ -39,10 +40,8 @@ export async function run(env: NodeJS.ProcessEnv = process.env, deps: RunDeps = 
       repository: ctx.repository,
       ...(deps.fetch ? { fetch: deps.fetch } : {}),
     });
-    if (inputs.cloudToken)
-      write("::notice::cloud-token is ignored: team sync arrives with Lanekeeper Team (v1).");
     const now = deps.now?.() ?? new Date().toISOString();
-    if (ctx.pull) return await onPullRequest(ctx, ctx.pull, inputs, gh, now, write);
+    if (ctx.pull) return await onPullRequest(ctx, ctx.pull, inputs, gh, now, write, deps.fetch);
     if (ctx.pushedBranch) return await onPush(ctx, ctx.pushedBranch, inputs, gh, now, write);
     write(`::notice::Lanekeeper runs on pull_request and push events; nothing to do for "${ctx.eventName}".`);
     return 0;
@@ -103,6 +102,7 @@ async function onPullRequest(
   gh: GitHub,
   now: string,
   write: (l: string) => void,
+  fetchImpl?: typeof fetch,
 ): Promise<number> {
   const cfg = config(ctx, inputs, write);
   const open = (await gh.openPulls(pull.baseRef)).filter(
@@ -124,7 +124,7 @@ async function onPullRequest(
     now,
     log: (m) => write(m),
   });
-  await report(ctx, pull, a, others.length, inputs, gh, write);
+  await report(ctx, pull, a, others.length, inputs, gh, write, fetchImpl);
   return shouldFail(a, inputs.failOn) ? 1 : 0;
 }
 
@@ -136,6 +136,7 @@ async function report(
   inputs: Inputs,
   gh: GitHub,
   write: (l: string) => void,
+  fetchImpl?: typeof fetch,
 ): Promise<void> {
   const body = commentBody(a, pull, checked);
   if (inputs.mode !== "check") {
@@ -167,6 +168,16 @@ async function report(
         .join(""),
     );
   }
+  if (inputs.cloudToken)
+    await reportToCloud({
+      apiBase: inputs.cloudApiUrl,
+      token: inputs.cloudToken,
+      remote: `${ctx.serverUrl}/${ctx.repository}`,
+      pull,
+      analysis: a,
+      write,
+      ...(fetchImpl ? { fetch: fetchImpl } : {}),
+    });
 }
 
 async function onPush(

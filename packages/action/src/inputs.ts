@@ -17,6 +17,8 @@ export const InputsSchema = z.object({
   maxPairs: z.coerce.number().int().min(0).max(50).optional(),
   failOn: z.enum(["high", "warn", "never"]).default("high"),
   cloudToken: optional,
+  /** Lanekeeper API base for team reporting (defaults to the public cloud). */
+  cloudApiUrl: z.string().url().default("https://api.lanekeeper.dev"),
   config: optional,
   includeDrafts: z
     .enum(["true", "false"])
@@ -36,6 +38,7 @@ const NAMES: Record<keyof Inputs, string> = {
   maxPairs: "max-pairs",
   failOn: "fail-on",
   cloudToken: "cloud-token",
+  cloudApiUrl: "cloud-api-url",
   config: "config",
   includeDrafts: "include-drafts",
   commandTimeoutMinutes: "command-timeout-minutes",
@@ -102,6 +105,8 @@ const EventSchema = z.looseObject({
 export interface Context {
   /** `owner/name`. */
   repository: string;
+  /** The GitHub server, e.g. `https://github.com` (for the repository's canonical remote). */
+  serverUrl: string;
   apiUrl: string;
   eventName: string;
   workspace: string;
@@ -122,6 +127,7 @@ export function readContext(env: NodeJS.ProcessEnv): Context {
   const event = EventSchema.parse(eventPath ? JSON.parse(readFileSync(eventPath, "utf8")) : {});
   return {
     repository,
+    serverUrl: (env.GITHUB_SERVER_URL ?? "https://github.com").replace(/\/+$/, ""),
     apiUrl: (env.GITHUB_API_URL ?? "https://api.github.com").replace(/\/+$/, ""),
     eventName: env.GITHUB_EVENT_NAME ?? "",
     workspace: env.GITHUB_WORKSPACE ?? process.cwd(),

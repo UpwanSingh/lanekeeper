@@ -60,3 +60,42 @@ The sections below are filled in as each milestone lands (cloud, billing, SSO, r
 5. Routes/custom domains: `api.lanekeeper.dev` → the Worker (`wrangler deploy --env production`).
 6. Local development needs none of this: `pnpm --filter @lanekeeper/cloud dev` runs the Worker, D1 and the room in
    workerd; `apps/cloud/test/harness.ts` shows the local setup the tests use (`DEV_LOGIN=1` for sign-in without GitHub).
+
+### Dashboard (apps/dashboard, Cloudflare Pages)
+
+- Cloudflare Pages project from the repository: build command `pnpm --filter dashboard build`, output directory
+  `apps/dashboard/dist`, and a single-page-app fallback (serve `index.html` for unknown routes).
+- Set `VITE_API_URL` in the Pages build environment to the API origin (`https://api.lanekeeper.dev`); it is baked in
+  at build time. Point the custom domain `app.lanekeeper.dev` at the project.
+- The API's `APP_URL` (in `wrangler.jsonc`) must equal the dashboard origin: it is the CORS origin and the required
+  `Origin` for a browser opening the room. Keep the two in step when the domain changes.
+- Local development needs nothing extra: `pnpm --filter dashboard dev` (port 4321) against `pnpm --filter @lanekeeper/cloud dev`
+  (port 8787). Sign in with the local "GitHub login" box (the Worker runs with `DEV_LOGIN=1`).
+
+### Third-party secrets (apps/cloud)
+
+- `SECRETS_KEY`: 32+ random characters, used to encrypt stored Slack bot tokens and to sign Slack OAuth `state`.
+  `wrangler secret put SECRETS_KEY --env production` (e.g. `openssl rand -base64 32`). Without it, Slack is disabled.
+
+### Billing — Paddle (apps/cloud)
+
+1. A Paddle Billing account (sandbox first). Create the **Team** product with a monthly and a yearly price; put the
+   price ids in `wrangler.jsonc` as `PADDLE_PRICE_TEAM_MONTH` / `PADDLE_PRICE_TEAM_YEAR` (vars, not secrets).
+2. Approve a **default payment link** in Paddle (Checkout settings) — `POST /transactions` only returns a checkout URL
+   once one exists.
+3. Secrets: `wrangler secret put PADDLE_API_KEY --env production` and `PADDLE_WEBHOOK_SECRET`. Set `PADDLE_API_URL`
+   (var) to `https://api.paddle.com` for production (the default is the sandbox).
+4. Add a webhook destination pointing at `https://api.lanekeeper.dev/v1/webhooks/paddle`, subscribed to
+   `subscription.*`, `transaction.completed` and `transaction.payment_failed`. The notification secret it shows is
+   `PADDLE_WEBHOOK_SECRET`.
+5. Billing is optional: with `PADDLE_API_KEY`/`PADDLE_WEBHOOK_SECRET` unset, orgs keep their 14-day trial and the
+   checkout/portal buttons report "not configured" instead of failing.
+
+### Slack (apps/cloud)
+
+1. Create a Slack app (api.slack.com/apps). OAuth scopes (bot): `chat:write`, `channels:read`. Redirect URL:
+   `https://api.lanekeeper.dev/v1/slack/oauth/callback`.
+2. Store its credentials as Worker secrets: `wrangler secret put SLACK_CLIENT_ID --env production` and
+   `SLACK_CLIENT_SECRET`. `SLACK_API_URL` (var) defaults to `https://slack.com/api`; tests point it at a mock.
+3. `SECRETS_KEY` (above) must be set for Slack to be offered; without `SLACK_CLIENT_ID` the dashboard shows "Slack
+   isn't set up on this server". Each org then connects Slack and picks a channel from the dashboard's Settings page.

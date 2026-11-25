@@ -1,0 +1,568 @@
+// Settings: members and invites, API tokens, Slack, billing. Owners and admins manage; members see.
+import { useState } from "react";
+import { z } from "zod";
+import { API_URL, api, Billing, errorText, Invite, Member, Ok, type Org, Slack, Token } from "../api.ts";
+import { useSession } from "../app.tsx";
+import { useResource } from "../data.ts";
+import { Ago } from "../ui/marks.tsx";
+import { Load, SkeletonRows } from "../ui/states.tsx";
+
+/** A button that runs an API action, then reports failure inline. */
+function Action({
+  label,
+  run,
+  className = "btn btn-small",
+  confirm,
+}: {
+  label: string;
+  run: () => Promise<unknown>;
+  className?: string;
+  confirm?: string;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <>
+      <button
+        type="button"
+        className={className}
+        disabled={busy}
+        onClick={async () => {
+          if (confirm && !window.confirm(confirm)) return;
+          setBusy(true);
+          setError(null);
+          try {
+            await run();
+          } catch (err) {
+            setError(errorText(err));
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        {label}
+      </button>
+      {error ? (
+        <span className="form-error" role="alert">
+          {" "}
+          {error}
+        </span>
+      ) : null}
+    </>
+  );
+}
+
+export function SettingsPage({ org }: { org: Org }) {
+  const manage = org.role === "owner" || org.role === "admin";
+  return (
+    <>
+      <div className="page-head">
+        <div>
+          <h1>Settings</h1>
+          <p className="muted">
+            {org.name}. You're{" "}
+            {org.role === "owner" ? "an owner" : org.role === "admin" ? "an admin" : "a member"}
+            {manage ? "." : "; owners and admins change these settings."}
+          </p>
+        </div>
+      </div>
+      <Members org={org} manage={manage} />
+      <Tokens org={org} />
+      <SlackSettings org={org} manage={manage} />
+      <BillingSettings org={org} manage={manage} />
+    </>
+  );
+}
+
+function Members({ org, manage }: { org: Org; manage: boolean }) {
+  const { me } = useSession();
+  const members = useResource(
+    () => api(z.object({ members: z.array(Member) }), `/orgs/${org.slug}/members`),
+    [org.slug],
+  );
+  const invites = useResource(
+    () =>
+      manage
+        ? api(z.object({ invites: z.array(Invite) }), `/orgs/${org.slug}/invites`)
+        : Promise.resolve({ invites: [] }),
+    [org.slug, manage],
+  );
+  const [login, setLogin] = useState("");
+  const [role, setRole] = useState<"member" | "admin">("member");
+  const [link, setLink] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <section className="section" aria-labelledby="members-h">
+      <h2 id="members-h">Members</h2>
+      <Load resource={members} skeleton={<SkeletonRows rows={2} cols={3} />}>
+        {({ members: list }) => (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">GitHub login</th>
+                  <th scope="col">Role</th>
+                  <th scope="col">
+                    <span className="visually-hidden">Actions</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {list.map((m) => (
+                  <tr key={m.id}>
+                    <td>{m.login}</td>
+                    <td>{m.role}</td>
+                    <td style={{ textAlign: "right" }}>
+                      {manage || m.id === me.user.id ? (
+                        <Action
+                          label={m.id === me.user.id ? "Leave" : "Remove"}
+                          className="btn btn-small btn-danger"
+                          confirm={
+                            m.id === me.user.id ? `Leave ${org.name}?` : `Remove ${m.login} from ${org.name}?`
+                          }
+                          run={async () => {
+                            await api(Ok, `/orgs/${org.slug}/members/${m.id}`, { method: "DELETE" });
+                            if (m.id === me.user.id) window.location.assign("/");
+                            else members.reload();
+                          }}
+                        />
+                      ) : null}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Load>
+      {manage ? (
+        <>
+          <h3 style={{ marginTop: 32, marginBottom: 12 }}>Invite someone</h3>
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setError(null);
+              try {
+                const r = await api(z.object({ url: z.string() }), `/orgs/${org.slug}/invites`, {
+                  method: "POST",
+                  body: { githubLogin: login, role },
+                });
+                setLink(r.url);
+                setLogin("");
+                invites.reload();
+              } catch (err) {
+                setError(errorText(err));
+              }
+            }}
+          >
+            <div className="form-row">
+              <label>
+                Their GitHub login
+                <input
+                  required
+                  pattern="[A-Za-z0-9-]{1,39}"
+                  value={login}
+                  onChange={(e) => setLogin(e.target.value)}
+                />
+              </label>
+              <label>
+                Role
+                <select
+                  value={role}
+                  onChange={(e) => setRole(e.target.value === "admin" ? "admin" : "member")}
+                >
+                  <option value="member">Member</option>
+                  <option value="admin">Admin</option>
+                </select>
+              </label>
+              <button type="submit" className="btn btn-primary">
+                Create invite link
+              </button>
+            </div>
+            {error ? (
+              <p className="form-error" role="alert">
+                {error}
+              </p>
+            ) : null}
+          </form>
+          {link ? (
+            <div style={{ marginTop: 16, display: "grid", gap: 8 }} role="status">
+              <p>Send this link to them. It works once, for that GitHub account, for 14 days.</p>
+              <code className="secret">{link}</code>
+            </div>
+          ) : null}
+          {invites.state === "ready" && invites.data.invites.length ? (
+            <div className="table-wrap" style={{ marginTop: 24 }}>
+              <table>
+                <caption className="visually-hidden">Pending invites</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Invited</th>
+                    <th scope="col">Role</th>
+                    <th scope="col">Expires</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {invites.data.invites.map((i) => (
+                    <tr key={i.id}>
+                      <td>{i.github_login}</td>
+                      <td>{i.role}</td>
+                      <td className="small">
+                        <Ago at={i.expires_at} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+        </>
+      ) : null}
+    </section>
+  );
+}
+
+const SCOPES = [
+  ["sync", "Sync lanes (the daemon)"],
+  ["ci", "Report PR checks (the GitHub Action)"],
+  ["read", "Read data"],
+  ["admin", "Everything"],
+] as const;
+
+function Tokens({ org }: { org: Org }) {
+  const tokens = useResource(() => api(z.object({ tokens: z.array(Token) }), "/tokens"), []);
+  const [name, setName] = useState("");
+  const [scopes, setScopes] = useState<string[]>(["ci"]);
+  const [created, setCreated] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <section className="section" aria-labelledby="tokens-h">
+      <h2 id="tokens-h">API tokens</h2>
+      <p>
+        Tokens let the GitHub Action and scripts act as you. A token made here only works in {org.name}.{" "}
+        <code>lk login</code> makes its own.
+      </p>
+      <Load resource={tokens} skeleton={<SkeletonRows rows={2} cols={4} />}>
+        {({ tokens: list }) =>
+          list.length === 0 ? (
+            <p className="muted">You have no tokens.</p>
+          ) : (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Name</th>
+                    <th scope="col">Can</th>
+                    <th scope="col">Last used</th>
+                    <th scope="col">
+                      <span className="visually-hidden">Actions</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {list.map((t) => (
+                    <tr key={t.id}>
+                      <td>{t.name}</td>
+                      <td className="mono small">{t.scopes}</td>
+                      <td className="small">{t.last_used_at ? <Ago at={t.last_used_at} /> : "Never"}</td>
+                      <td style={{ textAlign: "right" }}>
+                        <Action
+                          label="Revoke"
+                          className="btn btn-small btn-danger"
+                          confirm={`Revoke ${t.name}? Anything using it stops working.`}
+                          run={async () => {
+                            await api(Ok, `/tokens/${t.id}`, { method: "DELETE" });
+                            tokens.reload();
+                          }}
+                        />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )
+        }
+      </Load>
+      <form
+        style={{ marginTop: 24, display: "grid", gap: 12 }}
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setError(null);
+          try {
+            const r = await api(z.object({ token: z.string() }), "/tokens", {
+              method: "POST",
+              body: { name, scopes, org: org.slug },
+            });
+            setCreated(r.token);
+            setName("");
+            tokens.reload();
+          } catch (err) {
+            setError(errorText(err));
+          }
+        }}
+      >
+        <label style={{ maxWidth: 360 }}>
+          Token name
+          <input
+            required
+            maxLength={100}
+            value={name}
+            placeholder="GitHub Action"
+            onChange={(e) => setName(e.target.value)}
+          />
+        </label>
+        <fieldset style={{ border: 0, padding: 0, margin: 0, display: "grid", gap: 6 }}>
+          <legend className="small" style={{ fontWeight: 600, marginBottom: 6 }}>
+            What it can do
+          </legend>
+          {SCOPES.map(([s, text]) => (
+            <label key={s} className="check">
+              <input
+                type="checkbox"
+                checked={scopes.includes(s)}
+                onChange={(e) => setScopes(e.target.checked ? [...scopes, s] : scopes.filter((x) => x !== s))}
+              />
+              {text}
+            </label>
+          ))}
+        </fieldset>
+        <p>
+          <button type="submit" className="btn btn-primary" disabled={scopes.length === 0}>
+            Create token
+          </button>
+        </p>
+        {error ? (
+          <p className="form-error" role="alert">
+            {error}
+          </p>
+        ) : null}
+      </form>
+      {created ? (
+        <div style={{ marginTop: 16, display: "grid", gap: 8 }} role="status">
+          <p>Copy it now; it isn't shown again.</p>
+          <code className="secret">{created}</code>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+function SlackSettings({ org, manage }: { org: Org; manage: boolean }) {
+  const slack = useResource(() => api(Slack, `/orgs/${org.slug}/slack`), [org.slug]);
+  const connected = new URLSearchParams(window.location.search).get("slack") === "connected";
+  return (
+    <section className="section" aria-labelledby="slack-h">
+      <h2 id="slack-h">Slack</h2>
+      <p>
+        Post new high clashes and pull requests that break to a channel. Messages carry names and links, never
+        code.
+      </p>
+      <Load resource={slack} skeleton={<SkeletonRows rows={1} cols={2} />}>
+        {(s) =>
+          !s.available ? (
+            <p className="muted">Slack isn't set up on this server (SLACK_CLIENT_ID and SECRETS_KEY).</p>
+          ) : !s.installed ? (
+            manage ? (
+              <a className="btn btn-primary" href={`${API_URL}/v1/orgs/${org.slug}/slack/install`}>
+                Connect Slack
+              </a>
+            ) : (
+              <p className="muted">Not connected. An owner or admin can connect it.</p>
+            )
+          ) : (
+            <SlackConnected org={org} s={s} manage={manage} reload={slack.reload} justConnected={connected} />
+          )
+        }
+      </Load>
+    </section>
+  );
+}
+
+function SlackConnected({
+  org,
+  s,
+  manage,
+  reload,
+  justConnected,
+}: {
+  org: Org;
+  s: Slack;
+  manage: boolean;
+  reload: () => void;
+  justConnected: boolean;
+}) {
+  const channels = useResource(
+    () =>
+      api(
+        z.object({ channels: z.array(z.object({ id: z.string(), name: z.string() })) }),
+        `/orgs/${org.slug}/slack/channels`,
+      ),
+    [org.slug],
+  );
+  const [error, setError] = useState<string | null>(null);
+  const patch = async (body: unknown) => {
+    setError(null);
+    try {
+      await api(Ok, `/orgs/${org.slug}/slack`, { method: "PATCH", body });
+      reload();
+    } catch (err) {
+      setError(errorText(err));
+    }
+  };
+  const settings = s.settings ?? { highClashes: true, ciBreaks: true };
+  return (
+    <div style={{ display: "grid", gap: 16, maxWidth: "var(--measure)" }}>
+      <p role={justConnected ? "status" : undefined}>
+        Connected to the <strong>{s.team}</strong> workspace
+        {s.channel ? (
+          <>
+            , posting to <strong>#{s.channel.name}</strong>
+          </>
+        ) : (
+          ". Pick a channel to start posting"
+        )}
+        .
+      </p>
+      <label style={{ maxWidth: 320 }}>
+        Channel
+        <select
+          disabled={!manage || channels.state !== "ready"}
+          value={s.channel?.id ?? ""}
+          onChange={(e) => {
+            const c =
+              channels.state === "ready" ? channels.data.channels.find((x) => x.id === e.target.value) : null;
+            if (c) void patch({ channel: c });
+          }}
+        >
+          <option value="" disabled>
+            {channels.state === "loading" ? "Loading channels…" : "Choose a channel"}
+          </option>
+          {channels.state === "ready"
+            ? channels.data.channels.map((c) => (
+                <option key={c.id} value={c.id}>
+                  #{c.name}
+                </option>
+              ))
+            : null}
+        </select>
+      </label>
+      {channels.state === "error" ? <p className="form-error">{channels.error.message}</p> : null}
+      <fieldset style={{ border: 0, padding: 0, margin: 0, display: "grid", gap: 6 }}>
+        <legend className="small" style={{ fontWeight: 600, marginBottom: 6 }}>
+          Post when
+        </legend>
+        <label className="check">
+          <input
+            type="checkbox"
+            disabled={!manage}
+            checked={settings.highClashes}
+            onChange={(e) => void patch({ settings: { ...settings, highClashes: e.target.checked } })}
+          />
+          A new high-severity clash opens
+        </label>
+        <label className="check">
+          <input
+            type="checkbox"
+            disabled={!manage}
+            checked={settings.ciBreaks}
+            onChange={(e) => void patch({ settings: { ...settings, ciBreaks: e.target.checked } })}
+          />
+          A pull request's check turns to "breaks"
+        </label>
+      </fieldset>
+      {error ? (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+      {manage ? (
+        <p>
+          <Action
+            label="Disconnect Slack"
+            className="btn btn-small btn-danger"
+            confirm="Disconnect Slack? Lanekeeper stops posting and forgets the workspace's token."
+            run={async () => {
+              await api(Ok, `/orgs/${org.slug}/slack`, { method: "DELETE" });
+              reload();
+            }}
+          />
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+const PLAN_TEXT: Record<string, string> = { free: "Free", team: "Team", enterprise: "Enterprise" };
+const day = (iso: string) =>
+  new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
+
+function BillingSettings({ org, manage }: { org: Org; manage: boolean }) {
+  const billing = useResource(
+    () => api(z.object({ billing: Billing }), `/orgs/${org.slug}/billing`),
+    [org.slug],
+  );
+  const go = async (path: string, body?: unknown) => {
+    const r = await api(z.object({ url: z.string().url() }), path, {
+      method: "POST",
+      ...(body ? { body } : {}),
+    });
+    window.location.assign(r.url);
+  };
+  return (
+    <section className="section" id="billing" aria-labelledby="billing-h">
+      <h2 id="billing-h">Billing</h2>
+      <Load resource={billing} skeleton={<SkeletonRows rows={2} cols={2} />}>
+        {({ billing: b }) => {
+          const now = new Date().toISOString();
+          const trial = b.status === "trialing" && b.trialEndsAt && b.trialEndsAt > now;
+          const paid = b.status === "active" || b.status === "past_due";
+          return (
+            <div className="plan-box">
+              <p>
+                <strong>{PLAN_TEXT[b.effectivePlan] ?? b.effectivePlan}</strong>
+                {trial && b.trialEndsAt ? <> trial, until {day(b.trialEndsAt)}</> : null}
+                {b.status === "past_due" && b.graceUntil ? (
+                  <>. The last payment failed; Team features stay on until {day(b.graceUntil)}</>
+                ) : null}
+                {b.effectivePlan === "free" ? (
+                  <>. Team sync, Slack and long history are off; local tools keep working</>
+                ) : null}
+                .
+              </p>
+              <p className="muted small">
+                {b.activeDevelopers} active {b.activeDevelopers === 1 ? "developer" : "developers"} this month
+                {paid ? `, ${b.seats} ${b.seats === 1 ? "seat" : "seats"} billed` : ""}
+                {b.currentPeriodEnd ? `, renews ${day(b.currentPeriodEnd)}` : ""}.
+              </p>
+              {manage ? (
+                <div className="form-row">
+                  {paid ? (
+                    <Action
+                      label="Manage billing"
+                      className="btn"
+                      run={() => go(`/orgs/${org.slug}/billing/portal`)}
+                    />
+                  ) : (
+                    <>
+                      <Action
+                        label="Subscribe monthly"
+                        className="btn btn-primary"
+                        run={() => go(`/orgs/${org.slug}/billing/checkout`, { interval: "month" })}
+                      />
+                      <Action
+                        label="Subscribe yearly"
+                        className="btn"
+                        run={() => go(`/orgs/${org.slug}/billing/checkout`, { interval: "year" })}
+                      />
+                    </>
+                  )}
+                </div>
+              ) : null}
+            </div>
+          );
+        }}
+      </Load>
+    </section>
+  );
+}

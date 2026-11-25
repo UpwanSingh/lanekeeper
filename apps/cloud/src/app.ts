@@ -3,6 +3,7 @@ import { zValidator } from "@hono/zod-validator";
 import { GitHub, generateState } from "arctic";
 import { type Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { cors } from "hono/cors";
 import { z } from "zod";
 import {
   type App,
@@ -14,28 +15,50 @@ import {
   sessionCookieName,
   tokenAllowsOrg,
 } from "./auth.ts";
-import { d1 } from "./db.ts";
 import {
+  type BillingProvider,
+  paddle,
+  translatePaddleEvent,
+  verifyPaddleSignature,
+} from "./billing/paddle.ts";
+import { applyBillingEvent, effectivePlan, type Plan, planAllows } from "./billing/state.ts";
+import { decryptSecret, encryptSecret, signState, verifyState } from "./crypto.ts";
+import { d1 } from "./db.ts";
+import { ciBreakMessage, notify, parseSettings, SLACK_SCOPES, slackApi } from "./slack.ts";
+import {
+  acceptInvite,
+  activeDevCount,
+  addCiReport,
   approveDevice,
   clashHistory,
   createApiToken,
+  createInvite,
   createOrg,
   createWebSession,
   DEVICE_EXPIRES_S,
   DEVICE_INTERVAL_S,
   deleteWebSession,
+  firstDelivery,
+  getBilling,
   getUser,
+  historyStats,
+  latestCiReports,
   linkRepo,
+  listInvites,
   listTokens,
   members,
   orgBySlug,
   orgRepos,
   pollDevice,
+  type Role,
+  removeMember,
   repoById,
   revokeToken,
   roleIn,
   SESSION_DAYS,
+  saveBilling,
   startDevice,
+  subscriptionFor,
   upsertGitHubUser,
   userOrgs,
 } from "./store.ts";
@@ -65,9 +88,26 @@ app.onError((err, c) => {
 });
 app.notFound((c) => apiError(c, 404, "not_found", `No route for ${c.req.method} ${c.req.path}.`));
 
+// The dashboard (APP_URL) calls the API from the browser with its session cookie.
+app.use("*", (c, next) =>
+  cors({
+    origin: c.env.APP_URL,
+    credentials: true,
+    allowHeaders: ["Content-Type", "X-CSRF-Token", "Authorization"],
+    allowMethods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+  })(c, next),
+);
 app.use("*", identify);
 
 app.get("/health", (c) => c.json({ ok: true }));
+
+/** What sign-in methods this server offers (the dashboard shows the matching buttons). */
+app.get("/auth/config", (c) =>
+  c.json({
+    github: Boolean(c.env.GITHUB_CLIENT_ID && c.env.GITHUB_CLIENT_SECRET),
+    devLogin: c.env.DEV_LOGIN === "1" && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(c.env.API_URL),
+  }),
+);
 
 // ---- web sign-in (GitHub OAuth) and sessions
 
@@ -381,6 +421,13 @@ app.get("/repos/:repoId/room", requireAuth("sync"), async (c) => {
     return apiError(c, 403, "forbidden", "Connect to the room from the dashboard or with an API token.");
   const [repo, user] = await Promise.all([memberRepo(c), getUser(d1(c.env.DB), p.userId)]);
   if (!repo) return apiError(c, 404, "not_found", "No such repository.");
+  if (!(await orgPlanAllows(c, repo.org_id, "team")))
+    return apiError(
+      c,
+      403,
+      "plan_required",
+      "Team sync needs the Team plan (the trial has ended). Local tools keep working.",
+    );
   const headers = new Headers(c.req.raw.headers);
   for (const h of [...headers.keys()]) if (h.toLowerCase().startsWith("x-lk-")) headers.delete(h);
   headers.set("X-LK-User", p.userId);
@@ -388,5 +435,414 @@ app.get("/repos/:repoId/room", requireAuth("sync"), async (c) => {
   headers.set("X-LK-Login", user?.login ?? "");
   headers.set("X-LK-Repo", repo.id);
   headers.set("X-LK-Org", repo.org_id);
+  headers.set("X-LK-Repo-Name", repo.display_name);
+  const orgRow = await d1(c.env.DB).first<{ slug: string }>(
+    "SELECT slug FROM orgs WHERE id = ?",
+    repo.org_id,
+  );
+  headers.set("X-LK-Org-Slug", orgRow?.slug ?? "");
   return c.env.ROOM.getByName(repo.id).fetch(new Request(c.req.raw.url, { headers }));
+});
+
+// ---- plans
+
+async function orgPlanAllows(c: Context<App>, orgId: string, needs: Plan): Promise<boolean> {
+  return planAllows(effectivePlan(await getBilling(d1(c.env.DB), orgId), new Date().toISOString()), needs);
+}
+
+/** Owners and admins manage the org. */
+const canManage = (role: Role) => role === "owner" || role === "admin";
+
+app.get("/orgs/:org/billing", requireAuth("read"), async (c) => {
+  const m = await memberOrg(c);
+  if (!m) return apiError(c, 404, "not_found", "No such org.");
+  const db = d1(c.env.DB);
+  const now = new Date().toISOString();
+  const b = await getBilling(db, m.org.id);
+  return c.json({
+    billing: {
+      ...b,
+      effectivePlan: effectivePlan(b, now),
+      activeDevelopers: await activeDevCount(db, m.org.id, now.slice(0, 7)),
+    },
+  });
+});
+
+// ---- overview: live counts from each repository's room
+
+app.get("/orgs/:org/overview", requireAuth("read"), async (c) => {
+  const m = await memberOrg(c);
+  if (!m) return apiError(c, 404, "not_found", "No such org.");
+  const repos = await orgRepos(d1(c.env.DB), m.org.id);
+  const rows = await Promise.all(
+    repos.map(async (r) => ({ ...r, live: await c.env.ROOM.getByName(r.id).summary() })),
+  );
+  return c.json({ repos: rows });
+});
+
+// ---- members and invites
+
+app.get("/orgs/:org/invites", requireAuth("read"), async (c) => {
+  const m = await memberOrg(c);
+  if (!m || !canManage(m.role)) return apiError(c, 404, "not_found", "No such org.");
+  return c.json({ invites: await listInvites(d1(c.env.DB), m.org.id) });
+});
+
+app.post(
+  "/orgs/:org/invites",
+  requireAuth("admin"),
+  requireUnscoped,
+  json(
+    z.object({
+      githubLogin: z.string().regex(/^[A-Za-z0-9-]{1,39}$/),
+      role: z.enum(["admin", "member"]).default("member"),
+    }),
+  ),
+  async (c) => {
+    const m = await memberOrg(c);
+    if (!m || !canManage(m.role)) return apiError(c, 403, "forbidden", "Only owners and admins can invite.");
+    const { githubLogin, role } = c.req.valid("json");
+    const inv = await createInvite(d1(c.env.DB), m.org.id, githubLogin, role, principal(c).userId);
+    return c.json({ id: inv.id, url: `${c.env.APP_URL}/invite/${inv.token}` }, 201);
+  },
+);
+
+app.post(
+  "/invites/accept",
+  requireAuth(),
+  json(z.object({ token: z.string().min(1).max(100) })),
+  async (c) => {
+    const p = principal(c);
+    if (p.kind !== "session")
+      return apiError(c, 403, "forbidden", "Accept invites from a signed-in browser.");
+    const db = d1(c.env.DB);
+    const user = await getUser(db, p.userId);
+    const orgId = user ? await acceptInvite(db, c.req.valid("json").token, user) : null;
+    return orgId
+      ? c.json({ ok: true })
+      : apiError(c, 404, "not_found", "This invite is unknown, expired, or for a different GitHub account.");
+  },
+);
+
+app.delete("/orgs/:org/members/:userId", requireAuth("admin"), requireUnscoped, async (c) => {
+  const m = await memberOrg(c);
+  const target = c.req.param("userId");
+  if (!m || (!canManage(m.role) && target !== principal(c).userId))
+    return apiError(c, 403, "forbidden", "Only owners and admins can remove other members.");
+  const r = await removeMember(d1(c.env.DB), m.org.id, target);
+  if (r === "last_owner") return apiError(c, 409, "last_owner", "An org needs at least one owner.");
+  return r === "removed" ? c.json({ ok: true }) : apiError(c, 404, "not_found", "No such member.");
+});
+
+// ---- CI reports from the GitHub Action, and history
+
+app.post(
+  "/repos/:repoId/ci-report",
+  requireAuth("ci"),
+  json(
+    z.object({
+      prNumber: z.number().int().positive(),
+      headSha: z.string().regex(/^[0-9a-f]{40}$/),
+      verdict: z.enum(["safe", "coordinate", "breaks"]),
+      report: z.record(z.string(), z.unknown()),
+    }),
+  ),
+  async (c) => {
+    const repo = await memberRepo(c);
+    if (!repo) return apiError(c, 404, "not_found", "No such repository.");
+    const body = c.req.valid("json");
+    const json = JSON.stringify(body.report);
+    if (json.length > 256_000) return apiError(c, 400, "too_large", "Reports are limited to 256 KB.");
+    const db = d1(c.env.DB);
+    const before = (await latestCiReports(db, repo.id)).find((r) => r.pr_number === body.prNumber);
+    await addCiReport(db, {
+      repoId: repo.id,
+      prNumber: body.prNumber,
+      headSha: body.headSha,
+      verdict: body.verdict,
+      json,
+    });
+    if (body.verdict === "breaks" && before?.verdict !== "breaks") {
+      const org = await db.first<{ slug: string }>("SELECT slug FROM orgs WHERE id = ?", repo.org_id);
+      const summary =
+        typeof body.report.summary === "string" ? body.report.summary : "See the checks for the clash.";
+      c.executionCtx.waitUntil(
+        notify(
+          c.env,
+          repo.org_id,
+          "ciBreaks",
+          `ci:${repo.id}:${body.prNumber}:${body.headSha}`,
+          ciBreakMessage(
+            { displayName: repo.display_name },
+            body.prNumber,
+            summary,
+            `${c.env.APP_URL}/${org?.slug ?? ""}/repos/${repo.id}/checks`,
+          ),
+        ),
+      );
+    }
+    return c.json({ ok: true }, 201);
+  },
+);
+
+app.get("/repos/:repoId/ci-reports", requireAuth("read"), async (c) => {
+  const repo = await memberRepo(c);
+  if (!repo) return apiError(c, 404, "not_found", "No such repository.");
+  const rows = await latestCiReports(d1(c.env.DB), repo.id);
+  return c.json({ reports: rows.map(({ json, ...r }) => ({ ...r, report: JSON.parse(json) as unknown })) });
+});
+
+app.get(
+  "/repos/:repoId/history",
+  requireAuth("read"),
+  zValidator("query", z.object({ days: z.coerce.number().int().min(1).max(365).default(7) })),
+  async (c) => {
+    const repo = await memberRepo(c);
+    if (!repo) return apiError(c, 404, "not_found", "No such repository.");
+    const { days } = c.req.valid("query");
+    if (days > 7 && !(await orgPlanAllows(c, repo.org_id, "team")))
+      return apiError(c, 403, "plan_required", "History beyond 7 days needs the Team plan.");
+    return c.json({ days, ...(await historyStats(d1(c.env.DB), repo.id, days)) });
+  },
+);
+
+// ---- billing: Paddle checkout, portal and webhooks
+
+function billingProvider(c: Context<App>): BillingProvider | null {
+  const e = c.env;
+  if (!e.PADDLE_API_KEY || !e.PADDLE_WEBHOOK_SECRET) return null;
+  return paddle({
+    apiUrl: e.PADDLE_API_URL ?? "https://sandbox-api.paddle.com",
+    apiKey: e.PADDLE_API_KEY,
+    webhookSecret: e.PADDLE_WEBHOOK_SECRET,
+    prices: { teamMonth: e.PADDLE_PRICE_TEAM_MONTH, teamYear: e.PADDLE_PRICE_TEAM_YEAR },
+  });
+}
+
+app.post(
+  "/orgs/:org/billing/checkout",
+  requireAuth("admin"),
+  requireUnscoped,
+  json(z.object({ interval: z.enum(["month", "year"]).default("month") })),
+  async (c) => {
+    const m = await memberOrg(c);
+    if (!m || !canManage(m.role))
+      return apiError(c, 403, "forbidden", "Only owners and admins manage billing.");
+    const provider = billingProvider(c);
+    if (!provider) return apiError(c, 500, "not_configured", "Billing isn't configured on this server.");
+    const db = d1(c.env.DB);
+    const sub = await subscriptionFor(db, m.org.id);
+    const seats = await activeDevCount(db, m.org.id, new Date().toISOString().slice(0, 7));
+    const url = await provider.createCheckout(
+      { id: m.org.id, customerId: sub?.provider_customer_id ?? null },
+      "team",
+      c.req.valid("json").interval,
+      seats,
+    );
+    return c.json({ url });
+  },
+);
+
+app.post("/orgs/:org/billing/portal", requireAuth("admin"), requireUnscoped, async (c) => {
+  const m = await memberOrg(c);
+  if (!m || !canManage(m.role))
+    return apiError(c, 403, "forbidden", "Only owners and admins manage billing.");
+  const provider = billingProvider(c);
+  if (!provider) return apiError(c, 500, "not_configured", "Billing isn't configured on this server.");
+  const sub = await subscriptionFor(d1(c.env.DB), m.org.id);
+  if (!sub?.provider_customer_id)
+    return apiError(c, 404, "no_subscription", "This org has no subscription yet.");
+  return c.json({ url: await provider.portalUrl(sub.provider_customer_id, sub.provider_sub_id) });
+});
+
+/** Paddle notifications: verified, deduplicated by event id, applied in occurred_at order. */
+app.post("/webhooks/paddle", async (c) => {
+  const raw = await c.req.text();
+  const secret = c.env.PADDLE_WEBHOOK_SECRET ?? "";
+  if (!(await verifyPaddleSignature(c.req.header("Paddle-Signature"), raw, secret)))
+    return apiError(c, 401, "bad_signature", "Signature check failed.");
+  let body: unknown;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    return apiError(c, 400, "bad_request", "Not JSON.");
+  }
+  const t = translatePaddleEvent(body, {
+    prices: { teamMonth: c.env.PADDLE_PRICE_TEAM_MONTH, teamYear: c.env.PADDLE_PRICE_TEAM_YEAR },
+  });
+  const db = d1(c.env.DB);
+  // Acknowledge events that aren't about an org's subscription; Paddle retries anything else.
+  if (!t) return c.json({ ok: true, ignored: true });
+  if (!(await db.first("SELECT 1 FROM orgs WHERE id = ?", t.orgId))) {
+    console.warn(`paddle: event ${t.eventId} names unknown org ${t.orgId}`);
+    return c.json({ ok: true, ignored: true });
+  }
+  if (!(await firstDelivery(db, "paddle", t.eventId))) return c.json({ ok: true, duplicate: true });
+  const current = await getBilling(db, t.orgId);
+  const next = applyBillingEvent(current, t.event);
+  // An out-of-order (older) event changes nothing; don't let its provider ids revert the newer ones.
+  if (next === current) return c.json({ ok: true, stale: true });
+  await saveBilling(db, t.orgId, next, {
+    name: "paddle",
+    customerId: t.customerId,
+    subscriptionId: t.subscriptionId,
+    priceId: t.priceId,
+  });
+  return c.json({ ok: true });
+});
+
+// ---- Slack
+
+async function slackInstall(c: Context<App>, orgId: string) {
+  return d1(c.env.DB).first<{
+    team_name: string;
+    bot_token_enc: string;
+    channel_id: string | null;
+    channel_name: string | null;
+    settings_json: string;
+  }>(
+    "SELECT team_name, bot_token_enc, channel_id, channel_name, settings_json FROM slack_installs WHERE org_id = ?",
+    orgId,
+  );
+}
+
+app.get("/orgs/:org/slack", requireAuth("read"), async (c) => {
+  const m = await memberOrg(c);
+  if (!m) return apiError(c, 404, "not_found", "No such org.");
+  const i = await slackInstall(c, m.org.id);
+  return c.json({
+    available: Boolean(c.env.SLACK_CLIENT_ID && c.env.SECRETS_KEY),
+    installed: Boolean(i),
+    ...(i
+      ? {
+          team: i.team_name,
+          channel: i.channel_id ? { id: i.channel_id, name: i.channel_name } : null,
+          settings: parseSettings(i.settings_json),
+        }
+      : {}),
+  });
+});
+
+app.get("/orgs/:org/slack/install", requireAuth(), async (c) => {
+  const m = await memberOrg(c);
+  if (!m || !canManage(m.role)) return apiError(c, 403, "forbidden", "Only owners and admins connect Slack.");
+  if (!c.env.SLACK_CLIENT_ID || !c.env.SECRETS_KEY)
+    return apiError(c, 500, "not_configured", "Slack isn't configured on this server.");
+  const state = await signState(c.env.SECRETS_KEY, `${m.org.id}:${principal(c).userId}`);
+  const url = new URL("https://slack.com/oauth/v2/authorize");
+  url.searchParams.set("client_id", c.env.SLACK_CLIENT_ID);
+  url.searchParams.set("scope", SLACK_SCOPES.join(","));
+  url.searchParams.set("redirect_uri", `${c.env.API_URL}/v1/slack/oauth/callback`);
+  url.searchParams.set("state", state);
+  return c.redirect(url.toString());
+});
+
+const OAuthAccess = z.object({
+  access_token: z.string(),
+  team: z.object({ id: z.string(), name: z.string() }),
+});
+
+app.get("/slack/oauth/callback", async (c) => {
+  const e = c.env;
+  if (!e.SLACK_CLIENT_ID || !e.SLACK_CLIENT_SECRET || !e.SECRETS_KEY)
+    return apiError(c, 500, "not_configured", "Slack isn't configured.");
+  const { code, state, error } = c.req.query();
+  const payload = state ? await verifyState(e.SECRETS_KEY, state) : null;
+  if (error || !code || !payload)
+    return apiError(
+      c,
+      400,
+      "bad_state",
+      error ?? "The Slack link expired or was tampered with. Connect again.",
+    );
+  const [orgId, userId] = payload.split(":") as [string, string];
+  const db = d1(e.DB);
+  const org = await db.first<{ slug: string }>("SELECT slug FROM orgs WHERE id = ?", orgId);
+  const role = await roleIn(db, orgId, userId);
+  if (!org || !role || !canManage(role))
+    return apiError(c, 403, "forbidden", "Only owners and admins connect Slack.");
+  const res = await fetch(`${e.SLACK_API_URL ?? "https://slack.com/api"}/oauth.v2.access`, {
+    method: "POST",
+    headers: {
+      Authorization: `Basic ${btoa(`${e.SLACK_CLIENT_ID}:${e.SLACK_CLIENT_SECRET}`)}`,
+      "Content-Type": "application/x-www-form-urlencoded",
+    },
+    body: new URLSearchParams({ code, redirect_uri: `${e.API_URL}/v1/slack/oauth/callback` }),
+  });
+  const body: unknown = await res.json();
+  const ok = z.object({ ok: z.boolean(), error: z.string().optional() }).parse(body);
+  if (!ok.ok) return apiError(c, 400, "slack", `Slack said: ${ok.error ?? "unknown error"}`);
+  const access = OAuthAccess.parse(body);
+  await db.run(
+    `INSERT INTO slack_installs (org_id, team_id, team_name, bot_token_enc, installed_by, installed_at) VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT (org_id) DO UPDATE SET team_id = excluded.team_id, team_name = excluded.team_name,
+       bot_token_enc = excluded.bot_token_enc, installed_by = excluded.installed_by, installed_at = excluded.installed_at`,
+    orgId,
+    access.team.id,
+    access.team.name,
+    await encryptSecret(e.SECRETS_KEY, access.access_token),
+    userId,
+    new Date().toISOString(),
+  );
+  return c.redirect(`${e.APP_URL}/${org.slug}/settings?slack=connected`);
+});
+
+app.get("/orgs/:org/slack/channels", requireAuth("read"), async (c) => {
+  const m = await memberOrg(c);
+  // Listing the workspace's channels is part of connecting Slack: owners and admins only.
+  if (!m || !canManage(m.role))
+    return apiError(c, 403, "forbidden", "Only owners and admins can list channels.");
+  const i = await slackInstall(c, m.org.id);
+  if (!i || !c.env.SECRETS_KEY) return apiError(c, 404, "not_found", "Slack isn't connected.");
+  const token = await decryptSecret(c.env.SECRETS_KEY, i.bot_token_enc);
+  const r = await slackApi(
+    c.env,
+    token,
+    "conversations.list",
+    { types: "public_channel", exclude_archived: true, limit: 500 },
+    z.object({ channels: z.array(z.object({ id: z.string(), name: z.string() })) }),
+  );
+  return c.json({ channels: r.channels });
+});
+
+app.patch(
+  "/orgs/:org/slack",
+  requireAuth("admin"),
+  requireUnscoped,
+  json(
+    z.object({
+      channel: z.object({ id: z.string().regex(/^[A-Z0-9]+$/), name: z.string().max(80) }).optional(),
+      settings: z.object({ highClashes: z.boolean(), ciBreaks: z.boolean() }).optional(),
+    }),
+  ),
+  async (c) => {
+    const m = await memberOrg(c);
+    if (!m || !canManage(m.role))
+      return apiError(c, 403, "forbidden", "Only owners and admins change Slack settings.");
+    if (!(await slackInstall(c, m.org.id))) return apiError(c, 404, "not_found", "Slack isn't connected.");
+    const { channel, settings } = c.req.valid("json");
+    const db = d1(c.env.DB);
+    if (channel)
+      await db.run(
+        "UPDATE slack_installs SET channel_id = ?, channel_name = ? WHERE org_id = ?",
+        channel.id,
+        channel.name,
+        m.org.id,
+      );
+    if (settings)
+      await db.run(
+        "UPDATE slack_installs SET settings_json = ? WHERE org_id = ?",
+        JSON.stringify(settings),
+        m.org.id,
+      );
+    return c.json({ ok: true });
+  },
+);
+
+app.delete("/orgs/:org/slack", requireAuth("admin"), requireUnscoped, async (c) => {
+  const m = await memberOrg(c);
+  if (!m || !canManage(m.role))
+    return apiError(c, 403, "forbidden", "Only owners and admins disconnect Slack.");
+  await d1(c.env.DB).run("DELETE FROM slack_installs WHERE org_id = ?", m.org.id);
+  return c.json({ ok: true });
 });

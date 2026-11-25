@@ -26,9 +26,10 @@ export interface Session {
   call(method: string, path: string, body?: unknown): Promise<Response>;
 }
 
-export async function startCloud(): Promise<Cloud> {
+/** Starts the Worker; `vars` adds test configuration (mock Paddle/Slack URLs, secrets). */
+export async function startCloud(vars: Record<string, string> = {}): Promise<Cloud> {
   const server = createTestHarness({
-    workers: [{ configPath: `${root}wrangler.jsonc`, vars: { DEV_LOGIN: "1" } }],
+    workers: [{ configPath: `${root}wrangler.jsonc`, vars: { DEV_LOGIN: "1", ...vars } }],
   });
   const { url } = await server.listen();
   const worker = server.getWorker();

@@ -65,6 +65,7 @@ export async function renderOgImages(root: string): Promise<void> {
   mkdirSync(dir, { recursive: true });
   for (const [slug, title] of Object.entries(titles)) {
     const svg = await satori(
+      // satori accepts this plain element tree; its React type is only for JSX authoring.
       el(
         "div",
         {
@@ -102,7 +103,7 @@ export async function renderOgImages(root: string): Promise<void> {
             "lanekeeper.dev",
           ),
         ],
-      ),
+      ) as unknown as Parameters<typeof satori>[0],
       { width: 1200, height: 630, fonts },
     );
     writeFileSync(join(dir, `${slug}.png`), new Resvg(svg).render().asPng());

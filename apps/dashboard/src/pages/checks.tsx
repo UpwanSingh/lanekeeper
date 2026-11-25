@@ -1,0 +1,104 @@
+// PR checks: the latest Lanekeeper Action report per pull request.
+import { useState } from "react";
+import { z } from "zod";
+import { api, CiReport } from "../api.ts";
+import { useResource } from "../data.ts";
+import { Ago, RuleBadge, VerdictLine } from "../ui/marks.tsx";
+import { Empty, Load, SkeletonRows } from "../ui/states.tsx";
+
+export function ChecksTab({ repoId }: { repoId: string }) {
+  const reports = useResource(
+    () => api(z.object({ reports: z.array(CiReport) }), `/repos/${repoId}/ci-reports`),
+    [repoId],
+  );
+  const [open, setOpen] = useState<number | null>(null);
+  return (
+    <Load resource={reports} skeleton={<SkeletonRows rows={4} cols={4} />}>
+      {({ reports }) =>
+        reports.length === 0 ? (
+          <Empty command="lk init --ci">
+            No pull request has been checked yet. Add the Lanekeeper Action with this command, then set its
+            <code>cloud-token</code> input to an API token with the <code>ci</code> scope (Settings, API
+            tokens):
+          </Empty>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Pull request</th>
+                  <th scope="col">Verdict</th>
+                  <th scope="col">Summary</th>
+                  <th scope="col">Commit</th>
+                  <th scope="col">Checked</th>
+                </tr>
+              </thead>
+              <tbody>
+                {reports.map((r) => (
+                  <Row
+                    key={r.pr_number}
+                    r={r}
+                    open={open === r.pr_number}
+                    toggle={() => setOpen(open === r.pr_number ? null : r.pr_number)}
+                  />
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )
+      }
+    </Load>
+  );
+}
+
+function Row({ r, open, toggle }: { r: CiReport; open: boolean; toggle: () => void }) {
+  const clashes = r.report.clashes ?? [];
+  return (
+    <>
+      <tr>
+        <td className="mono">#{r.pr_number}</td>
+        <td>
+          <VerdictLine verdict={r.verdict} />
+        </td>
+        <td>
+          {r.report.summary ?? ""}
+          {clashes.length ? (
+            <>
+              {" "}
+              <button type="button" className="btn-link small" aria-expanded={open} onClick={toggle}>
+                {open ? "Hide" : "Show"} {clashes.length} {clashes.length === 1 ? "clash" : "clashes"}
+              </button>
+            </>
+          ) : null}
+        </td>
+        <td className="mono small">{r.head_sha.slice(0, 7)}</td>
+        <td className="small">
+          <Ago at={r.created_at} />
+        </td>
+      </tr>
+      {open ? (
+        <tr>
+          <td />
+          <td colSpan={4}>
+            <ul style={{ margin: 0, paddingLeft: 0, listStyle: "none", display: "grid", gap: 8 }}>
+              {clashes.map((c) => (
+                <li
+                  key={`${c.rule}-${c.summary}`}
+                  style={{ display: "flex", gap: 12, alignItems: "baseline" }}
+                >
+                  <RuleBadge rule={c.rule} severity={c.severity} />
+                  <span>
+                    {c.summary}
+                    {c.with?.length ? (
+                      <span className="muted"> (with {c.with.map((n) => `#${n}`).join(", ")})</span>
+                    ) : null}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </td>
+        </tr>
+      ) : null}
+    </>
+  );
+}

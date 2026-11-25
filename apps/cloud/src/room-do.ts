@@ -14,6 +14,7 @@ import { Room, type RoomOutput, type RoomSnapshot } from "@lanekeeper/room";
 import { rulesConfigFrom } from "@lanekeeper/rules";
 import type { AppEnv } from "./auth.ts";
 import { d1 } from "./db.ts";
+import { clashMessage, notify } from "./slack.ts";
 import { markActiveDev, recordClashes } from "./store.ts";
 
 /** Per-socket identity, kept across hibernation (≤ 16 KiB). */
@@ -150,7 +151,14 @@ export class RepoRoom extends DurableObject<AppEnv> {
     const orgId = request.headers.get("X-LK-Org");
     if (!userId || !repoId || !orgId || request.headers.get("Upgrade")?.toLowerCase() !== "websocket")
       return new Response("expected an authenticated WebSocket upgrade", { status: 400 });
-    this.ctx.storage.sql.exec("INSERT OR IGNORE INTO meta (key, value) VALUES ('repo', ?)", repoId);
+    // Who this room is (alarms and notifications need it with no one connected).
+    for (const [key, value] of [
+      ["repo", repoId],
+      ["org", orgId],
+      ["org_slug", request.headers.get("X-LK-Org-Slug") ?? ""],
+      ["repo_name", request.headers.get("X-LK-Repo-Name") ?? ""],
+    ] as const)
+      this.ctx.storage.sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", key, value);
     const { 0: client, 1: server } = new WebSocketPair();
     this.ctx.acceptWebSocket(server, [userId]);
     const attachment: Attachment = {
@@ -218,6 +226,9 @@ export class RepoRoom extends DurableObject<AppEnv> {
         ...idOf(raw),
       });
     const msg = parsed.data;
+    // A browser session observes: it may watch, ping and acknowledge, never speak for a machine.
+    if (!att.tokenId && !["watch", "ping", "clash_ack"].includes(msg.type))
+      return send({ type: "error", id: msg.id, code: "forbidden", message: "the dashboard can only watch" });
     if (msg.type === "hello") {
       if (att.machineId && att.machineId !== msg.machineId)
         return send({
@@ -228,7 +239,7 @@ export class RepoRoom extends DurableObject<AppEnv> {
         });
       // Lane owners are who signed in, not what the client says.
       for (const l of msg.lanes) l.owner = { login: att.login };
-    } else if (msg.type !== "ping" && !att.machineId) {
+    } else if (msg.type !== "ping" && msg.type !== "watch" && att.tokenId && !att.machineId) {
       return send({ type: "error", id: msg.id, code: "bad_message", message: "send hello first" });
     }
     if (msg.type === "lane_update") msg.lane.owner = { login: att.login };
@@ -267,10 +278,37 @@ export class RepoRoom extends DurableObject<AppEnv> {
     await this.deliver(out, null, now, true);
   }
 
-  /** The repository this object hosts (set by the first connection; alarms need it with no one connected). */
-  private repoId(): string | null {
-    const row = this.ctx.storage.sql.exec("SELECT value FROM meta WHERE key = 'repo'").toArray()[0];
+  /** Live counts for the dashboard's org overview (RPC from the Worker). */
+  async summary(): Promise<{ lanes: number; agents: number; openHigh: number; openWarn: number }> {
+    const st = this.room.state();
+    const open = st.clashes.filter((c) => c.state === "open");
+    return {
+      lanes: st.lanes.filter((l) => l.status === "active").length,
+      agents: st.lanes.reduce((n, l) => n + l.agents.length, 0),
+      openHigh: open.filter((c) => c.severity === "high").length,
+      openWarn: open.filter((c) => c.severity === "warn").length,
+    };
+  }
+
+  private meta(key: "repo" | "org" | "org_slug" | "repo_name"): string | null {
+    const row = this.ctx.storage.sql.exec("SELECT value FROM meta WHERE key = ?", key).toArray()[0];
     return row ? String(row.value) : null;
+  }
+
+  /** Slack alert for a new high clash (a no-op unless the org connected Slack). */
+  private alert(clash: Clash): Promise<boolean> {
+    const orgId = this.meta("org");
+    const repoId = this.meta("repo");
+    if (!orgId || !repoId) return Promise.resolve(false);
+    const link = `${this.env.APP_URL}/${this.meta("org_slug") ?? ""}/repos/${repoId}?clash=${clash.id}`;
+    const repo = { displayName: this.meta("repo_name") ?? "a repository" };
+    return notify(
+      this.env,
+      orgId,
+      "highClashes",
+      `clash:${repoId}:${clash.id}`,
+      clashMessage(clash, repo, link),
+    );
   }
 
   /** Replies, broadcasts, records history, and (after changes or on alarms) schedules the next alarm. */
@@ -298,7 +336,7 @@ export class RepoRoom extends DurableObject<AppEnv> {
       opened.push(...(m.delta.clashes ?? []));
       resolved.push(...(m.delta.resolvedClashes ?? []));
     }
-    const repoId = this.repoId();
+    const repoId = this.meta("repo");
     const next = this.room.nextAlarm();
     await Promise.all([
       repoId && (opened.length || resolved.length)
@@ -309,6 +347,7 @@ export class RepoRoom extends DurableObject<AppEnv> {
           ? this.ctx.storage.setAlarm(Date.parse(next))
           : this.ctx.storage.deleteAlarm()
         : undefined,
+      ...out.newHighClashes.map((clash) => this.alert(clash)),
     ]);
   }
 }

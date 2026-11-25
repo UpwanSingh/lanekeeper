@@ -11,6 +11,17 @@ export interface AppEnv extends Env {
   GITHUB_CLIENT_SECRET?: string;
   /** "1" enables POST /v1/auth/dev-login for local development and tests (localhost only). */
   DEV_LOGIN?: string;
+  /** Encrypts stored third-party secrets (Slack bot tokens): 32+ random characters. */
+  SECRETS_KEY?: string;
+  PADDLE_API_URL?: string;
+  PADDLE_API_KEY?: string;
+  PADDLE_WEBHOOK_SECRET?: string;
+  PADDLE_PRICE_TEAM_MONTH?: string;
+  PADDLE_PRICE_TEAM_YEAR?: string;
+  SLACK_CLIENT_ID?: string;
+  SLACK_CLIENT_SECRET?: string;
+  /** Slack Web API base (tests point it at a mock). */
+  SLACK_API_URL?: string;
 }
 
 export type Principal =

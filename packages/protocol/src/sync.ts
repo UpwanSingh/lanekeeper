@@ -149,6 +149,8 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
     intent: plainText(200).optional(),
   }),
   Msg.extend({ type: z.literal("ping") }),
+  /** Read-only observers (the dashboard): the room state, then every delta; no machine, no changes. */
+  Msg.extend({ type: z.literal("watch") }),
 ]);
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
 export type ClientMessageType = ClientMessage["type"];

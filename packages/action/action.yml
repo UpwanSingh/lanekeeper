@@ -39,8 +39,12 @@ inputs:
     description: Path to the Lanekeeper config file (default .lanekeeper/config.yml).
     required: false
   cloud-token:
-    description: Lanekeeper Team token to show results on the dashboard (team plan; ignored until v1).
+    description: Lanekeeper Team token (org-scoped, `ci` scope) to show results on the dashboard. The repository must be linked first.
     required: false
+  cloud-api-url:
+    description: Lanekeeper API base for the dashboard report.
+    required: false
+    default: https://api.lanekeeper.dev
 
 outputs:
   verdict:
