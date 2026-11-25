@@ -1,5 +1,5 @@
-import { createRequire } from "node:module";
 import { existsSync } from "node:fs";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { Language, Parser } from "web-tree-sitter";
 import type { LangId } from "../types.ts";
@@ -13,18 +13,78 @@ export interface LangSpec {
 }
 
 export const LANGS: Record<LangId, LangSpec> = {
-  ts: { id: "ts", tier: 1, extensions: [".ts", ".mts", ".cts"], grammar: { pkg: "tree-sitter-typescript", file: "tree-sitter-typescript.wasm" } },
-  tsx: { id: "tsx", tier: 1, extensions: [".tsx"], grammar: { pkg: "tree-sitter-typescript", file: "tree-sitter-tsx.wasm" } },
-  js: { id: "js", tier: 1, extensions: [".js", ".jsx", ".mjs", ".cjs"], grammar: { pkg: "tree-sitter-javascript", file: "tree-sitter-javascript.wasm" } },
-  py: { id: "py", tier: 1, extensions: [".py", ".pyi"], grammar: { pkg: "tree-sitter-python", file: "tree-sitter-python.wasm" } },
-  go: { id: "go", tier: 2, extensions: [".go"], grammar: { pkg: "tree-sitter-go", file: "tree-sitter-go.wasm" } },
-  rs: { id: "rs", tier: 2, extensions: [".rs"], grammar: { pkg: "tree-sitter-rust", file: "tree-sitter-rust.wasm" } },
-  java: { id: "java", tier: 2, extensions: [".java"], grammar: { pkg: "tree-sitter-java", file: "tree-sitter-java.wasm" } },
-  kt: { id: "kt", tier: 2, extensions: [".kt", ".kts"], grammar: { pkg: "@tree-sitter-grammars/tree-sitter-kotlin", file: "tree-sitter-kotlin.wasm" } },
-  swift: { id: "swift", tier: 2, extensions: [".swift"], grammar: { pkg: "tree-sitter-swift", file: "tree-sitter-swift.wasm" } },
-  rb: { id: "rb", tier: 2, extensions: [".rb"], grammar: { pkg: "tree-sitter-ruby", file: "tree-sitter-ruby.wasm" } },
-  cs: { id: "cs", tier: 2, extensions: [".cs"], grammar: { pkg: "tree-sitter-c-sharp", file: "tree-sitter-c_sharp.wasm" } },
-  php: { id: "php", tier: 2, extensions: [".php"], grammar: { pkg: "tree-sitter-php", file: "tree-sitter-php.wasm" } },
+  ts: {
+    id: "ts",
+    tier: 1,
+    extensions: [".ts", ".mts", ".cts"],
+    grammar: { pkg: "tree-sitter-typescript", file: "tree-sitter-typescript.wasm" },
+  },
+  tsx: {
+    id: "tsx",
+    tier: 1,
+    extensions: [".tsx"],
+    grammar: { pkg: "tree-sitter-typescript", file: "tree-sitter-tsx.wasm" },
+  },
+  js: {
+    id: "js",
+    tier: 1,
+    extensions: [".js", ".jsx", ".mjs", ".cjs"],
+    grammar: { pkg: "tree-sitter-javascript", file: "tree-sitter-javascript.wasm" },
+  },
+  py: {
+    id: "py",
+    tier: 1,
+    extensions: [".py", ".pyi"],
+    grammar: { pkg: "tree-sitter-python", file: "tree-sitter-python.wasm" },
+  },
+  go: {
+    id: "go",
+    tier: 2,
+    extensions: [".go"],
+    grammar: { pkg: "tree-sitter-go", file: "tree-sitter-go.wasm" },
+  },
+  rs: {
+    id: "rs",
+    tier: 2,
+    extensions: [".rs"],
+    grammar: { pkg: "tree-sitter-rust", file: "tree-sitter-rust.wasm" },
+  },
+  java: {
+    id: "java",
+    tier: 2,
+    extensions: [".java"],
+    grammar: { pkg: "tree-sitter-java", file: "tree-sitter-java.wasm" },
+  },
+  kt: {
+    id: "kt",
+    tier: 2,
+    extensions: [".kt", ".kts"],
+    grammar: { pkg: "@tree-sitter-grammars/tree-sitter-kotlin", file: "tree-sitter-kotlin.wasm" },
+  },
+  swift: {
+    id: "swift",
+    tier: 2,
+    extensions: [".swift"],
+    grammar: { pkg: "tree-sitter-swift", file: "tree-sitter-swift.wasm" },
+  },
+  rb: {
+    id: "rb",
+    tier: 2,
+    extensions: [".rb"],
+    grammar: { pkg: "tree-sitter-ruby", file: "tree-sitter-ruby.wasm" },
+  },
+  cs: {
+    id: "cs",
+    tier: 2,
+    extensions: [".cs"],
+    grammar: { pkg: "tree-sitter-c-sharp", file: "tree-sitter-c_sharp.wasm" },
+  },
+  php: {
+    id: "php",
+    tier: 2,
+    extensions: [".php"],
+    grammar: { pkg: "tree-sitter-php", file: "tree-sitter-php.wasm" },
+  },
 };
 
 const BY_EXT = new Map<string, LangId>();
@@ -39,14 +99,15 @@ export function langForPath(path: string): LangId | null {
 const require = createRequire(import.meta.url);
 
 /**
- * Locates a grammar wasm: first a `grammars/` directory shipped next to the bundle (published package and
- * compiled binary), then the grammar's npm package (development).
+ * Locates a grammar wasm: shipped next to the bundle or vendored in the package first, then the grammar's npm
+ * package (development).
  */
 export function grammarPath(spec: LangSpec): string | null {
-  const shipped = fileURLToPath(new URL(`../grammars/${spec.grammar.file}`, import.meta.url));
-  if (existsSync(shipped)) return shipped;
-  const local = fileURLToPath(new URL(`../../../grammars/${spec.grammar.file}`, import.meta.url));
-  if (existsSync(local)) return local;
+  // dist/grammars next to the bundle, then the package's own grammars/ (grammars npm doesn't ship, e.g. Swift).
+  for (const rel of [`./grammars/${spec.grammar.file}`, `../../../grammars/${spec.grammar.file}`]) {
+    const path = fileURLToPath(new URL(rel, import.meta.url));
+    if (existsSync(path)) return path;
+  }
   try {
     return require.resolve(`${spec.grammar.pkg}/${spec.grammar.file}`);
   } catch (err) {
@@ -62,11 +123,18 @@ const languages = new Map<LangId, Promise<Language | null>>();
 export function loadLanguage(id: LangId): Promise<Language | null> {
   let p = languages.get(id);
   if (!p) {
-    init ??= Parser.init();
+    if (!init) {
+      init = Parser.init();
+      init.catch(() => {
+        init = null;
+      });
+    }
     p = init.then(async () => {
       const path = grammarPath(LANGS[id]);
       return path ? Language.load(path) : null;
     });
+    // A failed load is not cached, so a transient error doesn't disable the language for the process.
+    p.catch(() => languages.delete(id));
     languages.set(id, p);
   }
   return p;

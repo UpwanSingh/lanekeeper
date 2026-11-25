@@ -1,14 +1,15 @@
 import { Parser } from "web-tree-sitter";
-import { extractTags } from "./lang/tags.ts";
 import { extractPython } from "./lang/python.ts";
 import { LANGS, langForPath, loadLanguage } from "./lang/registry.ts";
 import { extractTypeScript } from "./lang/typescript.ts";
 import { extractSpecial, isSpecialPath } from "./special.ts";
 import { emptyParsed, type LangId, type ParsedFile } from "./types.ts";
+import { reportParseError } from "./util.ts";
 
+export { LANGS, langForPath, loadLanguage } from "./lang/registry.ts";
 export * from "./special.ts";
 export * from "./types.ts";
-export { LANGS, langForPath, loadLanguage } from "./lang/registry.ts";
+export { setParseErrorHandler } from "./util.ts";
 
 export const MAX_FILE_BYTES = 1024 * 1024;
 
@@ -48,35 +49,55 @@ export function isAnalyzable(path: string): boolean {
   return !isSkippedPath(path) && (langForPath(path) !== null || isSpecialPath(path));
 }
 
-const parsers = new Map<LangId, Parser>();
+const parsers = new Map<LangId, Promise<Parser | null>>();
 
-async function parserFor(lang: LangId): Promise<Parser | null> {
-  const existing = parsers.get(lang);
-  if (existing) return existing;
-  const language = await loadLanguage(lang);
-  if (!language) return null;
-  const parser = new Parser();
-  parser.setLanguage(language);
-  parsers.set(lang, parser);
-  return parser;
+function parserFor(lang: LangId): Promise<Parser | null> {
+  let p = parsers.get(lang);
+  if (!p) {
+    // Cache the promise, not the parser, so concurrent first calls share one Parser instead of leaking extras.
+    p = loadLanguage(lang).then((language) => {
+      if (!language) return null;
+      const parser = new Parser();
+      parser.setLanguage(language);
+      return parser;
+    });
+    p.catch(() => parsers.delete(lang));
+    parsers.set(lang, p);
+  }
+  return p;
 }
 
 /**
- * Extracts symbols, references, imports, env reads and routes from one file. Returns an empty result for
- * files that are skipped, too large, binary, or in a language whose grammar is unavailable.
+ * Extracts symbols, references, imports, env reads and routes from one file. Never throws: files that are
+ * too large, binary, or fail to parse come back with `skipped` set so callers can ignore them, and source
+ * with syntax errors comes back `partial`.
  */
 export async function parseFile(path: string, content: string): Promise<ParsedFile> {
-  if (isSkippedPath(path) || content.length > MAX_FILE_BYTES || looksBinary(content)) {
-    return emptyParsed(path, "special", 0);
+  if (isSkippedPath(path)) return emptyParsed(path, "special", 0);
+  const special = isSpecialPath(path);
+  const tooBig = content.length > MAX_FILE_BYTES;
+  if (tooBig || looksBinary(content)) {
+    const out = emptyParsed(path, "special", 0);
+    out.skipped = tooBig ? "size" : "binary";
+    // Lockfiles can be large or binary (bun.lockb); their fact doesn't depend on the content.
+    if (special) out.facts.push(...extractSpecial(path, "").facts.filter((f) => f.kind === "lockfile"));
+    return out;
   }
   const lang = langForPath(path);
-  const out = lang ? await parseSource(path, lang, content) : emptyParsed(path, "special", 0);
-  if (isSpecialPath(path)) {
-    const special = extractSpecial(path, content);
-    out.facts.push(...special.facts);
-    out.routes.push(...special.routes);
+  try {
+    const out = lang ? await parseSource(path, lang, content) : emptyParsed(path, "special", 0);
+    if (special) {
+      const extracted = extractSpecial(path, content);
+      out.facts.push(...extracted.facts);
+      out.routes.push(...extracted.routes);
+    }
+    return out;
+  } catch (err) {
+    reportParseError(path, err);
+    const out = emptyParsed(path, lang ?? "special", lang ? LANGS[lang].tier : 0);
+    out.skipped = "error";
+    return out;
   }
-  return out;
 }
 
 async function parseSource(path: string, lang: LangId, content: string): Promise<ParsedFile> {
@@ -87,9 +108,14 @@ async function parseSource(path: string, lang: LangId, content: string): Promise
   const tree = parser.parse(content);
   if (!tree) return out;
   try {
+    if (tree.rootNode.hasError) out.partial = true;
     if (lang === "ts" || lang === "tsx" || lang === "js") extractTypeScript(tree.rootNode, out);
     else if (lang === "py") extractPython(tree.rootNode, out);
-    else await extractTags(tree.rootNode, out, lang);
+    else {
+      // Tier-2 extraction is loaded on first use so Tier-1-only repos never pay for it.
+      const { extractTags } = await import("./lang/tags.ts");
+      await extractTags(tree.rootNode, out, lang);
+    }
   } finally {
     tree.delete();
   }

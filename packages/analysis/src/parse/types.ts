@@ -1,4 +1,6 @@
-import type { SymbolDef } from "@lanekeeper/protocol";
+import type { Arity, SymbolDef } from "@lanekeeper/protocol";
+
+export type { Arity };
 
 export type LangId = "ts" | "tsx" | "js" | "py" | "go" | "rs" | "java" | "kt" | "swift" | "rb" | "cs" | "php";
 
@@ -16,6 +18,8 @@ export interface RawRef {
   enclosing: string | null;
   /** Number of arguments for calls and `new` expressions. */
   argCount?: number;
+  /** Written as a member access (`x.name(...)`) on a receiver that isn't a known import or class. */
+  member?: boolean;
 }
 
 export interface ImportBinding {
@@ -40,13 +44,6 @@ export interface RouteDecl {
   line: number;
 }
 
-/** Arity of a callable, used to tell compatible signature changes from breaking ones. */
-export interface Arity {
-  min: number;
-  /** null when variadic (rest/`*args`). */
-  max: number | null;
-}
-
 export interface ParsedSymbol extends SymbolDef {
   arity?: Arity;
 }
@@ -65,7 +62,13 @@ export type SpecialFact =
       seqType: "number" | "timestamp";
       tables: string[];
     }
-  | { kind: "dependency"; file: string; ecosystem: "npm" | "pypi" | "go" | "cargo"; name: string; version: string }
+  | {
+      kind: "dependency";
+      file: string;
+      ecosystem: "npm" | "pypi" | "go" | "cargo";
+      name: string;
+      version: string;
+    }
   | { kind: "lockfile"; file: string }
   | { kind: "env"; file: string; name: string; valueHash?: string };
 
@@ -79,6 +82,13 @@ export interface ParsedFile {
   envReads: { name: string; line: number }[];
   routes: RouteDecl[];
   facts: SpecialFact[];
+  /**
+   * The source has syntax errors, so declarations may be missing (swallowed by error nodes). Consumers must
+   * not report symbols absent from a partial parse as removed.
+   */
+  partial?: boolean;
+  /** Not analyzed at all (too large, binary, or extraction failed): consumers ignore this file entirely. */
+  skipped?: "size" | "binary" | "error";
 }
 
 export function emptyParsed(path: string, lang: ParsedFile["lang"], tier: ParsedFile["tier"]): ParsedFile {

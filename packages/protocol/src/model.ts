@@ -62,6 +62,13 @@ export const RangeSchema = z.object({ startLine: z.number().int(), endLine: z.nu
 
 const HashesSchema = z.object({ signatureHash: z.string(), bodyHash: z.string() });
 
+/** Accepted argument counts of a callable; `max: null` means variadic. */
+export const AritySchema = z.object({
+  min: z.number().int().min(0),
+  max: z.number().int().min(0).nullable(),
+});
+export type Arity = z.infer<typeof AritySchema>;
+
 export const SymbolDefSchema = HashesSchema.extend({
   id: z.string(),
   kind: SymbolKindSchema,
@@ -93,6 +100,9 @@ export const SymbolChangeSchema = z.object({
   exported: z.boolean(),
   before: HashesSchema.optional(),
   after: HashesSchema.optional(),
+  /** Arity before/after for callables, so rules can tell compatible signature changes from breaking ones. */
+  arityBefore: AritySchema.optional(),
+  arityAfter: AritySchema.optional(),
   /** Local only: the new signature text, used in agent-facing messages. Stripped before sync. */
   signatureText: z.string().optional(),
   /** Local only: line range of the symbol in the lane's current version. */
@@ -108,6 +118,10 @@ export const ReferenceAddedSchema = z.object({
   targetName: z.string(),
   resolved: z.string().optional(),
   confidence: z.number().min(0).max(1),
+  /** Argument count when the reference is a call or `new` expression without spreads. */
+  argCount: z.number().int().min(0).optional(),
+  /** How the name is used: call, new, type, jsx, decorator or identifier. */
+  usage: z.enum(["call", "new", "type", "jsx", "decorator", "identifier"]).optional(),
 });
 export type ReferenceAdded = z.infer<typeof ReferenceAddedSchema>;
 
@@ -134,6 +148,8 @@ export const SpecialChangeSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("migration"),
     file: z.string(),
+    /** Migrations directory; sequences only collide within one directory. Defaults to the file's directory. */
+    dir: z.string().optional(),
     /** Sequence number or timestamp parsed from the filename, as written (e.g. "0042", "20261125093000"). */
     seq: z.string(),
     seqType: z.enum(["number", "timestamp"]),
@@ -238,6 +254,8 @@ export const ClashSchema = z.object({
   lastSeenAt: z.string(),
   state: ClashStateSchema,
   locations: z.array(ClashLocationSchema).optional(),
+  /** Hash of the inputs that produced the clash; an acknowledgement lapses when it changes. */
+  fingerprint: z.string().optional(),
 });
 export type Clash = z.infer<typeof ClashSchema>;
 
