@@ -186,4 +186,34 @@ describe("Engine", () => {
     expect(types).toEqual(expect.arrayContaining(["claim.create", "edit.checked"]));
     expect(engine.store.verifyEvents().ok).toBe(true);
   });
+
+  it("says which lanes touch a file or one symbol in it, matching whole names only", async () => {
+    const { engine, moscow, berlin } = await setup();
+    berlin.write({
+      "src/report.ts": 'import { login } from "./auth";\n\nexport const r = () => login("a");\n',
+    });
+    await breakLogin(engine, moscow);
+    const file = `${berlin.dir}/src/auth.ts`;
+    const all = engine.touching({ cwd: berlin.dir, file });
+    expect(all.lanes.map((l) => l.label)).toEqual(["moscow"]);
+    expect(
+      engine.touching({ cwd: berlin.dir, file: `${berlin.dir}/src/report.ts`, symbol: "login" }).clashes,
+    ).toHaveLength(1);
+    // "log" is part of "login" but not a name of its own.
+    const partial = engine.touching({ cwd: berlin.dir, file: `${berlin.dir}/src/report.ts`, symbol: "log" });
+    expect(partial.clashes).toEqual([]);
+  });
+
+  it("leaves clashes for later when a prompt is recorded quietly", async () => {
+    const { engine, moscow, berlin } = await setup();
+    berlin.write({
+      "src/report.ts": 'import { login } from "./auth";\n\nexport const r = () => login("a");\n',
+    });
+    await breakLogin(engine, moscow);
+    engine.sessionStart({ cwd: berlin.dir, sessionId: "s", kind: "cursor" });
+    const quiet = engine.sessionIntent({ cwd: berlin.dir, sessionId: "s", intent: "x", quiet: true });
+    expect(quiet.clashes).toEqual([]);
+    const told = engine.sessionIntent({ cwd: berlin.dir, sessionId: "s", intent: "x" });
+    expect(told.clashes.map((c) => c.rule)).toContain("R2");
+  });
 });

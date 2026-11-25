@@ -7,6 +7,7 @@ import {
   type Clash,
   type ClashState,
   canonicalJson,
+  claimTargetText,
   type LaneStatus,
   sha256Hex,
 } from "@lanekeeper/protocol";
@@ -273,7 +274,7 @@ export class Store {
         c.laneId,
         c.sessionId ?? null,
         c.target.type,
-        c.target.type === "symbol" ? c.target.symbolId : c.target.glob,
+        claimTargetText(c.target),
         c.intent,
         c.mode,
         c.createdAt,

@@ -1,6 +1,7 @@
 // Text Lanekeeper puts in front of a coding agent. Agents read it literally, so: the problem first, then
 // where (lane, symbol, file:line), then exactly one instruction. Plain text — no emoji, no tables.
 import type { Claim, Clash } from "@lanekeeper/protocol";
+import { claimTargetText } from "@lanekeeper/protocol/ids";
 import { RULE_NAMES } from "@lanekeeper/protocol/names";
 
 export const BRIEF_LIMIT = 1500;
@@ -40,6 +41,21 @@ export interface BriefInput {
   claims: readonly Claim[];
 }
 
+const short = (text: string, n: number) => (text.length > n ? `${text.slice(0, n - 1)}…` : text);
+
+/** One lane as an agent sees it: who works there, on what, and how much has changed. */
+export function laneLine(l: BriefLane, you = false): string {
+  const who =
+    l.agents.map((a) => (a.intent ? `${a.kind} ("${short(a.intent, 80)}")` : a.kind)).join(", ") ||
+    "no agent";
+  return `- Lane ${l.label}${you ? " (you)" : ""}: ${who}; ${l.changedSymbols} changed symbols in ${l.changedFiles} files.`;
+}
+
+/** One claim as an agent sees it. */
+export function claimLine(c: Claim, labels: Readonly<Record<string, string>>): string {
+  return `- ${short(claimTargetText(c.target), 80)} (${c.mode}) by ${labels[c.laneId] ?? c.laneId}: "${short(c.intent, 80)}"`;
+}
+
 const RULES_FOR_AGENTS = [
   "1. Check before editing shared APIs (exported functions, types, routes): Lanekeeper warns when another lane depends on them.",
   '2. Claim before large refactors: run `lk claim <path-or-file#symbol> -m "what you are doing"`.',
@@ -52,7 +68,6 @@ const RULES_FOR_AGENTS = [
  */
 export function sessionBrief(input: BriefInput): string {
   const labels = Object.fromEntries(input.lanes.map((l) => [l.id, l.label]));
-  const short = (text: string, n: number) => (text.length > n ? `${text.slice(0, n - 1)}…` : text);
   const intro = ["Lanekeeper: other agents work on this repository in parallel lanes."];
   const tail = ["Working rules:", ...RULES_FOR_AGENTS];
   const others = input.lanes.filter(
@@ -92,20 +107,12 @@ export function sessionBrief(input: BriefInput): string {
     ? take([`Open clashes involving this lane (${mine.length}):`, ...firstClashes], () => "")
     : [];
   const laneLines = take(
-    others.map((l) => {
-      const who =
-        l.agents.map((a) => (a.intent ? `${a.kind} ("${short(a.intent, 80)}")` : a.kind)).join(", ") ||
-        "no agent";
-      return `- Lane ${l.label}: ${who}; ${l.changedSymbols} changed symbols in ${l.changedFiles} files.`;
-    }),
+    others.map((l) => laneLine(l)),
     (n) => `- … ${n} more lanes (run lk status)`,
     6,
   );
   const claims = input.claims.filter((c) => c.laneId !== input.laneId);
-  const claimItems = claims.map((c) => {
-    const target = c.target.type === "path" ? c.target.glob : c.target.symbolId;
-    return `- ${short(target, 80)} (${c.mode}) by ${labels[c.laneId] ?? c.laneId}: "${short(c.intent, 80)}"`;
-  });
+  const claimItems = claims.map((c) => claimLine(c, labels));
   const claimLines = claims.length
     ? take(
         ["Claimed by other lanes (avoid editing):", ...claimItems],

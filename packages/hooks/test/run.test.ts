@@ -282,3 +282,136 @@ describe("review regressions", () => {
     ]);
   });
 });
+
+describe("lanekeeper hook --agent cursor", () => {
+  async function cursorHook(event: string, payload: Record<string, unknown>) {
+    let out = "";
+    await runHook(["--agent", "cursor", event], {
+      stdin: async () => JSON.stringify(payload),
+      write: (s) => (out += s),
+      timeoutMs: 2000,
+      spawn: false,
+    });
+    return out ? (JSON.parse(out) as Record<string, unknown>) : null;
+  }
+  // Common fields from cursor.com/docs/agent/hooks; Cursor sends no `cwd` outside tool events.
+  const common = (root: string, event: string) => ({
+    conversation_id: "conv-1",
+    generation_id: "gen-1",
+    model: "default",
+    hook_event_name: event,
+    cursor_version: "2.1.0",
+    workspace_roots: [root],
+    user_email: null,
+    transcript_path: null,
+  });
+  const write = (root: string, content: string) => ({
+    tool_name: "Write",
+    tool_input: { file_path: join(root, "src/app.ts"), content },
+    tool_use_id: "t1",
+    cwd: root,
+  });
+
+  it("briefs the session as additional_context and registers a cursor agent", async () => {
+    const { berlin, repo } = await setup();
+    const r = await cursorHook("session-start", {
+      ...common(berlin.dir, "sessionStart"),
+      session_id: "s-1",
+      is_background_agent: false,
+      composer_mode: "agent",
+    });
+    expect(r?.additional_context).toContain("moscow");
+    const { callDaemon } = await import("@lanekeeper/daemon/client");
+    const s = (await callDaemon(repo.dir, "status", {})) as {
+      lanes: { label: string; agents: { kind: string }[] }[];
+    };
+    expect(s.lanes.find((l) => l.label === "berlin")?.agents).toEqual([
+      expect.objectContaining({ kind: "cursor" }),
+    ]);
+  });
+
+  it("allows edits in warn mode and denies clashing ones in block mode", async () => {
+    const clashing = `${APP}export const again = () => login("y");\n`;
+    const warn = await setup();
+    expect(
+      await cursorHook("pre-tool-use", {
+        ...common(warn.berlin.dir, "preToolUse"),
+        ...write(warn.berlin.dir, clashing),
+      }),
+    ).toEqual({
+      permission: "allow",
+    });
+    const block = await setup("mode: block\n");
+    const r = await cursorHook("pre-tool-use", {
+      ...common(block.berlin.dir, "preToolUse"),
+      ...write(block.berlin.dir, clashing),
+    });
+    expect(r?.permission).toBe("deny");
+    expect(r?.agent_message).toMatch(/R2 SIGNATURE_BREAK[\s\S]*block mode/);
+    expect(r?.user_message).toMatch(/Lanekeeper blocked/);
+  });
+
+  it("reports a new clash after the edit as additional_context", async () => {
+    const { berlin } = await setup();
+    const content = `${APP}export const again = () => login("y");\n`;
+    berlin.write({ "src/app.ts": content });
+    const r = await cursorHook("post-tool-use", {
+      ...common(berlin.dir, "postToolUse"),
+      ...write(berlin.dir, content),
+      tool_output: "{}",
+      duration: 5,
+    });
+    expect(r?.additional_context).toMatch(/created a clash[\s\S]*moscow/);
+  });
+
+  it("accepts the other path, content and edit field names and relative paths", async () => {
+    const { berlin } = await setup("mode: block\n");
+    const r = await cursorHook("pre-tool-use", {
+      ...common(berlin.dir, "preToolUse"),
+      tool_name: "Write",
+      cwd: berlin.dir,
+      tool_input: {
+        path: "src/app.ts",
+        old_string: 'return login("x");',
+        new_string: 'return login("x") && login("y");',
+      },
+    });
+    expect(r?.permission).toBe("deny");
+  });
+
+  it("never blocks when it can't help: other tools, unknown input, no daemon, prompts", async () => {
+    const { berlin } = await setup("mode: block\n");
+    const other = await cursorHook("pre-tool-use", {
+      ...common(berlin.dir, "preToolUse"),
+      tool_name: "Shell",
+      tool_input: { command: "ls" },
+    });
+    expect(other).toEqual({ permission: "allow" });
+    const unknown = await cursorHook("pre-tool-use", {
+      ...common(berlin.dir, "preToolUse"),
+      tool_name: "Write",
+      tool_input: { file: 1 },
+    });
+    expect(unknown).toEqual({ permission: "allow" });
+    const elsewhere = makeRepo({ "a.ts": "export const a = 1;\n" });
+    repos.push(elsewhere);
+    const noDaemon = await cursorHook("pre-tool-use", {
+      ...common(elsewhere.dir, "preToolUse"),
+      ...write(elsewhere.dir, "x"),
+    });
+    expect(noDaemon).toEqual({ permission: "allow" });
+    const prompt = await cursorHook("user-prompt-submit", {
+      ...common(berlin.dir, "beforeSubmitPrompt"),
+      prompt: "rename login",
+      attachments: [],
+    });
+    expect(prompt).toEqual({ continue: true });
+    let out = "";
+    await runHook(["--agent", "windsurf", "pre-tool-use"], {
+      stdin: async () => "{}",
+      write: (s) => (out += s),
+      spawn: false,
+    });
+    expect(out).toBe("");
+  });
+});

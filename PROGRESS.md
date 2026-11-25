@@ -13,7 +13,7 @@ Running log for the build. Read this first every session. Plan: `docs/plan/PLAN.
 | M4  | Store + daemon + CLI (v0.1)       | done        | store 8 tests; daemon 25 tests (engine on 3-worktree fixture, JSON-RPC over socket, watcher, single-instance lock, idle/close draining, auto-start incl. early-exit detection); CLI 8 e2e tests: `lk status` on a 3-worktree fixture shows the R2 clash, daemon auto-starts/stops, `kill -9` → next command restarts it; checkEdit over IPC p95 < 100 ms (in-process daemon) |
 | M5  | Bench suite                       | done        | 187 scenarios: 154 synthetic (R1–R9 × TS/TSX/JS/Py pos/neg/edge + controls) + 33 realistic from 7 MIT/Apache upstreams (bench/NOTICE). Gates passed: high P 100% R 100% (69 TP), warn P 98.1% R 96.4%. Realistic only: high 14/14 P/R 100%, warn P 90% R 81.8%. 3 realistic scenarios differ and stay as recorded misses (see Unverified). `pnpm bench` writes bench/REPORT.md |
 | M6  | Claude Code hooks + plugin        | done        | hook replay E2E (payloads recorded from a real Claude Code 2.1.308 session) 6/6; hook p95 57–62 ms (budget 100) on the built binary; real headless sessions: warn mode delivers context with the tool call (after the write), block mode denies before the write and Claude adapts; plugin + marketplace pass `claude plugin validate`, plugin installs from the local marketplace (isolated CLAUDE_CONFIG_DIR) |
-| M7  | MCP + other agents (v0.2)         | todo        |          |
+| M7  | MCP + other agents (v0.2)         | done        | MCP server (6 tools + status resource) driven end to end by the official SDK client over stdio (7 tests); `lk init`/`lk uninstall` with a per-worktree manifest written before every change: init→uninstall byte-identical incl. existing files, two worktrees, half-failed init on malformed configs (8 tests); Cursor hook adapter tested on the documented payloads with a real daemon and via the built binary; Codex via MCP + AGENTS.md. ADR 0008. Not verified in a real Cursor or Codex session |
 | M8  | GitHub Action (v0.3)              | todo        |          |
 | M9  | Website + docs                    | todo        |          |
 | M10 | Cloud core (v1 part 1)            | todo        |          |
@@ -30,6 +30,7 @@ Running log for the build. Read this first every session. Plan: `docs/plan/PLAN.
 
 ## Decisions
 
+- (D5) Agents without Claude Code hooks use MCP + instruction files; Cursor also gets hooks (`--agent cursor`), with explicit allow on preToolUse because Cursor treats a non-JSON reply as a block. Daemon IPC results are typed (`IpcResultOf`). ADR 0008.
 - (D4) Hooks: warn mode attaches clash context to the tool call; Claude sees it with the tool result (verified in a real session), so "warned before the broken call is written" holds only in block mode (deny + reason). Recommend `mode: block` for teams that want prevention, `warn` for awareness. Each clash reaches a session once (PreToolUse, PostToolUse, prompt). ADR 0007.
 
 - (D0) TypeScript 5.9.3 (plan pins 5.x); workspace packages export TS source, Node ≥ 23.6 runs it directly. ADR 0001.
@@ -50,6 +51,7 @@ Running log for the build. Read this first every session. Plan: `docs/plan/PLAN.
 
 - Synthetic bench scenarios were written by agents that could run the tool; their perfect score is weaker evidence than it looks. Realistic upstream-derived scenarios are the less biased check.
 - Realistic scenarios are not a blind holdout either. The first 21 (Python) initially scored high P 0.83 / R 0.63; the engine was then fixed for what they exposed: Python packages below the repo root, re-exported moves, and constructor keyword breaks. Of the 12 TS/JS ones, 8 passed on first run. Then CommonJS `require('./m').name` was added and one authoring error was corrected (zod-typescript-bump omitted the R4 conflict both same-line edits cause). Expectations were otherwise not changed to fit results.
+- Cursor: no real Cursor session was run (not installed). The Write tool's `tool_input` names and the effect of an explicit `{"permission":"allow"}` are assumptions (ADR 0008).
 - Recorded bench misses: committed `.env` is deliberately not an env source (value hashes of real secrets would sync); R6 can't tell an added optional field from a breaking shape change (hono headers-neg FP); a class whose constructor break is reported as R2 doesn't also get R6 (typer).
 - Plugin install was verified with `claude plugin marketplace add/install` under a temporary CLAUDE_CONFIG_DIR, not in the user's own Claude Code configuration (deliberately not modified).
 
@@ -62,6 +64,7 @@ Running log for the build. Read this first every session. Plan: `docs/plan/PLAN.
 - Parser cleanup (simplify findings left for later, behaviour-neutral): share one `makeSymbol`, one cursor walk with enclosing/shadow stacks, and one `refFrom` helper across typescript.ts / python.ts / tags.ts.
 - Tier 2: no arity for callables; Ruby paren-less calls not detected; Kotlin one-line nested classes lost; overload additions in Java/C# show as signature changes (capped at warn).
 
+- Codex hook adapter (M7 follow-up): Codex documents PreToolUse/PostToolUse hooks; needs the generated payload schema and an `apply_patch` parser. ADR 0008.
 - R6 precision: mark additive shape changes (new optional fields only) so they don't warn (hono-httpexception-headers-neg).
 
 - `catFileBatch` could fold into `runGit` once `runGit` supports stdin input and Buffer output (simplify finding, deferred).

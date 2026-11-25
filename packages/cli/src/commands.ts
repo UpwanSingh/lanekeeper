@@ -1,26 +1,27 @@
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
-import { gitCommonDir, gitVersion, langForPath, MIN_GIT_VERSION, repoRoot } from "@lanekeeper/analysis";
+import {
+  gitCommonDir,
+  gitVersion,
+  MIN_GIT_VERSION,
+  parseClaimTarget,
+  repoLocation,
+  repoRoot,
+} from "@lanekeeper/analysis";
 import {
   callDaemon,
   DaemonUnavailable,
   daemonPaths,
+  type IpcResultOf,
   rotatingLog,
   type StatusResult,
   spawnDaemonProcess,
   startDaemon,
 } from "@lanekeeper/daemon";
-import {
-  type Claim,
-  type Clash,
-  type IpcMethod,
-  type IpcParamsOf,
-  type MergePlan,
-  parseDuration,
-  symbolIdOf,
-} from "@lanekeeper/protocol";
+import { claimTargetText, type IpcMethod, type IpcParamsOf, parseDuration } from "@lanekeeper/protocol";
 import { ago, c, clashLine, print, printJson, ruleLabel, severityLabel, table, until } from "./output.ts";
+import { initRepo, uninstallRepo } from "./setup.ts";
 
 export const VERSION = "0.1.0";
 
@@ -53,7 +54,7 @@ export const EXIT = { ok: 0, clashes: 1, error: 2 } as const;
 
 const JSON_OPTION: OptionDef = { name: "json", type: "boolean", description: "Print machine-readable JSON." };
 
-async function rpc<M extends IpcMethod>(ctx: Ctx, method: M, params: IpcParamsOf<M>): Promise<unknown> {
+function rpc<M extends IpcMethod>(ctx: Ctx, method: M, params: IpcParamsOf<M>): Promise<IpcResultOf<M>> {
   // Generous deadline: the first call in a large repository waits for the initial index.
   return callDaemon(ctx.cwd, method, params, { timeoutMs: 120_000, spawn: spawnDaemonProcess });
 }
@@ -106,7 +107,7 @@ function renderStatus(s: StatusResult): string {
         ["lane", "target", "mode", "intent", "expires", "id"],
         s.claims.map((cl) => [
           label(cl.laneId),
-          claimTarget(cl),
+          claimTargetText(cl.target),
           cl.mode,
           `"${cl.intent}"`,
           `in ${until(cl.expiresAt)}`,
@@ -116,10 +117,6 @@ function renderStatus(s: StatusResult): string {
     );
   }
   return out.join("\n");
-}
-
-function claimTarget(claim: Claim): string {
-  return claim.target.type === "symbol" ? claim.target.symbolId : claim.target.glob;
 }
 
 const status: CommandDef = {
@@ -137,7 +134,7 @@ const status: CommandDef = {
     },
   ],
   async run(ctx) {
-    const once = async () => (await rpc(ctx, "status", { cwd: ctx.cwd })) as StatusResult;
+    const once = () => rpc(ctx, "status", { cwd: ctx.cwd });
     if (ctx.json) {
       printJson(await once());
       return EXIT.ok;
@@ -162,7 +159,7 @@ const check: CommandDef = {
   group: "Lanes and clashes",
   options: [JSON_OPTION],
   async run(ctx) {
-    const s = (await rpc(ctx, "status", { cwd: ctx.cwd, refresh: true })) as StatusResult;
+    const s = await rpc(ctx, "status", { cwd: ctx.cwd, refresh: true });
     // Clash files are relative to the worktree root; the argument is relative to where lk runs.
     const arg = ctx.positionals[0];
     const filter = arg
@@ -181,17 +178,6 @@ const check: CommandDef = {
     return relevant.some((x) => x.severity === "high") ? EXIT.clashes : EXIT.ok;
   },
 };
-
-/** `file#name` and `lang:file#name` are symbols; anything else is a path glob. */
-export function parseClaimTarget(raw: string): Claim["target"] {
-  if (/^[a-z]+:.+#.+/.test(raw)) return { type: "symbol", symbolId: raw };
-  const hash = raw.indexOf("#");
-  if (hash > 0) {
-    const file = raw.slice(0, hash);
-    return { type: "symbol", symbolId: symbolIdOf(langForPath(file) ?? "txt", file, raw.slice(hash + 1)) };
-  }
-  return { type: "path", glob: raw };
-}
 
 const claim: CommandDef = {
   name: "claim",
@@ -229,13 +215,13 @@ const claim: CommandDef = {
       typeof ctx.values.ttl === "string"
         ? Math.max(1, Math.round(parseDuration(ctx.values.ttl) / 60_000))
         : undefined;
-    const result = (await rpc(ctx, "claim", {
+    const result = await rpc(ctx, "claim", {
       cwd: ctx.cwd,
       target: parseClaimTarget(raw),
       intent,
       mode: ctx.values.exclusive ? "exclusive" : "soft",
       ...(ttl ? { ttlMinutes: ttl } : {}),
-    })) as { ok: true; claim: Claim } | { ok: false; conflict: { claim: Claim; laneLabel: string } };
+    });
     if (ctx.json) printJson(result);
     else if (result.ok)
       print(
@@ -244,7 +230,7 @@ const claim: CommandDef = {
     else
       print(
         c.red(
-          `Refused: lane ${result.conflict.laneLabel} holds ${claimTarget(result.conflict.claim)} exclusively for "${result.conflict.claim.intent}".`,
+          `Refused: lane ${result.conflict.laneLabel} holds ${claimTargetText(result.conflict.claim.target)} exclusively for "${result.conflict.claim.intent}".`,
         ),
       );
     return result.ok ? EXIT.ok : EXIT.clashes;
@@ -263,9 +249,7 @@ const release: CommandDef = {
       process.stderr.write(`usage: ${release.usage}\n`);
       return EXIT.error;
     }
-    const r = (await rpc(ctx, "release", { cwd: ctx.cwd, ...(claimId ? { claimId } : { all: true }) })) as {
-      released: number;
-    };
+    const r = await rpc(ctx, "release", { cwd: ctx.cwd, ...(claimId ? { claimId } : { all: true }) });
     print(`Released ${plural(r.released, "claim")}.`);
     return EXIT.ok;
   },
@@ -281,7 +265,7 @@ const clashes: CommandDef = {
     JSON_OPTION,
   ],
   async run(ctx) {
-    const list = (await rpc(ctx, "clashes", { all: ctx.values.all === true })) as Clash[];
+    const { clashes: list } = await rpc(ctx, "clashes", { all: ctx.values.all === true });
     if (ctx.json) printJson(list);
     else if (list.length === 0) print(c.green("No open clashes."));
     else
@@ -303,7 +287,7 @@ function stateCommand(name: "ack" | "suppress", summary: string): CommandDef {
         process.stderr.write(`usage: lk ${name} <clashId>\n`);
         return EXIT.error;
       }
-      const r = (await rpc(ctx, name, { clashId: id })) as { ok: boolean };
+      const r = await rpc(ctx, name, { clashId: id });
       if (!r.ok) {
         process.stderr.write(`No clash matches "${id}" (use an id or a unique prefix from lk clashes).\n`);
         return EXIT.error;
@@ -325,7 +309,7 @@ const plan: CommandDef = {
   group: "Lanes and clashes",
   options: [JSON_OPTION],
   async run(ctx) {
-    const p = (await rpc(ctx, "mergePlan", {})) as MergePlan & { labels: Record<string, string> };
+    const p = await rpc(ctx, "mergePlan", {});
     if (ctx.json) {
       printJson(p);
       return EXIT.ok;
@@ -354,9 +338,7 @@ const explain: CommandDef = {
   options: [JSON_OPTION],
   async run(ctx) {
     const id = ctx.positionals[0] ?? "";
-    const clash = id
-      ? ((await rpc(ctx, "explain", { clashId: id })) as (Clash & { laneLabels: string[] }) | null)
-      : null;
+    const clash = id ? await rpc(ctx, "explain", { clashId: id }) : null;
     if (!clash) {
       process.stderr.write(`No single clash matches "${id}".\n`);
       return EXIT.error;
@@ -424,7 +406,7 @@ const daemonStart: CommandDef = {
   summary: "Start the daemon for this repository in the background.",
   group: "Daemon",
   async run(ctx) {
-    const r = (await rpc(ctx, "ping", {})) as { pid: number };
+    const r = await rpc(ctx, "ping", {});
     print(`Daemon running (pid ${r.pid}).`);
     return EXIT.ok;
   },
@@ -458,7 +440,7 @@ const daemonStatus: CommandDef = {
   async run(ctx) {
     const { socket } = await repoPaths(ctx.cwd);
     try {
-      const r = (await callDaemon(ctx.cwd, "ping", {}, { timeoutMs: 1000 })) as { pid: number };
+      const r = await callDaemon(ctx.cwd, "ping", {}, { timeoutMs: 1000 });
       print(`Daemon running, pid ${r.pid}, socket ${socket}`);
     } catch (err) {
       if (!(err instanceof DaemonUnavailable)) throw err;
@@ -543,7 +525,7 @@ const doctor: CommandDef = {
     }
     if (paths) {
       try {
-        const s = (await rpc(ctx, "status", {})) as StatusResult;
+        const s = await rpc(ctx, "status", {});
         add("daemon", true, `${s.lanes.length} lanes, base ${s.base}`);
         add("config", !s.configError, s.configError ?? ".lanekeeper/config.yml valid (or defaults)");
       } catch (err) {
@@ -619,6 +601,82 @@ const TEAM =
   "Cross-machine sync is part of Lanekeeper Team (coming in v1). Everything local works without an account.";
 const ENTERPRISE = "This is part of Lanekeeper Enterprise (coming in v2).";
 
+const init: CommandDef = {
+  name: "init",
+  usage: "lk init [--yes] [--plugin] [--ci] [--json]",
+  summary:
+    "Set up this repository: config, Claude Code hooks, MCP for Claude/Cursor/Codex, agent instructions. Safe to re-run.",
+  group: "Setup",
+  options: [
+    {
+      name: "yes",
+      short: "y",
+      type: "boolean",
+      description: "Don't ask; apply everything (init never overwrites your content).",
+    },
+    {
+      name: "plugin",
+      type: "boolean",
+      description: "Use the Claude Code plugin instead of project hooks and the CLAUDE.md section.",
+    },
+    {
+      name: "ci",
+      type: "boolean",
+      description: "Also add .github/workflows/lanekeeper.yml (the Lanekeeper GitHub Action).",
+    },
+    JSON_OPTION,
+  ],
+  async run(ctx) {
+    const { root, commonDir } = await repoLocation(ctx.cwd);
+    const report = initRepo(root, commonDir, {
+      plugin: ctx.values.plugin === true,
+      ci: ctx.values.ci === true,
+    });
+    if (ctx.json) {
+      printJson(report);
+      return EXIT.ok;
+    }
+    for (const r of report) print(`  ${r.action.padEnd(9)} ${r.path}${r.note ? c.dim(` (${r.note})`) : ""}`);
+    if (ctx.values.plugin)
+      print(
+        "\nClaude Code: install the plugin in a session:\n  /plugin marketplace add UpwanSingh/lanekeeper\n  /plugin install lanekeeper@lanekeeper",
+      );
+    print(
+      '\nCodex reads AGENTS.md. For its MCP server, add to ~/.codex/config.toml:\n  [mcp_servers.lanekeeper]\n  command = "lanekeeper"\n  args = ["mcp"]',
+    );
+    print("\nNext: lk status");
+    return EXIT.ok;
+  },
+};
+
+const uninstall: CommandDef = {
+  name: "uninstall",
+  usage: "lk uninstall [--json]",
+  summary: "Remove everything lk init added and restore the files it changed, byte for byte.",
+  group: "Setup",
+  options: [JSON_OPTION],
+  async run(ctx) {
+    const { root, commonDir } = await repoLocation(ctx.cwd);
+    const report = uninstallRepo(root, commonDir);
+    if (ctx.json) printJson(report);
+    else if (report.length === 0) print("Nothing to remove.");
+    else for (const r of report) print(`  ${r.action.padEnd(9)} ${r.path}`);
+    return EXIT.ok;
+  },
+};
+
+const mcp: CommandDef = {
+  name: "mcp",
+  usage: "lk mcp",
+  summary: "Run the Lanekeeper MCP server on stdio (for Cursor, Codex and other MCP clients).",
+  group: "Setup",
+  async run(ctx) {
+    const { runMcpServer } = await import("@lanekeeper/mcp");
+    await runMcpServer({ cwd: ctx.cwd, version: VERSION });
+    return EXIT.ok;
+  },
+};
+
 export const COMMANDS: CommandDef[] = [
   status,
   check,
@@ -631,20 +689,9 @@ export const COMMANDS: CommandDef[] = [
   explain,
   doctor,
   telemetry,
-  stub(
-    "init",
-    "lk init [--yes]",
-    "Set up Lanekeeper in this repository (config, Claude Code hooks, MCP, agent instructions).",
-    "Setup",
-    "lk init arrives in v0.2 (hooks, MCP and agent instructions).",
-  ),
-  stub(
-    "uninstall",
-    "lk uninstall",
-    "Remove everything lk init added.",
-    "Setup",
-    "lk uninstall arrives in v0.2 together with lk init.",
-  ),
+  mcp,
+  init,
+  uninstall,
   daemonStart,
   daemonStop,
   daemonStatus,

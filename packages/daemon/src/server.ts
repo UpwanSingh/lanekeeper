@@ -22,7 +22,7 @@ import {
   RpcRequestSchema,
   type RpcResponse,
 } from "@lanekeeper/protocol";
-import { Engine } from "./engine.ts";
+import { Engine, type LaneLabels, type StatusResult } from "./engine.ts";
 import { rotatingLog } from "./log.ts";
 import { type DaemonPaths, daemonPaths } from "./paths.ts";
 
@@ -84,6 +84,7 @@ const NEEDS_ANALYSIS = new Set<IpcMethod>([
   "recordEdit",
   "clashes",
   "explain",
+  "touching",
   "mergePlan",
 ]);
 
@@ -96,6 +97,35 @@ class RpcFailure extends Error {
 }
 
 /** Starts the per-repository daemon in this process. Rejects if one is already serving the repository. */
+
+type Result<K extends keyof Engine> = Engine[K] extends (...args: never[]) => infer R ? Awaited<R> : never;
+
+/** What each daemon method returns; the handler map below must produce exactly these. */
+export interface IpcResults {
+  ping: { pong: true; pid: number; repoRoot: string };
+  status: StatusResult;
+  checkEdit: Result<"checkEdit">;
+  recordEdit: Result<"recordEdit">;
+  /** The session, and the status a new session is briefed with (one round trip for the hook). */
+  sessionStart: { session: Result<"sessionStart">; status: StatusResult };
+  sessionEnd: { ok: true };
+  sessionIntent: Result<"sessionIntent">;
+  claim: Result<"claim">;
+  release: { released: number };
+  listClaims: Result<"listClaims">;
+  clashes: { clashes: Result<"clashes">; labels: LaneLabels };
+  ack: { ok: boolean };
+  explain: Result<"explain">;
+  touching: Result<"touching">;
+  suppress: { ok: boolean };
+  mergePlan: Result<"mergePlan">;
+  reindex: { ok: true };
+  syncStatus: { enabled: false; message: string };
+  usage: { rows: never[]; message: string };
+  shutdown: { ok: true };
+}
+export type IpcResultOf<M extends IpcMethod> = IpcResults[M];
+
 export async function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   const commonDir = await gitCommonDir(opts.repoRoot);
   const paths = daemonPaths(commonDir);
@@ -177,8 +207,8 @@ export async function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   syncWatchers();
 
   // ---- RPC
-  const handlers: { [M in IpcMethod]: (params: never) => unknown } = {
-    ping: () => ({ pong: true, pid: process.pid, repoRoot: opts.repoRoot }),
+  const handlers: { [M in IpcMethod]: (params: never) => IpcResults[M] | Promise<IpcResults[M]> } = {
+    ping: () => ({ pong: true as const, pid: process.pid, repoRoot: opts.repoRoot }),
     status: async (p: { cwd?: string; refresh?: boolean }) => {
       if (p?.refresh) await engine.refresh();
       return engine.status(p?.cwd);
@@ -189,30 +219,38 @@ export async function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     recordEdit: async (p: Parameters<Engine["recordEdit"]>[0]) => {
       return engine.recordEdit(p);
     },
-    sessionStart: (p: Parameters<Engine["sessionStart"]>[0]) => engine.sessionStart(p),
+    sessionStart: (p: Parameters<Engine["sessionStart"]>[0]) => ({
+      session: engine.sessionStart(p),
+      status: engine.status(p.cwd),
+    }),
     sessionEnd: (p: Parameters<Engine["sessionEnd"]>[0]) => {
       engine.sessionEnd(p);
-      return { ok: true };
+      return { ok: true as const };
     },
     sessionIntent: (p: Parameters<Engine["sessionIntent"]>[0]) => engine.sessionIntent(p),
     claim: (p: Parameters<Engine["claim"]>[0]) => engine.claim(p),
     release: (p: Parameters<Engine["release"]>[0]) => ({ released: engine.release(p) }),
     listClaims: () => engine.listClaims(),
-    clashes: async (p: Parameters<Engine["clashes"]>[0]) => {
-      return engine.clashes(p);
+    clashes: async (p: Parameters<Engine["clashes"]>[0] & { refresh?: boolean }) => {
+      if (p.refresh) await engine.refresh();
+      return { clashes: engine.clashes(p), labels: engine.labels() };
     },
     ack: (p: { clashId: string }) => ({ ok: engine.ack(p.clashId) }),
     explain: (p: { clashId: string }) => engine.explain(p.clashId),
+    touching: (p: Parameters<Engine["touching"]>[0]) => engine.touching(p),
     suppress: (p: { clashId: string }) => ({ ok: engine.suppress(p.clashId) }),
     mergePlan: async () => {
       return engine.mergePlan();
     },
-    reindex: () => engine.reindex().then(() => ({ ok: true })),
-    syncStatus: () => ({ enabled: false, message: "Team sync is part of Lanekeeper Team (coming in v1)." }),
+    reindex: () => engine.reindex().then(() => ({ ok: true as const })),
+    syncStatus: () => ({
+      enabled: false as const,
+      message: "Team sync is part of Lanekeeper Team (coming in v1).",
+    }),
     usage: () => ({ rows: [], message: "Cost tracking is part of Lanekeeper Enterprise (coming in v2)." }),
     shutdown: () => {
       setImmediate(() => void close());
-      return { ok: true };
+      return { ok: true as const };
     },
   };
 

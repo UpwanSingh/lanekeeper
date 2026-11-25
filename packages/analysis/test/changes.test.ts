@@ -335,14 +335,19 @@ describe("caching and projection", () => {
       file: "src/big.ts",
       edits: [{ oldString: "a * 7;", newString: "a * 8;" }],
     });
-    const start = performance.now();
-    const projected = await projectEdit(changeSet, wt.dir, ctx, {
-      file: "src/big.ts",
-      edits: [{ oldString: "a * 3;", newString: "a * 4;" }],
-    });
-    const ms = performance.now() - start;
+    // Median of five: the unit suite runs files in parallel, so one sample can catch a scheduling stall.
+    const times: number[] = [];
+    let projected = changeSet;
+    for (let i = 0; i < 5; i++) {
+      const start = performance.now();
+      projected = await projectEdit(changeSet, wt.dir, ctx, {
+        file: "src/big.ts",
+        edits: [{ oldString: "a * 3;", newString: `a * ${4 + i};` }],
+      });
+      times.push(performance.now() - start);
+    }
     expect(change(projected, "ts:src/big.ts#f3")?.changeType).toBe("body_changed");
-    expect(ms).toBeLessThan(50);
+    expect(times.sort((a, b) => a - b)[2]).toBeLessThan(50);
   });
 });
 

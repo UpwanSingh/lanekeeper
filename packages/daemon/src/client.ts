@@ -6,6 +6,7 @@ import { repoLocation } from "@lanekeeper/analysis/git";
 import type { IpcMethod, IpcParamsOf } from "@lanekeeper/protocol";
 import { JSONRPC_VERSION, type RpcResponse } from "@lanekeeper/protocol/rpc";
 import { daemonPaths } from "./paths.ts";
+import type { IpcResultOf } from "./server.ts";
 
 /** No daemon answered in time (not running, starting, or hung). Callers on hot paths treat this as "no opinion". */
 export class DaemonUnavailable extends Error {
@@ -135,7 +136,7 @@ export async function callDaemon<M extends IpcMethod>(
   method: M,
   params: IpcParamsOf<M>,
   opts: CallOptions = {},
-): Promise<unknown> {
+): Promise<IpcResultOf<M>> {
   const deadline = Date.now() + (opts.timeoutMs ?? 10_000);
   let commonDir: string;
   let root: string;
@@ -149,7 +150,7 @@ export async function callDaemon<M extends IpcMethod>(
   let exited: string | null = null;
   for (;;) {
     try {
-      return await once(socket, method, params, deadline);
+      return (await once(socket, method, params, deadline)) as IpcResultOf<M>;
     } catch (err) {
       if (!(err instanceof DaemonUnavailable) || !opts.spawn || Date.now() >= deadline) throw err;
       if (exited) throw new DaemonUnavailable(`${exited}; see lk daemon logs`);

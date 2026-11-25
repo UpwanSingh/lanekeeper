@@ -1,0 +1,255 @@
+// Lanekeeper over MCP (stdio) for agents without Claude Code hooks: Cursor, Codex, and anything else that speaks
+// MCP. Every tool is a thin call into the per-repo daemon; failures come back as tool errors, never crashes.
+import { dirname, isAbsolute, resolve } from "node:path";
+import { parseClaimTarget } from "@lanekeeper/analysis";
+import type { StatusResult } from "@lanekeeper/daemon";
+import { callDaemon, spawnDaemonProcess } from "@lanekeeper/daemon/client";
+import { claimLine, clashMessages, laneLine } from "@lanekeeper/hooks/messages";
+import { claimTargetText, type IpcMethod, type IpcParamsOf } from "@lanekeeper/protocol";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { z } from "zod";
+
+export interface McpOptions {
+  /** Directory the agent works in (its worktree); relative file arguments resolve against it. */
+  cwd: string;
+  version: string;
+}
+
+type Result = {
+  content: { type: "text"; text: string }[];
+  structuredContent?: Record<string, unknown>;
+  isError?: boolean;
+};
+
+const ok = (text: string, structured?: object): Result => ({
+  content: [{ type: "text", text }],
+  ...(structured ? { structuredContent: structured as Record<string, unknown> } : {}),
+});
+const fail = (text: string): Result => ({ content: [{ type: "text", text }], isError: true });
+const unavailable = (err: unknown) =>
+  `Lanekeeper is unavailable: ${err instanceof Error ? err.message : String(err)}`;
+
+export function statusText(s: StatusResult): string {
+  const labels = Object.fromEntries(s.lanes.map((l) => [l.id, l.label]));
+  const open = s.clashes.filter((c) => c.state === "open");
+  return [
+    `Lanekeeper: ${s.lanes.length} lanes on base ${s.base}, mode ${s.mode}.`,
+    ...s.lanes.map((l) => laneLine(l, l.id === s.laneId)),
+    open.length
+      ? `Open clashes: ${open.length} (${open.filter((c) => c.severity === "high").length} high). Use lanekeeper_clashes for details.`
+      : "No open clashes.",
+    ...(s.claims.length ? ["Claims:", ...s.claims.map((c) => claimLine(c, labels))] : []),
+  ].join("\n");
+}
+
+export function createServer(opts: McpOptions): McpServer {
+  const server = new McpServer({ name: "lanekeeper", version: opts.version });
+  const abs = (file: string) => (isAbsolute(file) ? file : resolve(opts.cwd, file));
+  const call = <M extends IpcMethod>(method: M, params: IpcParamsOf<M>, cwd = opts.cwd) =>
+    callDaemon(cwd, method, params, { timeoutMs: 60_000, spawn: spawnDaemonProcess });
+  /** Runs a tool body; failures (daemon down, not a repository) come back as tool errors. */
+  const safe = async (fn: () => Promise<Result>): Promise<Result> => {
+    try {
+      return await fn();
+    } catch (err) {
+      return fail(unavailable(err));
+    }
+  };
+
+  server.registerTool(
+    "lanekeeper_status",
+    {
+      title: "Lanekeeper status",
+      description:
+        "Lanes (parallel worktrees) of this repository, the agents in them and what they are doing, open clashes, and active claims. Call at the start of a task.",
+      inputSchema: {},
+    },
+    () =>
+      safe(async () => {
+        const s = await call("status", { cwd: opts.cwd });
+        return ok(statusText(s), { laneId: s.laneId, lanes: s.lanes, clashes: s.clashes, claims: s.claims });
+      }),
+  );
+
+  server.registerTool(
+    "lanekeeper_check_change",
+    {
+      title: "Check a change against other lanes",
+      description:
+        "Call before editing exported functions, types, routes, migrations or dependencies. With newContent (the full new file), reports the clashes that change would create. Without it, reports what other lanes are doing to the file (or one symbol in it).",
+      inputSchema: {
+        file: z.string().min(1).describe("Path of the file, absolute or relative to the working directory"),
+        symbol: z.string().optional().describe("A function, class or type name in the file to focus on"),
+        newContent: z.string().optional().describe("The complete proposed content of the file"),
+      },
+    },
+    ({ file, symbol, newContent }) =>
+      safe(async () => {
+        const path = abs(file);
+        if (newContent !== undefined) {
+          const r = await call(
+            "checkEdit",
+            { cwd: dirname(path), edit: { file: path, content: newContent } },
+            dirname(path),
+          );
+          const structured = { decision: r.decision.kind, introduced: r.introduced, clashes: r.clashes };
+          if (r.introduced.length === 0)
+            return ok("No clash: this change doesn't conflict with any other lane.", structured);
+          const verdict =
+            r.decision.kind === "deny"
+              ? "Blocked (this repository runs Lanekeeper in block mode)."
+              : "This change would create a clash:";
+          return ok(`${verdict}\n\n${clashMessages(r.introduced, r.labels)}`, structured);
+        }
+        const t = await call(
+          "touching",
+          { cwd: dirname(path), file: path, ...(symbol ? { symbol } : {}) },
+          dirname(path),
+        );
+        if (t.lanes.length === 0 && t.clashes.length === 0)
+          return ok(`No other lane is changing ${file}${symbol ? ` (${symbol})` : ""}.`, t);
+        const lines = t.lanes.map((l) => {
+          const what = l.symbols.length
+            ? l.symbols.map((s) => `${s.symbolId} (${s.changeType.replace("_", " ")})`).join(", ")
+            : `the file (${l.fileStatus})`;
+          return `- Lane ${l.label} changes ${what}`;
+        });
+        return ok(
+          [
+            `Other lanes working on ${file}${symbol ? ` (${symbol})` : ""}:`,
+            ...lines,
+            ...(t.clashes.length ? ["", clashMessages(t.clashes, t.labels)] : []),
+          ].join("\n"),
+          t,
+        );
+      }),
+  );
+
+  server.registerTool(
+    "lanekeeper_claim",
+    {
+      title: "Claim code for this lane",
+      description:
+        "Reserve code before a large refactor so other agents steer around it. Target is a path glob (src/auth/**) or a symbol (src/auth.ts#login).",
+      inputSchema: {
+        target: z.string().min(1),
+        intent: z.string().min(1).max(500).describe("What you are doing, shown to other agents"),
+        exclusive: z
+          .boolean()
+          .optional()
+          .describe("Refuse overlapping exclusive claims; other lanes' edits become high-severity clashes"),
+        ttlMinutes: z.number().int().min(1).max(1440).optional(),
+      },
+    },
+    (a) =>
+      safe(async () => {
+        const r = await call("claim", {
+          cwd: opts.cwd,
+          target: parseClaimTarget(a.target),
+          intent: a.intent,
+          mode: a.exclusive ? "exclusive" : "soft",
+          ...(a.ttlMinutes ? { ttlMinutes: a.ttlMinutes } : {}),
+        });
+        if (!r.ok)
+          return fail(
+            `Refused: lane ${r.conflict.laneLabel} holds ${claimTargetText(r.conflict.claim.target)} exclusively for "${r.conflict.claim.intent}". Work elsewhere or ask the user.`,
+          );
+        return ok(`Claimed ${a.target} (${r.claim.mode}, id ${r.claim.id}) until ${r.claim.expiresAt}.`, {
+          claim: r.claim,
+        });
+      }),
+  );
+
+  server.registerTool(
+    "lanekeeper_release",
+    {
+      title: "Release claims",
+      description: "Release one claim by id, or every claim of this lane when no id is given.",
+      inputSchema: { claimId: z.string().optional() },
+    },
+    ({ claimId }) =>
+      safe(async () => {
+        const r = await call("release", { cwd: opts.cwd, ...(claimId ? { claimId } : { all: true }) });
+        return ok(`Released ${r.released} claim${r.released === 1 ? "" : "s"}.`, r);
+      }),
+  );
+
+  server.registerTool(
+    "lanekeeper_clashes",
+    {
+      title: "Clashes involving this lane",
+      description: "Open clashes between this lane and others, each with what to do about it.",
+      inputSchema: {
+        severity: z.enum(["info", "warn", "high"]).optional().describe("Minimum severity"),
+        refresh: z.boolean().optional().describe("Re-analyze every lane first"),
+      },
+    },
+    ({ severity, refresh }) =>
+      safe(async () => {
+        const r = await call("clashes", {
+          cwd: opts.cwd,
+          ...(severity ? { severity } : {}),
+          ...(refresh ? { refresh } : {}),
+        });
+        return ok(
+          r.clashes.length ? clashMessages(r.clashes, r.labels) : "No open clashes involving this lane.",
+          {
+            clashes: r.clashes,
+          },
+        );
+      }),
+  );
+
+  server.registerTool(
+    "lanekeeper_merge_plan",
+    {
+      title: "Merge plan",
+      description: "Suggested order to merge the lanes, with the reason for each dependency.",
+      inputSchema: {},
+    },
+    () =>
+      safe(async () => {
+        const p = await call("mergePlan", {});
+        if (p.order.length === 0) return ok("No lane has changes yet.", p);
+        const lines = p.order.map((id, i) => `${i + 1}. ${p.labels[id] ?? id}`);
+        for (const e of p.edges)
+          lines.push(
+            `- ${p.labels[e.before] ?? e.before} before ${p.labels[e.after] ?? e.after}: ${e.reason}`,
+          );
+        lines.push(...p.notes);
+        return ok(lines.join("\n"), p);
+      }),
+  );
+
+  server.registerResource(
+    "status",
+    "lanekeeper://status",
+    {
+      title: "Lanekeeper status",
+      description: "Lanes, agents, open clashes and claims for this repository",
+      mimeType: "text/plain",
+    },
+    async (uri) => {
+      let text: string;
+      try {
+        text = statusText(await call("status", { cwd: opts.cwd }));
+      } catch (err) {
+        text = unavailable(err);
+      }
+      return { contents: [{ uri: uri.href, text }] };
+    },
+  );
+  return server;
+}
+
+/** Runs the server on stdin/stdout until the client disconnects. Nothing else may write to stdout. */
+export async function runMcpServer(opts: McpOptions): Promise<void> {
+  const server = createServer(opts);
+  await server.connect(new StdioServerTransport());
+  await new Promise<void>((resolve) => {
+    process.stdin.on("close", resolve);
+    process.stdin.on("end", resolve);
+  });
+  await server.close();
+}

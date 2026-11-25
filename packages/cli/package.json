@@ -38,6 +38,8 @@
     "@lanekeeper/analysis": "workspace:*",
     "@lanekeeper/daemon": "workspace:*",
     "@lanekeeper/protocol": "workspace:*",
-    "@lanekeeper/hooks": "workspace:*"
+    "@lanekeeper/hooks": "workspace:*",
+    "@lanekeeper/mcp": "workspace:*",
+    "zod": "^4.6.7"
   }
 }

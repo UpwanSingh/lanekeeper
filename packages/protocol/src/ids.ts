@@ -41,6 +41,18 @@ export function parseSymbolId(id: string): { lang: string; file: string; qualifi
   return { lang: id.slice(0, colon), file, qualifiedName: id.slice(hash + 1) };
 }
 
+/** True when `name` is the symbol's name or one of its enclosing names (`login` matches `Auth.login`). */
+export function symbolNamed(id: string, name: string): boolean {
+  return parseSymbolId(id)?.qualifiedName.split(".").includes(name) ?? false;
+}
+
+/** A claim target as people write it: the glob, or the symbol id. */
+export function claimTargetText(
+  target: { type: "path"; glob: string } | { type: "symbol"; symbolId: string },
+): string {
+  return target.type === "path" ? target.glob : target.symbolId;
+}
+
 /** Deterministic clash id: the same rule over the same lanes and symbols always yields the same id. */
 export function clashId(rule: string, lanes: readonly string[], symbols: readonly string[]): string {
   const key = [rule, [...lanes].sort().join(","), [...symbols].sort().join(",")].join("|");

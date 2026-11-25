@@ -41,6 +41,8 @@ export const IpcParams = {
     sessionId: z.string().min(1),
     intent: z.string().max(200),
     kind: AgentKindSchema.optional(),
+    /** Only record the intent; for agents that can't be shown text when a prompt is submitted. */
+    quiet: z.boolean().optional(),
   }),
   claim: Where.extend({
     sessionId: z.string().optional(),
@@ -57,12 +59,14 @@ export const IpcParams = {
   release: Where.extend({ claimId: z.string().optional(), all: z.boolean().optional() }),
   listClaims: z.object({}).optional(),
   clashes: Where.partial({ cwd: true }).extend({
+    refresh: z.boolean().optional(),
     all: z.boolean().optional(),
     severity: SeveritySchema.optional(),
     since: z.string().optional(),
   }),
   ack: z.object({ clashId: z.string().min(1) }),
   explain: z.object({ clashId: z.string().min(1) }),
+  touching: Where.extend({ file: z.string().min(1), symbol: z.string().optional() }),
   suppress: z.object({ clashId: z.string().min(1) }),
   mergePlan: z.object({}).optional(),
   reindex: z.object({}).optional(),

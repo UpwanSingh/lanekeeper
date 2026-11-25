@@ -10,6 +10,14 @@ value goes. Keep secrets out of the repository.
 2. `npm i -g pnpm` (Node 25+ no longer ships corepack), then `pnpm i` and `pnpm check`.
 3. Optional: `pnpm bench` (accuracy gates) and `pnpm perf` (performance budgets).
 
+## Agents other than Claude Code (per developer, optional)
+
+- **Cursor:** `lk init` writes `.cursor/mcp.json`, `.cursor/hooks.json` and `.cursor/rules/lanekeeper.mdc`.
+  Cursor may ask you to enable the project's MCP server and hooks the first time.
+- **Codex CLI:** register the MCP server once: `codex mcp add lanekeeper -- lanekeeper mcp` (or add
+  `[mcp_servers.lanekeeper]` with `command = "lanekeeper"`, `args = ["mcp"]` to `~/.codex/config.toml`).
+  Codex reads the `AGENTS.md` block `lk init` writes.
+
 ## Before the first public release
 
 The sections below are filled in as each milestone lands (cloud, billing, SSO, release).

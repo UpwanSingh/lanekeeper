@@ -3,6 +3,7 @@ import {
   type Claim,
   type Clash,
   type ClashLocation,
+  claimTargetText,
   clashId,
   type FileChange,
   hex16,
@@ -554,7 +555,7 @@ function claimConflicts(
   const out: Draft[] = [];
   for (const claim of claims) {
     if (claim.expiresAt <= now) continue;
-    const target = claim.target.type === "symbol" ? claim.target.symbolId : claim.target.glob;
+    const target = claimTargetText(claim.target);
     for (const set of sets) {
       if (set.laneId === claim.laneId) continue;
       let symbols: string[] = [];

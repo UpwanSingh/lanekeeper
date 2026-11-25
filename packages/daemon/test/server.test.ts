@@ -63,7 +63,7 @@ describe("daemon over IPC", () => {
     });
     moscow.write({ "src/auth.ts": AUTH.replace("login(user: string)", "login(user: string, n: number)") });
     const clashes = await until(
-      () => callDaemon(repo.dir, "clashes", {}) as Promise<{ rule: string }[]>,
+      async () => (await callDaemon(repo.dir, "clashes", {})).clashes,
       (c) => c.some((x) => x.rule === "R2"),
     );
     expect(clashes.map((c) => c.rule)).toContain("R2");

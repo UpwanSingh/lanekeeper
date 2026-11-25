@@ -1,7 +1,7 @@
 // The daemon's brain, independent of sockets and watchers: lanes, change sets, clashes, claims, sessions.
 import { randomUUID } from "node:crypto";
 import { readFileSync, realpathSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   type ChangeContext,
   computeChangeSet,
@@ -29,10 +29,12 @@ import {
   laneIdFor,
   type MergePlan,
   parseDuration,
+  parseSymbolId,
   repoIdFromCommonDir,
   repoIdFromRemote,
   SEVERITY_RANK,
   type Severity,
+  symbolNamed,
 } from "@lanekeeper/protocol";
 import {
   claimTargetsOverlap,
@@ -451,13 +453,24 @@ export class Engine {
   }
 
   clashes(p: { cwd?: string; all?: boolean; severity?: Severity; since?: string }): Clash[] {
-    const lane = p.cwd ? this.laneFor(p.cwd) : null;
+    return this.selectClashes(p.cwd ? this.laneFor(p.cwd) : null, p);
+  }
+
+  /** Clashes of `lane` (all lanes when null), worst first. */
+  private selectClashes(
+    lane: LaneRecord | null,
+    p: { all?: boolean; severity?: Severity; since?: string; file?: string },
+  ): Clash[] {
     return this.store
       .listClashes()
-      .filter((c) => p.all || c.state === "open")
-      .filter((c) => !lane || c.lanes.includes(lane.id))
-      .filter((c) => !p.severity || SEVERITY_RANK[c.severity] >= SEVERITY_RANK[p.severity])
-      .filter((c) => !p.since || c.lastSeenAt >= p.since)
+      .filter(
+        (c) =>
+          (p.all || c.state === "open") &&
+          (!lane || c.lanes.includes(lane.id)) &&
+          (!p.severity || SEVERITY_RANK[c.severity] >= SEVERITY_RANK[p.severity]) &&
+          (!p.since || c.lastSeenAt >= p.since) &&
+          (!p.file || c.files.includes(p.file)),
+      )
       .sort((a, b) => SEVERITY_RANK[b.severity] - SEVERITY_RANK[a.severity] || b.confidence - a.confidence);
   }
 
@@ -559,7 +572,7 @@ export class Engine {
     await this.refresh([lane.id]);
     // Per session: everything open on this lane it hasn't heard about (the watcher may have refreshed first).
     const clashes = p.sessionId
-      ? this.unheard(p.sessionId, this.clashes({ cwd: lane.worktreePath }))
+      ? this.unheard(p.sessionId, this.selectClashes(lane, {}))
       : this.lastOpened.filter((c) => c.lanes.includes(lane.id) && c.state === "open");
     return { clashes, labels: this.labels() };
   }
@@ -602,14 +615,15 @@ export class Engine {
    * Records the session's latest intent and returns the high clashes on its lane that appeared since its
    * previous prompt, so the agent hears about each one once.
    */
-  sessionIntent(p: { cwd: string; sessionId: string; intent: string; kind?: AgentKind }): {
+  /** Records what the session is doing; unless `quiet`, also hands over high clashes it hasn't heard of. */
+  sessionIntent(p: { cwd: string; sessionId: string; intent: string; kind?: AgentKind; quiet?: boolean }): {
     clashes: Clash[];
     labels: LaneLabels;
   } {
     const lane = this.requireLane(p.cwd);
     this.store.setSessionIntent(p.sessionId, lane.id, p.intent, this.iso(), p.kind);
     return {
-      clashes: this.unheard(p.sessionId, this.clashes({ cwd: lane.worktreePath, severity: "high" })),
+      clashes: p.quiet ? [] : this.unheard(p.sessionId, this.selectClashes(lane, { severity: "high" })),
       labels: this.labels(),
     };
   }
@@ -712,6 +726,39 @@ export class Engine {
       await this.syncWorktrees();
       await this.refreshNow();
     });
+  }
+
+  /**
+   * Other lanes' work on one file (and optionally one symbol name in it): the changes they made there and the
+   * open clashes that involve it. Answers "is anyone else working on this?" before an agent starts.
+   */
+  touching(p: { cwd: string; file: string; symbol?: string }): {
+    lanes: {
+      laneId: string;
+      label: string;
+      fileStatus: string | null;
+      symbols: { symbolId: string; changeType: string }[];
+    }[];
+    clashes: Clash[];
+    labels: LaneLabels;
+  } {
+    const lane = this.requireLane(p.cwd);
+    const abs = isAbsolute(p.file) ? canonicalPath(p.file) : join(lane.worktreePath, p.file);
+    const rel = relative(lane.worktreePath, abs).split(sep).join("/");
+    const named = (id: string) => !p.symbol || symbolNamed(id, p.symbol);
+    const lanes = [];
+    for (const cs of this.changeSets.values()) {
+      const other = cs.laneId === lane.id ? undefined : this.lanes.get(cs.laneId);
+      if (!other) continue;
+      const file = cs.files.find((f) => f.path === rel || f.oldPath === rel);
+      const symbols = cs.symbolChanges
+        .filter((c) => parseSymbolId(c.symbolId)?.file === rel && named(c.symbolId))
+        .map((c) => ({ symbolId: c.symbolId, changeType: c.changeType }));
+      if (file || symbols.length)
+        lanes.push({ laneId: cs.laneId, label: other.label, fileStatus: file?.status ?? null, symbols });
+    }
+    const clashes = this.selectClashes(lane, { file: rel }).filter((c) => !p.symbol || c.symbols.some(named));
+    return { lanes, clashes, labels: this.labels() };
   }
 
   /** Paths watched for changes: every lane's worktree. */
