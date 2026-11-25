@@ -1,0 +1,53 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "lanekeeper-api-dev",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "durable_objects": {
+    "bindings": [{ "name": "ROOM", "class_name": "RepoRoom" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RepoRoom"] }],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "lanekeeper-dev",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "APP_URL": "http://localhost:4321",
+    "API_URL": "http://localhost:8787"
+  },
+  "env": {
+    "staging": {
+      "name": "lanekeeper-api-staging",
+      "durable_objects": { "bindings": [{ "name": "ROOM", "class_name": "RepoRoom" }] },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "lanekeeper-staging",
+          "database_id": "REPLACE_AT_SETUP",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "vars": {
+        "APP_URL": "https://app.staging.lanekeeper.dev",
+        "API_URL": "https://api.staging.lanekeeper.dev"
+      }
+    },
+    "production": {
+      "name": "lanekeeper-api",
+      "durable_objects": { "bindings": [{ "name": "ROOM", "class_name": "RepoRoom" }] },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "lanekeeper-production",
+          "database_id": "REPLACE_AT_SETUP",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "vars": { "APP_URL": "https://app.lanekeeper.dev", "API_URL": "https://api.lanekeeper.dev" }
+    }
+  }
+}

@@ -19,6 +19,7 @@ import {
 import {
   type AgentKind,
   type Claim,
+  type ClaimMode,
   type ClaimTarget,
   type Clash,
   DEFAULT_CONFIG,
@@ -34,6 +35,8 @@ import {
   repoIdFromRemote,
   SEVERITY_RANK,
   type Severity,
+  type SyncedAgent,
+  type SyncedLane,
   symbolNamed,
 } from "@lanekeeper/protocol";
 import {
@@ -56,6 +59,42 @@ export interface EngineOptions {
   log?: (msg: string) => void;
 }
 
+/** A lane on another machine, from the team room (team sync). */
+export interface RemoteLane {
+  id: string;
+  label: string;
+  machineId: string;
+  owner: string | null;
+  branch: string | null;
+  baseRef: string;
+  status: SyncedLane["status"];
+  agents: SyncedAgent[];
+  changedSymbols: number;
+  changedFiles: number;
+}
+
+/** What the team room knows about other machines; set by the sync client. */
+export interface RemoteState {
+  lanes: RemoteLane[];
+  changeSets: LaneChangeSet[];
+  claims: Claim[];
+}
+
+/** Team sync's say in claims: the room grants exclusive claims across machines and hears about releases. */
+export interface ClaimArbiter {
+  /** The room's answer, or a provisional claim while offline (the room decides on replay). */
+  request(request: {
+    laneId: string;
+    sessionId?: string;
+    target: ClaimTarget;
+    intent: string;
+    mode: ClaimMode;
+    ttlMinutes: number;
+  }): Promise<{ ok: true; claim: Claim } | { ok: false; conflict: { claim: Claim; laneLabel: string } }>;
+  released(claimIds: string[]): void;
+  renewed(claimIds: string[], ttlMinutes: number): void;
+}
+
 export interface LaneStatus extends LaneRecord {
   agents: { sessionId: string; kind: AgentKind; intent?: string; lastSeenAt: string }[];
   changedSymbols: number;
@@ -73,6 +112,8 @@ export interface StatusResult {
   configError: string | null;
   /** The caller's lane when `status` was asked with a cwd inside a worktree. */
   laneId: string | null;
+  /** Lanes on other machines (team sync); empty when sync is off. */
+  remoteLanes: RemoteLane[];
 }
 
 /** Lane id → label, sent along with clashes so clients can name lanes in messages. */
@@ -172,6 +213,12 @@ export class Engine {
     { generation: number; current: LaneChangeSet; clashes: Clash[] }
   >();
   private lastOpened: Clash[] = [];
+  private remote: RemoteState = { lanes: [], changeSets: [], claims: [] };
+  /** merge-tree conflicts by snapshot pair: commits don't change, so neither does the answer. */
+  private readonly mergeCache = new Map<string, string[]>();
+  private arbiter: ClaimArbiter | null = null;
+  /** Called when local lanes or their sessions change (team sync publishes then). */
+  onLocalChange: (() => void) | null = null;
 
   private constructor(opts: EngineOptions, commonDir: string, repoId: string, store: Store) {
     this.repoRoot = opts.repoRoot;
@@ -309,7 +356,53 @@ export class Engine {
   }
 
   private laneInfos(): LaneInfo[] {
-    return [...this.lanes.values()].map((l) => ({ id: l.id, label: l.label, baseRef: l.baseRef }));
+    return [
+      ...[...this.lanes.values()].map((l) => ({ id: l.id, label: l.label, baseRef: l.baseRef })),
+      ...this.remote.lanes.map((l) => ({ id: l.id, label: l.label, baseRef: l.baseRef })),
+    ];
+  }
+
+  /** Local change sets and, with team sync, other machines' (as the room has them). */
+  private allChangeSets(): LaneChangeSet[] {
+    const remote = new Set(this.remote.lanes.map((l) => l.id));
+    return [
+      ...[...this.changeSets.values()].filter((cs) => this.lanes.has(cs.laneId)),
+      ...this.remote.changeSets.filter((cs) => remote.has(cs.laneId)),
+    ];
+  }
+
+  /** Local claims plus other machines' claims from the room. */
+  private allClaims(): Claim[] {
+    return [...this.store.listClaims(this.iso()), ...this.remote.claims];
+  }
+
+  /** Replaces what is known about other machines and recomputes clashes with it. */
+  setRemote(state: RemoteState): Promise<void> {
+    this.remote = state;
+    return this.serial(async () => {
+      this.lastOpened = await this.recomputeClashes();
+    });
+  }
+
+  /** Lets team sync arbitrate claims (null when sync stops). */
+  setClaimArbiter(arbiter: ClaimArbiter | null): void {
+    this.arbiter = arbiter;
+  }
+
+  /** The local lanes as they are now, for the sync client. */
+  localLanes(): {
+    lane: LaneRecord;
+    changeSet: LaneChangeSet | undefined;
+    agents: { sessionId: string; kind: AgentKind; intent?: string }[];
+  }[] {
+    const sessions = this.store.listSessions();
+    return [...this.lanes.values()].map((lane) => ({
+      lane,
+      changeSet: this.changeSets.get(lane.id),
+      agents: sessions
+        .filter((s) => s.laneId === lane.id)
+        .map((s) => ({ sessionId: s.id, kind: s.kind, ...(s.intent ? { intent: s.intent } : {}) })),
+    }));
   }
 
   private touch(lane: LaneRecord): void {
@@ -341,6 +434,7 @@ export class Engine {
     );
     this.updateLaneStatuses();
     this.lastOpened = await this.recomputeClashes();
+    this.onLocalChange?.();
   }
 
   private updateLaneStatuses(): void {
@@ -367,9 +461,18 @@ export class Engine {
         const sb = this.snapshots.get(b.laneId);
         const files = new Set(a.files.map((f) => f.path));
         if (!sa || !sb || !b.files.some((f) => files.has(f.path))) continue;
+        const cached = this.mergeCache.get(`${sa}|${sb}`);
+        if (cached) {
+          out.set(pairKey(a.laneId, b.laneId), cached);
+          continue;
+        }
         jobs.push(
           mergeTree(this.repoRoot, sa, sb).then(
-            (r) => void out.set(pairKey(a.laneId, b.laneId), r.conflictedPaths),
+            (r) => {
+              if (this.mergeCache.size > 2000) this.mergeCache.clear();
+              this.mergeCache.set(`${sa}|${sb}`, r.conflictedPaths);
+              out.set(pairKey(a.laneId, b.laneId), r.conflictedPaths);
+            },
             (err: unknown) => this.log(`merge-tree ${a.laneId}/${b.laneId}: ${String(err)}`),
           ),
         );
@@ -393,13 +496,14 @@ export class Engine {
 
   /** Recomputes and stores the clash set; returns the clashes that are new. */
   private async recomputeClashes(): Promise<Clash[]> {
-    const sets = [...this.changeSets.values()].filter((cs) => this.lanes.has(cs.laneId));
+    const sets = this.allChangeSets();
     const previous = this.store.listClashes();
+    // Clashes between two other machines are theirs to see; this machine keeps the ones involving its lanes.
     const clashes = this.detect(sets, {
-      claims: this.store.listClaims(this.iso()),
+      claims: this.allClaims(),
       previous,
-      mergeConflicts: await this.mergeConflicts(sets),
-    });
+      mergeConflicts: await this.mergeConflicts(sets.filter((cs) => this.lanes.has(cs.laneId))),
+    }).filter((c) => c.lanes.some((l) => this.lanes.has(l)));
     this.store.replaceClashes(clashes);
     this.generation++;
     const before = new Set(previous.map((c) => c.id));
@@ -453,6 +557,7 @@ export class Engine {
       claims: this.listClaims(),
       configError: this.configError,
       laneId: cwd ? (this.laneFor(cwd)?.id ?? null) : null,
+      remoteLanes: this.remote.lanes,
     };
   }
 
@@ -531,15 +636,13 @@ export class Engine {
         );
         return emptyChangeSet(lane.id, this.baseCommit);
       })();
-    const others = [...this.changeSets.values()].filter(
-      (cs) => cs.laneId !== lane.id && this.lanes.has(cs.laneId),
-    );
+    const others = this.allChangeSets().filter((cs) => cs.laneId !== lane.id);
     const projected = await projectEdit(current, lane.worktreePath, ctx, {
       ...p.edit,
       file: isAbsolute(p.edit.file) ? canonicalPath(p.edit.file) : p.edit.file,
     });
     const involves = (c: Clash) => c.lanes.includes(lane.id) && c.state === "open";
-    const inputs = { claims: this.store.listClaims(this.iso()), previous: this.store.listClashes() };
+    const inputs = { claims: this.allClaims(), previous: this.store.listClashes() };
     const cached = this.beforeCache.get(lane.id);
     const before =
       cached && cached.generation === this.generation && cached.current === current
@@ -582,15 +685,20 @@ export class Engine {
   }
 
   labels(): LaneLabels {
-    return Object.fromEntries([...this.lanes.values()].map((l) => [l.id, l.label]));
+    return Object.fromEntries(this.laneInfos().map((l) => [l.id, l.label]));
   }
 
   private renewClaims(laneId: string, sessionId: string): void {
     const ttl = parseDuration(this.config.claims.defaultTtl);
+    const renewed: string[] = [];
     for (const c of this.store.listClaims(this.iso())) {
-      if (c.laneId === laneId && c.sessionId === sessionId)
+      if (c.laneId === laneId && c.sessionId === sessionId) {
         this.store.putClaim({ ...c, expiresAt: new Date(this.now().getTime() + ttl).toISOString() });
+        renewed.push(c.id);
+      }
     }
+    // The room expires claims on its own clock: renew them there too, or another machine could take them.
+    if (renewed.length) this.arbiter?.renewed(renewed, Math.round(ttl / 60_000));
   }
 
   sessionStart(p: { cwd: string; sessionId: string; kind: AgentKind; intent?: string }): SessionRecord {
@@ -612,6 +720,7 @@ export class Engine {
       sessionId: p.sessionId,
       data: { kind: p.kind },
     });
+    queueMicrotask(() => this.onLocalChange?.());
     return session;
   }
 
@@ -637,52 +746,74 @@ export class Engine {
     this.notified.delete(p.sessionId);
     const lane = this.requireLane(p.cwd);
     this.store.removeSession(p.sessionId);
+    const released: string[] = [];
     for (const c of this.store.listClaims(this.iso())) {
-      if (c.sessionId === p.sessionId && c.mode === "soft") this.store.releaseClaims({ id: c.id });
+      if (c.sessionId === p.sessionId && c.mode === "soft") {
+        this.store.releaseClaims({ id: c.id });
+        released.push(c.id);
+      }
     }
+    if (released.length) this.arbiter?.released(released);
     this.store.appendEvent({ type: "session.end", laneId: lane.id, sessionId: p.sessionId, data: {} });
+    this.onLocalChange?.();
   }
 
   listClaims(): Claim[] {
     return this.store.listClaims(this.iso());
   }
 
-  /** Creates a claim; exclusive claims are refused when another lane holds an overlapping exclusive claim. */
-  claim(p: {
+  /**
+   * Creates a claim. Exclusive claims are refused when another lane (on this machine or, with team sync, any
+   * other) holds an overlapping exclusive claim. With team sync connected the room arbitrates; offline, the claim
+   * is kept locally and the room decides when the request is replayed.
+   */
+  async claim(p: {
     cwd: string;
     sessionId?: string;
     target: ClaimTarget;
     intent: string;
     mode?: "soft" | "exclusive";
     ttlMinutes?: number;
-  }): ClaimResult {
+  }): Promise<ClaimResult> {
     const lane = this.requireLane(p.cwd);
     const mode = p.mode ?? "soft";
-    const conflict = this.listClaims().find(
-      (c) => c.laneId !== lane.id && c.mode === "exclusive" && claimTargetsOverlap(c.target, p.target),
-    );
-    if (conflict && mode === "exclusive") {
+    const refuse = (claim: Claim, laneLabel: string): ClaimResult => {
       this.store.appendEvent({
         type: "claim.conflict",
         laneId: lane.id,
         sessionId: p.sessionId ?? null,
-        data: { with: conflict.id },
+        data: { with: claim.id },
       });
-      return {
-        ok: false,
-        conflict: { claim: conflict, laneLabel: this.lanes.get(conflict.laneId)?.label ?? conflict.laneId },
-      };
-    }
-    const ttl = p.ttlMinutes ? p.ttlMinutes * 60_000 : parseDuration(this.config.claims.defaultTtl);
-    const claim: Claim = {
-      id: randomUUID().slice(0, 8),
-      laneId: lane.id,
-      target: p.target,
-      intent: p.intent,
-      mode,
-      createdAt: this.iso(),
-      expiresAt: new Date(this.now().getTime() + ttl).toISOString(),
+      return { ok: false, conflict: { claim, laneLabel } };
     };
+    const conflict = this.allClaims().find(
+      (c) => c.laneId !== lane.id && c.mode === "exclusive" && claimTargetsOverlap(c.target, p.target),
+    );
+    if (conflict && mode === "exclusive")
+      return refuse(conflict, this.labels()[conflict.laneId] ?? conflict.laneId);
+    const ttlMinutes = p.ttlMinutes ?? Math.round(parseDuration(this.config.claims.defaultTtl) / 60_000);
+    const granted = this.arbiter
+      ? await this.arbiter.request({
+          laneId: lane.id,
+          ...(p.sessionId ? { sessionId: p.sessionId } : {}),
+          target: p.target,
+          intent: p.intent,
+          mode,
+          ttlMinutes,
+        })
+      : null;
+    if (granted && !granted.ok) return refuse(granted.conflict.claim, granted.conflict.laneLabel);
+    const claim: Claim = granted?.ok
+      ? { ...granted.claim, laneId: lane.id }
+      : {
+          id: randomUUID().slice(0, 8),
+          laneId: lane.id,
+          target: p.target,
+          intent: p.intent,
+          mode,
+          createdAt: this.iso(),
+          expiresAt: new Date(this.now().getTime() + ttlMinutes * 60_000).toISOString(),
+        };
     if (p.sessionId) claim.sessionId = p.sessionId;
     this.store.putClaim(claim);
     this.generation++;
@@ -695,14 +826,26 @@ export class Engine {
     return { ok: true, claim };
   }
 
+  /** Drops a local claim the team room refused after an offline replay. */
+  revokeClaim(id: string, reason: string): void {
+    if (this.store.releaseClaims({ id }) === 0) return;
+    this.generation++;
+    this.store.appendEvent({ type: "claim.revoked", laneId: null, sessionId: null, data: { id, reason } });
+  }
+
   release(p: { cwd: string; claimId?: string; all?: boolean }): number {
     const lane = this.requireLane(p.cwd);
+    const ids = this.store
+      .listClaims(this.iso())
+      .filter((c) => (p.claimId ? c.id === p.claimId : p.all && c.laneId === lane.id))
+      .map((c) => c.id);
     const n = p.claimId
       ? this.store.releaseClaims({ id: p.claimId })
       : p.all
         ? this.store.releaseClaims({ laneId: lane.id })
         : 0;
     if (n > 0) this.generation++;
+    if (ids.length) this.arbiter?.released(ids);
     if (n > 0)
       this.store.appendEvent({
         type: "claim.release",

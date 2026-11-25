@@ -1,0 +1,208 @@
+import type { ServerMessage, SyncedChangeSet, SyncedLane } from "@lanekeeper/protocol";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { api, type Cloud, startCloud } from "./harness.ts";
+
+let cloud: Cloud;
+let repoId: string;
+let token: string;
+beforeAll(async () => {
+  cloud = await startCloud();
+  const session = await cloud.signIn(2001, "ana");
+  await session.call("POST", "/v1/orgs", { slug: "acme", name: "Acme" });
+  token = (
+    (await (await session.call("POST", "/v1/tokens", { name: "sync", scopes: ["sync", "read"] })).json()) as {
+      token: string;
+    }
+  ).token;
+  repoId = (
+    (await (
+      await api(cloud, token, "POST", "/v1/orgs/acme/repos", {
+        repoKey: "cd".repeat(16),
+        displayName: "acme/app",
+      })
+    ).json()) as { repo: { id: string } }
+  ).repo.id;
+}, 120_000);
+afterAll(() => cloud?.close());
+
+/** A WebSocket client that collects server messages and can wait for one. */
+async function connect(path = `/v1/repos/${repoId}/room`, bearer = token) {
+  const ws = new WebSocket(`${cloud.url.replace(/^http/, "ws")}${path}`, {
+    headers: { Authorization: `Bearer ${bearer}` },
+  } as never);
+  const inbox: ServerMessage[] = [];
+  const waiters: { pred: (m: ServerMessage) => boolean; resolve: (m: ServerMessage) => void }[] = [];
+  ws.addEventListener("message", (e) => {
+    const m = JSON.parse(String(e.data)) as ServerMessage;
+    inbox.push(m);
+    for (const w of [...waiters])
+      if (w.pred(m)) {
+        waiters.splice(waiters.indexOf(w), 1);
+        w.resolve(m);
+      }
+  });
+  await new Promise<void>((resolve, reject) => {
+    ws.addEventListener("open", () => resolve());
+    ws.addEventListener("error", () => reject(new Error("websocket failed")));
+  });
+  return {
+    ws,
+    inbox,
+    send: (m: unknown) => ws.send(JSON.stringify(m)),
+    next: (pred: (m: ServerMessage) => boolean, ms = 5000) =>
+      new Promise<ServerMessage>((resolve, reject) => {
+        const hit = inbox.find(pred);
+        if (hit) return resolve(hit);
+        waiters.push({ pred, resolve });
+        setTimeout(() => reject(new Error("timed out waiting for a server message")), ms);
+      }),
+  };
+}
+
+const lane = (id: string, machineId: string, label: string): SyncedLane => ({
+  id,
+  machineId,
+  label,
+  branch: label,
+  baseRef: "origin/main",
+  baseCommit: "base",
+  headCommit: "head",
+  owner: { login: "spoofed" },
+  agents: [],
+  lastActivityAt: new Date().toISOString(),
+  status: "active",
+});
+const changeSet = (laneId: string, parts: Partial<SyncedChangeSet>): SyncedChangeSet => ({
+  laneId,
+  baseCommit: "base",
+  computedAt: new Date().toISOString(),
+  files: [],
+  symbolChanges: [],
+  referencesAdded: [],
+  special: [],
+  ...parts,
+});
+const breaking = changeSet("A", {
+  files: [{ path: "src/auth.ts", status: "M", hunks: [] }],
+  symbolChanges: [
+    {
+      laneId: "A",
+      symbolId: "ts:src/auth.ts#login",
+      kind: "function",
+      changeType: "signature_changed",
+      exported: true,
+      before: { signatureHash: "s0", bodyHash: "b0" },
+      after: { signatureHash: "s1", bodyHash: "b1" },
+      arityBefore: { min: 1, max: 1 },
+      arityAfter: { min: 2, max: 2 },
+    },
+  ],
+});
+const caller = changeSet("B", {
+  files: [{ path: "src/report.ts", status: "A", hunks: [] }],
+  referencesAdded: [
+    {
+      laneId: "B",
+      fromSymbolId: null,
+      file: "src/report.ts",
+      line: 4,
+      targetName: "login",
+      resolved: "ts:src/auth.ts#login",
+      confidence: 0.95,
+      usage: "call",
+      argCount: 1,
+    },
+  ],
+});
+
+describe("repository room over WebSockets", () => {
+  it("refuses plain HTTP, unknown repos and missing tokens", async () => {
+    expect((await api(cloud, token, "GET", `/v1/repos/${repoId}/room`)).status).toBe(400);
+    await expect(connect("/v1/repos/nope/room")).rejects.toThrow();
+    await expect(connect(undefined, "lk_live_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx")).rejects.toThrow();
+  });
+
+  it("shows two machines each other's lanes and the clash between them within 2 seconds", async () => {
+    const a = await connect();
+    const b = await connect();
+    a.send({
+      id: "a1",
+      type: "hello",
+      protocolVersion: 1,
+      machineId: "mac-a",
+      clientVersion: "0.1.0",
+      lanes: [lane("A", "mac-a", "moscow")],
+    });
+    b.send({
+      id: "b1",
+      type: "hello",
+      protocolVersion: 1,
+      machineId: "mac-b",
+      clientVersion: "0.1.0",
+      lanes: [lane("B", "mac-b", "berlin")],
+    });
+    await a.next((m) => m.type === "room_state");
+    const state = await b.next((m) => m.type === "room_state");
+    expect(state.type === "room_state" && state.state.lanes.map((l) => l.id).sort()).toEqual(["A", "B"]);
+    expect(state.type === "room_state" && state.state.lanes.every((l) => l.owner.login === "ana")).toBe(true);
+    a.send({ id: "a2", type: "lane_update", lane: lane("A", "mac-a", "moscow"), changeSet: breaking });
+    const t0 = performance.now();
+    b.send({ id: "b2", type: "lane_update", lane: lane("B", "mac-b", "berlin"), changeSet: caller });
+    const isR2 = (m: ServerMessage) =>
+      m.type === "delta" && (m.delta.clashes ?? []).some((c) => c.rule === "R2");
+    await Promise.all([a.next(isR2), b.next(isR2)]);
+    expect(performance.now() - t0).toBeLessThan(2000);
+    // Machine B can't act for machine A's lane.
+    b.send({ id: "b3", type: "lane_update", lane: lane("A", "mac-b", "moscow"), changeSet: breaking });
+    expect(await b.next((m) => m.type === "error" && m.id === "b3")).toMatchObject({ code: "forbidden" });
+    a.ws.close();
+    b.ws.close();
+  });
+
+  it("keeps the room across reconnects and records clash history", async () => {
+    const c = await connect();
+    c.send({
+      id: "c1",
+      type: "hello",
+      protocolVersion: 1,
+      machineId: "mac-b",
+      clientVersion: "0.1.0",
+      lanes: [lane("B", "mac-b", "berlin")],
+    });
+    const state = await c.next((m) => m.type === "room_state");
+    expect(state.type === "room_state" && state.state.clashes.map((x) => x.rule)).toEqual(["R2"]);
+    const history = (await (
+      await api(cloud, token, "GET", `/v1/repos/${repoId}/clashes?state=open`)
+    ).json()) as { clashes: { rule: string }[] };
+    expect(history.clashes.map((x) => x.rule)).toEqual(["R2"]);
+    c.send({ id: "c2", type: "launch" });
+    expect(await c.next((m) => m.type === "error" && m.code === "bad_message")).toBeTruthy();
+    c.ws.close();
+  });
+
+  it("refuses another user speaking as an existing machine", async () => {
+    const session = await cloud.signIn(2002, "mallory");
+    // Mallory is a member too, with her own token.
+    const env = await cloud.env();
+    const org = (await (await api(cloud, token, "GET", "/v1/orgs/acme")).json()) as { org: { id: string } };
+    await env.DB.prepare(
+      `INSERT INTO memberships (org_id, user_id, role, created_at) VALUES ('${org.org.id}', '${session.userId}', 'member', '2026-01-01')`,
+    ).run();
+    const mallory = (
+      (await (await session.call("POST", "/v1/tokens", { name: "m", scopes: ["sync"] })).json()) as {
+        token: string;
+      }
+    ).token;
+    const m = await connect(undefined, mallory);
+    m.send({
+      id: "m1",
+      type: "hello",
+      protocolVersion: 1,
+      machineId: "mac-a",
+      clientVersion: "0.1.0",
+      lanes: [],
+    });
+    expect(await m.next((x) => x.type === "error" && x.id === "m1")).toMatchObject({ code: "forbidden" });
+    m.ws.close();
+  });
+});

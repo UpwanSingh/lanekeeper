@@ -31,11 +31,12 @@ const unavailable = (err: unknown) =>
   `Lanekeeper is unavailable: ${err instanceof Error ? err.message : String(err)}`;
 
 export function statusText(s: StatusResult): string {
-  const labels = Object.fromEntries(s.lanes.map((l) => [l.id, l.label]));
+  const labels = Object.fromEntries([...s.lanes, ...s.remoteLanes].map((l) => [l.id, l.label]));
   const open = s.clashes.filter((c) => c.state === "open");
   return [
     `Lanekeeper: ${s.lanes.length} lanes on base ${s.base}, mode ${s.mode}.`,
     ...s.lanes.map((l) => laneLine(l, l.id === s.laneId)),
+    ...s.remoteLanes.map((l) => laneLine(l)),
     open.length
       ? `Open clashes: ${open.length} (${open.filter((c) => c.severity === "high").length} high). Use lanekeeper_clashes for details.`
       : "No open clashes.",

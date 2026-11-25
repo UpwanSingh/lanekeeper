@@ -115,7 +115,7 @@ export async function runScenario(s: Scenario): Promise<ScenarioResult> {
     engine = await Engine.open({ repoRoot: repo.dir, machineId: "bench" });
     for (const [name, lane] of Object.entries(s.lanes)) {
       for (const c of lane.claims) {
-        const r = engine.claim({
+        const r = await engine.claim({
           cwd: worktrees.get(name)!.dir,
           target: parseClaimTarget(c.target),
           intent: c.intent,

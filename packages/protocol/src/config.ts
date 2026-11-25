@@ -74,7 +74,12 @@ export const LanekeeperConfigSchema = z.strictObject({
     .prefault({}),
   sync: z
     .strictObject({
-      enabled: z.boolean().default(false).describe("Sync lanes with your team (Team plan, in development)."),
+      enabled: z
+        .boolean()
+        .default(false)
+        .describe(
+          "Sync lanes with your team (Team plan): with this on, linked machines (lk sync on) share their lanes.",
+        ),
       hashedSymbols: z
         .boolean()
         .default(false)
@@ -82,9 +87,7 @@ export const LanekeeperConfigSchema = z.strictObject({
       shareIntents: z
         .boolean()
         .default(false)
-        .describe(
-          "Send each session's one-line intent to the team (in development). Off by default: intents stay local.",
-        ),
+        .describe("Send each session's one-line intent to the team. Off by default: intents stay local."),
     })
     .prefault({}),
 });

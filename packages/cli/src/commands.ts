@@ -22,6 +22,7 @@ import {
 import { claimTargetText, type IpcMethod, type IpcParamsOf, parseDuration } from "@lanekeeper/protocol";
 import { ago, c, clashLine, print, printJson, ruleLabel, severityLabel, table, until } from "./output.ts";
 import { initRepo, uninstallRepo } from "./setup.ts";
+import { teamCommands } from "./team.ts";
 
 export const VERSION = "0.1.0";
 
@@ -52,7 +53,11 @@ export interface CommandDef {
 /** Exit codes: 0 ok / no high clashes, 1 high clashes or refused, 2 usage or runtime error. */
 export const EXIT = { ok: 0, clashes: 1, error: 2 } as const;
 
-const JSON_OPTION: OptionDef = { name: "json", type: "boolean", description: "Print machine-readable JSON." };
+export const JSON_OPTION: OptionDef = {
+  name: "json",
+  type: "boolean",
+  description: "Print machine-readable JSON.",
+};
 
 function rpc<M extends IpcMethod>(ctx: Ctx, method: M, params: IpcParamsOf<M>): Promise<IpcResultOf<M>> {
   // Generous deadline: the first call in a large repository waits for the initial index.
@@ -85,6 +90,23 @@ function renderStatus(s: StatusResult): string {
       ]),
     ),
   );
+  if (s.remoteLanes.length) {
+    out.push("", c.bold("OTHER MACHINES"));
+    out.push(
+      table(
+        ["lane", "branch", "agents", "status", "changes"],
+        s.remoteLanes.map((l) => [
+          l.label,
+          l.branch ?? "(detached)",
+          l.agents.length ? l.agents.map((a) => a.kind).join(", ") : c.dim("none"),
+          l.status,
+          l.changedFiles
+            ? `${plural(l.changedSymbols, "symbol")}, ${plural(l.changedFiles, "file")}`
+            : c.dim("clean"),
+        ]),
+      ),
+    );
+  }
   const open = s.clashes.filter((x) => x.state === "open");
   const counts = (["high", "warn", "info"] as const).map(
     (sev) => [sev, open.filter((x) => x.severity === sev).length] as const,
@@ -100,7 +122,8 @@ function renderStatus(s: StatusResult): string {
   );
   for (const clash of open) out.push(clashLine(clash));
   if (s.claims.length) {
-    const label = (id: string) => s.lanes.find((l) => l.id === id)?.label ?? id;
+    const label = (id: string) =>
+      s.lanes.find((l) => l.id === id)?.label ?? s.remoteLanes.find((l) => l.id === id)?.label ?? id;
     out.push("", c.bold("CLAIMS"));
     out.push(
       table(
@@ -383,7 +406,7 @@ const daemonRun: CommandDef = {
     const root = await repoRoot(typeof ctx.values.repo === "string" ? ctx.values.repo : ctx.cwd);
     let daemon: Awaited<ReturnType<typeof startDaemon>>;
     try {
-      daemon = await startDaemon({ repoRoot: root, machineId: machineId() });
+      daemon = await startDaemon({ repoRoot: root, machineId: machineId(), clientVersion: VERSION });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       process.stderr.write(`${message}\n`);
@@ -599,8 +622,6 @@ function stub(
   };
 }
 
-const TEAM =
-  "Cross-machine sync is part of Lanekeeper Team (coming in v1). Everything local works without an account.";
 const ENTERPRISE = "This is part of Lanekeeper Enterprise (coming in v2).";
 
 const init: CommandDef = {
@@ -699,10 +720,7 @@ export const COMMANDS: CommandDef[] = [
   daemonStatus,
   daemonLogs,
   daemonRun,
-  stub("login", "lk login [--server <url>]", "Sign in to Lanekeeper Cloud (device flow).", "Team (v1)", TEAM),
-  stub("logout", "lk logout", "Sign out of Lanekeeper Cloud.", "Team (v1)", TEAM),
-  stub("whoami", "lk whoami", "Show the signed-in account.", "Team (v1)", TEAM),
-  stub("sync", "lk sync on|off|status", "Enable team sync for this repository.", "Team (v1)", TEAM),
+  ...teamCommands(VERSION),
   stub(
     "policy test",
     "lk policy test [file]",

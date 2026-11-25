@@ -248,7 +248,10 @@ async function handle(event: string, p: Payload, tool: ToolFile, call: Call, age
         sessionId: p.session_id || "unknown",
         kind: agent.kind,
       });
-      return s.laneId ? { context: sessionBrief({ ...s, laneId: s.laneId }) } : null;
+      // Lanes on teammates' machines (team sync) are briefed like local ones.
+      return s.laneId
+        ? { context: sessionBrief({ ...s, laneId: s.laneId, lanes: [...s.lanes, ...(s.remoteLanes ?? [])] }) }
+        : null;
     }
     case "user-prompt-submit": {
       if (!p.prompt || !p.session_id) return null;

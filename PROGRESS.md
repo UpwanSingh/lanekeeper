@@ -16,7 +16,7 @@ Running log for the build. Read this first every session. Plan: `docs/plan/PLAN.
 | M7  | MCP + other agents (v0.2)         | done        | MCP server (6 tools + status resource) driven end to end by the official SDK client over stdio (7 tests); `lk init`/`lk uninstall` with a per-worktree manifest written before every change: init→uninstall byte-identical incl. existing files, two worktrees, half-failed init on malformed configs (8 tests); Cursor hook adapter tested on the documented payloads with a real daemon and via the built binary; Codex via MCP + AGENTS.md. ADR 0008. Not verified in a real Cursor or Codex session |
 | M8  | GitHub Action (v0.3)              | done        | `@lanekeeper/action`: 8 end-to-end tests on a GitHub-like fixture (bare origin with refs/pull/N/head, shallow checkout, fake REST API with pagination and a fork 403): R2 comment/check/annotations, sticky comment edited in place, R10 detected from a real failing combined test run (each PR passes alone; fork head never built), safe verdict, workflow-annotation fallback, push re-check that edits only changed comments, fail-open; comment snapshots; the built dist/index.js run with node (E2E). ADR 0009. Dogfood workflow written, never run (no push) |
 | M9  | Website + docs                    | done        | Astro site (26 pages): home with SVG/CSS hero (no JS), docs (quick start, concepts, rules, generated CLI and config references, agents, Action, privacy, troubleshooting), pricing from config, blog, legal. Lighthouse 100 in all categories on 5 pages mobile+desktop; axe clean on every page in both themes; contrast script passes; screenshots at 375/768/1280/1920 reviewed; internal links checked; every docs claim checked against the code by an independent review (15 findings fixed: warn mode is after-the-write, unbuilt Team/Enterprise labeled, claims/TTL, R5 local-only, severities, suppression coverage, idleTimeout now wired). ADR 0010 |
-| M10 | Cloud core (v1 part 1)            | todo        |          |
+| M10 | Cloud core (v1 part 1)            | done        | Sync protocol (protocol/sync.ts) + pure room (15 tests, 100% lines / 95% branches); Hono Worker + RepoRoom DO (hibernatable WebSockets, SQLite snapshot, alarms) + D1 via a shared Db interface; device flow, tokens, sessions/CSRF, GitHub OAuth; daemon sync client with SQLite outbox replay and room-arbitrated claims; lk login/whoami/sync. Tested in workerd: API (4), room over WebSockets (3), CLI login→sync→online (1), gate: two machines see lanes and R2 within 2 s, claim arbitration, offline replay (3/3 runs). Security review (as an agent; the skill needs an origin remote): 15 findings fixed with regression tests (machine/user binding, org-scoped tokens, persist-before-ack per-entity storage, injection-safe synced text, revocation of live sockets, Origin check, claim renewal in the room, hashedSymbols fails closed). ADR 0011 |
 | M11 | Dashboard, Slack, billing (v1)    | todo        |          |
 | M12 | Policies, audit, cost (v2 part 1) | todo        |          |
 | M13 | SSO, self-host, hardening (v2)    | todo        |          |
@@ -30,6 +30,7 @@ Running log for the build. Read this first every session. Plan: `docs/plan/PLAN.
 
 ## Decisions
 
+- (D8) Cloud storage goes through a 4-method Db interface (D1 adapter now, SQLite for self-host) instead of Drizzle; plain SQL migrations. Team sync is one engine everywhere: daemons run the rules over local + remote change sets. ADR 0011.
 - (D7) Website deviates from two DESIGN.md token uses for WCAG AA: code comments #A3A39E (graphite is 2.6:1 on asphalt) and light-theme warn #B67703 (signal-amber is 2.5:1 on concrete). ADR 0010.
 - (D6) The Action reports R10 only when a pair fails together and both pass alone (stricter than PLAN.md's "this PR alone"), never builds fork heads, and strips tokens from build/test commands. ADR 0009.
 - (D5) Agents without Claude Code hooks use MCP + instruction files; Cursor also gets hooks (`--agent cursor`), with explicit allow on preToolUse because Cursor treats a non-JSON reply as a block. Daemon IPC results are typed (`IpcResultOf`). ADR 0008.
@@ -53,6 +54,7 @@ Running log for the build. Read this first every session. Plan: `docs/plan/PLAN.
 
 - Synthetic bench scenarios were written by agents that could run the tool; their perfect score is weaker evidence than it looks. Realistic upstream-derived scenarios are the less biased check.
 - Realistic scenarios are not a blind holdout either. The first 21 (Python) initially scored high P 0.83 / R 0.63; the engine was then fixed for what they exposed: Python packages below the repo root, re-exported moves, and constructor keyword breaks. Of the 12 TS/JS ones, 8 passed on first run. Then CommonJS `require('./m').name` was added and one authoring error was corrected (zod-typescript-bump omitted the R4 conflict both same-line edits cause). Expectations were otherwise not changed to fit results.
+- M10: nothing deployed to Cloudflare; GitHub OAuth not exercised against real GitHub; tested only in local workerd via wrangler's test harness. The `security-review` skill can't run in this repository (it needs an origin remote); an equivalent security review ran as an agent.
 - M9: not deployed (Cloudflare Pages + domain are human steps); no demo video yet; privacy policy and terms are drafts pending legal review; Team/Enterprise docs describe planned features, labeled "in development".
 - Telemetry: `lk telemetry on|off` only stores the choice; nothing is collected or sent yet (docs say so). Sending belongs to M14 (§31).
 - M8: the Action has never run on GitHub-hosted runners or against the real REST API (fixture + fake API only); the dogfood workflow has not run.
@@ -71,6 +73,9 @@ Running log for the build. Read this first every session. Plan: `docs/plan/PLAN.
 
 - Codex hook adapter (M7 follow-up): Codex documents PreToolUse/PostToolUse hooks; needs the generated payload schema and an `apply_patch` parser. ADR 0008.
 - Action (M8 simplify, skipped): memoize merge-tree per pair across pull requests on push events; needs a check that swapped sides report the same conflicted paths.
+- M10 security, deferred: rate limiting on device-flow and API routes (M13 hardening); tokens in the OS keychain; per-org salt for repo keys.
+- M10 simplify, skipped (minor): memoize synced change sets in publish(), fetch the user in parallel on room connect, a shared refuse() helper in room.ts, shared test setup in apps/cloud/test.
+- Turbo `typecheck` now depends on upstream typechecks (a cached bench typecheck hid an engine API change).
 - Claims aren't tied to agent sessions yet (CLI and MCP send no session id), so session renewal/release never applies; docs now say claims last for their TTL.
 - `languages` config field is reserved (not read); described as such.
 - R6 precision: mark additive shape changes (new optional fields only) so they don't warn (hono-httpexception-headers-neg).

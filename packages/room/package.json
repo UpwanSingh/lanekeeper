@@ -1,0 +1,29 @@
+{
+  "name": "@lanekeeper/room",
+  "version": "0.1.0",
+  "description": "Pure room logic for Lanekeeper team sync: lanes across machines, claims, clash fan-out (pure TypeScript)",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js"
+      }
+    }
+  },
+  "scripts": {
+    "build": "tsup src/index.ts --format esm --dts --clean",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json"
+  },
+  "dependencies": {
+    "@lanekeeper/protocol": "workspace:*",
+    "@lanekeeper/rules": "workspace:*"
+  }
+}

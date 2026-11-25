@@ -101,14 +101,14 @@ describe("Engine", () => {
 
   it("arbitrates claims and reports edits inside another lane's claim", async () => {
     const { engine, moscow, berlin } = await setup();
-    const first = engine.claim({
+    const first = await engine.claim({
       cwd: moscow.dir,
       target: { type: "path", glob: "src/auth*" },
       intent: "rework login",
       mode: "exclusive",
     });
     expect(first.ok).toBe(true);
-    const second = engine.claim({
+    const second = await engine.claim({
       cwd: berlin.dir,
       target: { type: "path", glob: "src/auth*" },
       intent: "also auth",
@@ -180,7 +180,7 @@ describe("Engine", () => {
 
   it("records audit events for checked edits and claims", async () => {
     const { engine, moscow } = await setup();
-    engine.claim({ cwd: moscow.dir, target: { type: "path", glob: "src/**" }, intent: "x" });
+    await engine.claim({ cwd: moscow.dir, target: { type: "path", glob: "src/**" }, intent: "x" });
     await engine.checkEdit({ cwd: moscow.dir, edit: { file: "src/auth.ts", content: AUTH } });
     const types = engine.store.listEvents().map((e) => e.type);
     expect(types).toEqual(expect.arrayContaining(["claim.create", "edit.checked"]));

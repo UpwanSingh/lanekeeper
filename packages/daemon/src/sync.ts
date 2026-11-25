@@ -1,0 +1,363 @@
+// Team sync client (PLAN.md §17): keeps one WebSocket to the repository's room, publishes this machine's lanes
+// (metadata only), mirrors other machines' lanes, change sets and claims into the engine, and lets the room
+// arbitrate claims. Every message goes through the store's outbox first and leaves it when the room acknowledges
+// it, so work done offline is replayed in order on reconnect (the room ignores ids it has already applied).
+import { randomUUID } from "node:crypto";
+import {
+  applyDelta,
+  type Claim,
+  type ClientMessage,
+  hex16,
+  type LaneChangeSet,
+  MAX_SYNC_MESSAGE_BYTES,
+  PROTOCOL_VERSION,
+  type RoomState,
+  type ServerMessage,
+  ServerMessageSchema,
+  type SyncedChangeSet,
+  SyncedChangeSetSchema,
+  type SyncedLane,
+  syncClaimId,
+  syncLaneId,
+} from "@lanekeeper/protocol";
+import type { Store } from "@lanekeeper/store";
+import type { ClaimArbiter, Engine, RemoteLane } from "./engine.ts";
+
+export interface SyncLink {
+  apiUrl: string;
+  org: string;
+  repoId: string;
+}
+
+export interface SyncOptions {
+  link: SyncLink;
+  token: string;
+  machineId: string;
+  clientVersion: string;
+  engine: Engine;
+  store: Store;
+  log: (message: string) => void;
+  /** Send sessions' one-line intents (`sync.shareIntents`). */
+  shareIntents: boolean;
+  /** Reconnect delays (ms); tests shorten them. */
+  backoff?: { minMs: number; maxMs: number };
+  /** How long a claim waits for the room before it is kept provisionally. */
+  claimTimeoutMs?: number;
+}
+
+export type SyncState = "connecting" | "online" | "offline" | "stopped";
+
+/** WHATWG WebSocket plus undici's `headers` option (Node's global WebSocket). */
+type WsCtor = new (url: string, init: { headers: Record<string, string> }) => WebSocket;
+
+export class SyncClient {
+  state: SyncState = "offline";
+  lastError: string | null = null;
+  private ws: WebSocket | null = null;
+  private retry: ReturnType<typeof setTimeout> | null = null;
+  private delay: number;
+  /** The room as last heard: other machines' lanes, change sets and claims. */
+  private room: RoomState = { lanes: [], changeSets: [], claims: [], clashes: [] };
+  private readonly published = new Map<string, string>();
+  private readonly seqById = new Map<string, number>();
+  private readonly waiting = new Map<string, (m: Extract<ServerMessage, { type: "claim_result" }>) => void>();
+  private readonly o: SyncOptions;
+
+  constructor(o: SyncOptions) {
+    this.o = o;
+    this.delay = o.backoff?.minMs ?? 1000;
+  }
+
+  start(): void {
+    if (this.state === "stopped") this.state = "offline";
+    this.o.engine.setClaimArbiter(this.arbiter);
+    this.connect();
+  }
+
+  stop(): void {
+    this.state = "stopped";
+    if (this.retry) clearTimeout(this.retry);
+    this.o.engine.setClaimArbiter(null);
+    this.ws?.close(1000, "daemon stopping");
+    this.ws = null;
+  }
+
+  /** Queues updates for local lanes whose lane or change set changed since they were last published. */
+  publish(): void {
+    for (const { lane, changeSet, agents } of this.o.engine.localLanes()) {
+      const synced = this.syncedLane(lane, agents);
+      const cs = changeSet
+        ? this.syncedChangeSet(synced.id, changeSet)
+        : emptyChangeSet(synced.id, lane.baseCommit);
+      const { lastActivityAt: _l, ...stable } = synced;
+      const { computedAt: _c, ...stableCs } = cs;
+      const fingerprint = hex16(JSON.stringify([stable, stableCs]));
+      if (this.published.get(synced.id) === fingerprint) continue;
+      this.published.set(synced.id, fingerprint);
+      this.enqueue({ id: randomUUID(), type: "lane_update", lane: synced, changeSet: cs });
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------------------
+
+  private connect(): void {
+    if (this.state === "stopped") return;
+    this.state = "connecting";
+    const url = `${this.o.link.apiUrl.replace(/^http/, "ws").replace(/\/$/, "")}/v1/repos/${this.o.link.repoId}/room`;
+    let ws: WebSocket;
+    try {
+      ws = new (WebSocket as unknown as WsCtor)(url, {
+        headers: { Authorization: `Bearer ${this.o.token}` },
+      });
+    } catch (err) {
+      this.offline(`cannot open ${url}: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
+    this.ws = ws;
+    ws.addEventListener("open", () => {
+      this.delay = this.o.backoff?.minMs ?? 1000;
+      this.send({
+        id: randomUUID(),
+        type: "hello",
+        protocolVersion: PROTOCOL_VERSION,
+        machineId: this.o.machineId,
+        clientVersion: this.o.clientVersion,
+        lanes: this.o.engine.localLanes().map((l) => this.syncedLane(l.lane, l.agents)),
+      });
+    });
+    ws.addEventListener("message", (e) => this.receive(String(e.data)));
+    ws.addEventListener("close", (e) => {
+      if (this.ws === ws) this.offline(`connection closed (${e.code}${e.reason ? `: ${e.reason}` : ""})`);
+    });
+    ws.addEventListener("error", () => {
+      if (this.ws === ws) this.lastError = `cannot reach ${url}`;
+    });
+  }
+
+  private offline(reason: string): void {
+    this.ws = null;
+    if (this.state === "stopped") return;
+    this.state = "offline";
+    this.lastError = reason;
+    this.o.log(`sync: offline (${reason}); retrying in ${Math.round(this.delay / 1000)} s`);
+    this.retry = setTimeout(() => this.connect(), this.delay);
+    this.delay = Math.min(this.delay * 2, this.o.backoff?.maxMs ?? 30_000);
+  }
+
+  private send(m: ClientMessage): void {
+    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(m));
+  }
+
+  /** Stores the message in the outbox, then sends it if connected. */
+  private enqueue(m: ClientMessage): void {
+    const text = JSON.stringify(m);
+    if (Buffer.byteLength(text) > MAX_SYNC_MESSAGE_BYTES) {
+      this.o.log(
+        `sync: not sending ${m.type} ${"lane" in m ? m.lane.label : ""}: larger than the room accepts`,
+      );
+      return;
+    }
+    // Only the newest unsent update of a lane matters.
+    if (m.type === "lane_update") this.o.store.dropQueuedLaneUpdates(m.lane.id);
+    this.seqById.set(m.id, this.o.store.pushOutbox(m));
+    if (this.state === "online") this.send(m);
+  }
+
+  /** Replays everything the room hasn't acknowledged, oldest first. */
+  private flush(): void {
+    let after = 0;
+    for (;;) {
+      const batch = this.o.store.peekOutbox(1000, after);
+      for (const { seq, message } of batch) {
+        const m = message as ClientMessage;
+        this.seqById.set(m.id, seq);
+        this.send(m);
+        after = seq;
+      }
+      if (batch.length < 1000) return;
+    }
+  }
+
+  private acknowledged(id: string): void {
+    const seq = this.seqById.get(id);
+    if (seq === undefined) return;
+    this.seqById.delete(id);
+    this.o.store.ackOutbox(seq);
+  }
+
+  private receive(text: string): void {
+    let parsed: ServerMessage;
+    try {
+      parsed = ServerMessageSchema.parse(JSON.parse(text));
+    } catch (err) {
+      this.o.log(
+        `sync: ignoring a malformed message from the room: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return;
+    }
+    switch (parsed.type) {
+      case "welcome":
+        return;
+      case "room_state":
+        this.room = parsed.state;
+        this.state = "online";
+        this.lastError = null;
+        this.published.clear();
+        this.flush();
+        this.publish();
+        return void this.mirror();
+      case "delta":
+        this.room = applyDelta(this.room, parsed.delta);
+        return void this.mirror();
+      case "ack":
+        this.acknowledged(parsed.id);
+        return;
+      case "claim_result": {
+        this.acknowledged(parsed.id);
+        const waiter = this.waiting.get(parsed.id);
+        if (waiter) {
+          this.waiting.delete(parsed.id);
+          waiter(parsed);
+          return;
+        }
+        // A claim made offline was replayed and refused: the room decides.
+        if (!parsed.ok)
+          this.o.engine.revokeClaim(
+            syncClaimId(this.o.machineId, parsed.id),
+            `refused by the team room (held by ${parsed.conflict?.laneLabel ?? "another lane"})`,
+          );
+        return;
+      }
+      case "error":
+        this.o.log(`sync: the room refused ${parsed.id ?? "a message"}: ${parsed.code} ${parsed.message}`);
+        // A message the room will never accept would block the outbox forever.
+        if (parsed.id && parsed.code !== "internal" && parsed.code !== "rate_limited") {
+          const seq = this.seqById.get(parsed.id);
+          if (seq !== undefined) this.o.store.dropOutbox(seq);
+          this.seqById.delete(parsed.id);
+        }
+        if (parsed.code === "unsupported_version") this.lastError = parsed.message;
+        return;
+      case "pong":
+        return;
+    }
+  }
+
+  /** Hands other machines' lanes, change sets and claims to the engine. */
+  private mirror(): Promise<void> {
+    const mine = (id: string) => this.room.lanes.find((l) => l.id === id)?.machineId === this.o.machineId;
+    const lanes = this.room.lanes.filter((l) => l.machineId !== this.o.machineId);
+    const twin = (l: SyncedLane) => lanes.some((o) => o.id !== l.id && o.label === l.label);
+    const remote: RemoteLane[] = lanes.map((l) => {
+      const cs = this.room.changeSets.find((c) => c.laneId === l.id);
+      return {
+        id: l.id,
+        label: `${l.label} (${l.owner.login || l.machineId.slice(0, 8)}${twin(l) ? `, ${l.machineId.slice(0, 6)}` : ""})`,
+        machineId: l.machineId,
+        owner: l.owner.login ?? null,
+        branch: l.branch,
+        baseRef: l.baseRef,
+        status: l.status,
+        agents: l.agents,
+        changedSymbols: cs?.symbolChanges.length ?? 0,
+        changedFiles: cs?.files.length ?? 0,
+      };
+    });
+    const remoteIds = new Set(remote.map((l) => l.id));
+    return this.o.engine.setRemote({
+      lanes: remote,
+      changeSets: this.room.changeSets.filter((c) => remoteIds.has(c.laneId)) as LaneChangeSet[],
+      claims: this.room.claims.filter((c) => !mine(c.laneId)),
+    });
+  }
+
+  private syncedLane(
+    lane: ReturnType<Engine["localLanes"]>[number]["lane"],
+    agents: ReturnType<Engine["localLanes"]>[number]["agents"],
+  ): SyncedLane {
+    return {
+      id: syncLaneId(this.o.machineId, lane.id),
+      machineId: this.o.machineId,
+      label: lane.label,
+      branch: lane.branch,
+      baseRef: lane.baseRef,
+      baseCommit: lane.baseCommit,
+      headCommit: lane.headCommit,
+      owner: {},
+      agents: agents.map((a) => ({
+        sessionId: a.sessionId,
+        kind: a.kind,
+        ...(this.o.shareIntents && a.intent ? { intent: a.intent } : {}),
+      })),
+      lastActivityAt: lane.lastActivityAt,
+      status: lane.status,
+    };
+  }
+
+  /** The change set as the room may see it: room lane ids, no signature text or local ranges. */
+  private syncedChangeSet(roomLaneId: string, cs: LaneChangeSet): SyncedChangeSet {
+    return SyncedChangeSetSchema.parse({
+      ...cs,
+      laneId: roomLaneId,
+      symbolChanges: cs.symbolChanges.map((c) => ({ ...c, laneId: roomLaneId })),
+      referencesAdded: cs.referencesAdded.map((r) => ({ ...r, laneId: roomLaneId })),
+    });
+  }
+
+  private readonly arbiter: ClaimArbiter = {
+    request: (req) => {
+      const msg: ClientMessage = {
+        id: randomUUID(),
+        type: "claim_create",
+        laneId: syncLaneId(this.o.machineId, req.laneId),
+        ...(req.sessionId ? { sessionId: req.sessionId } : {}),
+        target: req.target,
+        intent: req.intent,
+        mode: req.mode,
+        ttlMinutes: req.ttlMinutes,
+      };
+      // The id the room will give the claim, so a provisional claim keeps it once the room accepts.
+      const provisional: Claim = {
+        id: syncClaimId(this.o.machineId, msg.id),
+        laneId: req.laneId,
+        target: req.target,
+        intent: req.intent,
+        mode: req.mode,
+        createdAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + req.ttlMinutes * 60_000).toISOString(),
+      };
+      this.enqueue(msg);
+      if (this.state !== "online") return Promise.resolve({ ok: true, claim: provisional });
+      return new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          this.waiting.delete(msg.id);
+          resolve({ ok: true, claim: provisional });
+        }, this.o.claimTimeoutMs ?? 3000);
+        this.waiting.set(msg.id, (r) => {
+          clearTimeout(timer);
+          if (r.ok && r.claim) resolve({ ok: true, claim: { ...r.claim, laneId: req.laneId } });
+          else if (r.conflict) resolve({ ok: false, conflict: r.conflict });
+          else resolve({ ok: true, claim: provisional });
+        });
+      });
+    },
+    released: (ids) => {
+      for (const claimId of ids) this.enqueue({ id: randomUUID(), type: "claim_release", claimId });
+    },
+    renewed: (ids, ttlMinutes) => {
+      for (const claimId of ids) this.enqueue({ id: randomUUID(), type: "claim_renew", claimId, ttlMinutes });
+    },
+  };
+}
+
+function emptyChangeSet(laneId: string, baseCommit: string): SyncedChangeSet {
+  return {
+    laneId,
+    baseCommit,
+    computedAt: new Date().toISOString(),
+    files: [],
+    symbolChanges: [],
+    referencesAdded: [],
+    special: [],
+  };
+}

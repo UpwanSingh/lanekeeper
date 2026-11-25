@@ -116,14 +116,16 @@ describe("lk on a three-worktree repository", () => {
     expect(lk(berlin.dir, "daemon", "logs").out).toMatch(/daemon started/);
   });
 
-  it("prints doctor checks, help, version and team/enterprise stubs", () => {
+  it("prints doctor checks, help, version, team sign-in errors and enterprise stubs", () => {
     const { berlin } = fixture();
     const doctor = lk(berlin.dir, "doctor");
     expect(doctor.out).toMatch(/git ≥ 2\.38/);
     expect(doctor.out).toMatch(/daemon/);
     expect(lk(berlin.dir, "--help").out).toMatch(/lk status/);
     expect(lk(berlin.dir, "--version").out).toMatch(/^\d+\.\d+\.\d+/);
-    expect(lk(berlin.dir, "login").out).toMatch(/Lanekeeper Team/);
+    const whoami = lk(berlin.dir, "whoami", "--server", "http://127.0.0.1:9");
+    expect(whoami.code).toBe(2);
+    expect(whoami.err).toMatch(/Not signed in to http:\/\/127\.0\.0\.1:9/);
     expect(lk(berlin.dir, "usage").out).toMatch(/v2/);
     expect(lk(berlin.dir, "frobnicate").code).toBe(2);
   });

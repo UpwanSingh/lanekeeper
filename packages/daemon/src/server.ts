@@ -26,6 +26,7 @@ import {
 import { Engine, type LaneLabels, type StatusResult } from "./engine.ts";
 import { rotatingLog } from "./log.ts";
 import { type DaemonPaths, daemonPaths } from "./paths.ts";
+import { startTeamSync, type TeamSync } from "./team.ts";
 
 export interface DaemonOptions {
   repoRoot: string;
@@ -38,6 +39,8 @@ export interface DaemonOptions {
   /** Exit when RSS exceeds this; the next client call restarts the daemon (default 800 MB). */
   maxRssBytes?: number;
   machineId?: string;
+  /** Reported to the team room (lk's version). */
+  clientVersion?: string;
 }
 
 export interface RunningDaemon {
@@ -121,7 +124,7 @@ export interface IpcResults {
   suppress: { ok: boolean };
   mergePlan: Result<"mergePlan">;
   reindex: { ok: true };
-  syncStatus: { enabled: false; message: string };
+  syncStatus: ReturnType<TeamSync["status"]>;
   usage: { rows: never[]; message: string };
   shutdown: { ok: true };
 }
@@ -151,6 +154,12 @@ export async function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     rmSync(paths.lockFile, { force: true });
     throw err;
   }
+  const team = startTeamSync(engine, {
+    commonDir,
+    machineId: engine.machineId,
+    clientVersion: opts.clientVersion ?? "0.0.0",
+    log,
+  });
   // daemon.idleTimeout in .lanekeeper/config.yml (read once at start; a running daemon keeps its timeout).
   const idleMs = opts.idleMs ?? parseDuration(engine.config.daemon.idleTimeout);
   const pollMs = opts.pollMs ?? 5_000;
@@ -245,10 +254,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       return engine.mergePlan();
     },
     reindex: () => engine.reindex().then(() => ({ ok: true as const })),
-    syncStatus: () => ({
-      enabled: false as const,
-      message: "Team sync is part of Lanekeeper Team (coming in v1).",
-    }),
+    syncStatus: () => team.status(),
     usage: () => ({ rows: [], message: "Cost tracking is part of Lanekeeper Enterprise (coming in v2)." }),
     shutdown: () => {
       setImmediate(() => void close());
@@ -384,6 +390,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       for (let i = 0; i < 60 && inflight > 0; i++) await new Promise((r) => setTimeout(r, 50));
       for (const sock of connections) sock.destroy();
       await stopped;
+      team.stop();
       await engine.idle();
       rmSync(paths.pidFile, { force: true });
       if (process.platform !== "win32") rmSync(paths.socket, { force: true });

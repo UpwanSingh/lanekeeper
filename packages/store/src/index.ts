@@ -441,16 +441,40 @@ export class Store {
     }));
   }
 
-  pushOutbox(message: unknown): void {
-    this.db.run("INSERT INTO sync_outbox (json, created_at) VALUES (?, ?)", [
-      JSON.stringify(message),
-      new Date().toISOString(),
-    ]);
+  /** Queues a message for the team room; returns its sequence number. */
+  pushOutbox(message: unknown): number {
+    return this.db.transaction(() => {
+      this.db.run("INSERT INTO sync_outbox (json, created_at) VALUES (?, ?)", [
+        JSON.stringify(message),
+        new Date().toISOString(),
+      ]);
+      return Number(this.db.get<{ seq: number }>("SELECT last_insert_rowid() AS seq")?.seq);
+    });
   }
 
-  peekOutbox(limit: number): { seq: number; message: unknown }[] {
+  /** Drops queued lane updates for one lane (a newer one replaces them). */
+  dropQueuedLaneUpdates(laneId: string): void {
+    this.db.run(
+      "DELETE FROM sync_outbox WHERE json_extract(json, '$.type') = 'lane_update' AND json_extract(json, '$.lane.id') = ?",
+      [laneId],
+    );
+  }
+
+  outboxSize(): number {
+    return Number(this.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM sync_outbox")?.n ?? 0);
+  }
+
+  /** Removes one queued message (the room refused it). */
+  dropOutbox(seq: number): void {
+    this.db.run("DELETE FROM sync_outbox WHERE seq = ?", [seq]);
+  }
+
+  peekOutbox(limit: number, afterSeq = 0): { seq: number; message: unknown }[] {
     return this.db
-      .all<{ seq: number; json: string }>("SELECT seq, json FROM sync_outbox ORDER BY seq LIMIT ?", [limit])
+      .all<{ seq: number; json: string }>(
+        "SELECT seq, json FROM sync_outbox WHERE seq > ? ORDER BY seq LIMIT ?",
+        [afterSeq, limit],
+      )
       .map((r) => ({ seq: Number(r.seq), message: JSON.parse(r.json) as unknown }));
   }
 
