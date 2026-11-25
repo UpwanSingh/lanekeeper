@@ -1,8 +1,7 @@
 import { spawn } from "node:child_process";
-import { copyFile, mkdtemp, readFile, rm, stat, utimes } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { copyFile, mkdir, readFile, stat, utimes, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import type { FileChange, Hunk } from "@lanekeeper/protocol";
+import { type FileChange, type Hunk, hex16 } from "@lanekeeper/protocol";
 import {
   assertRef,
   BASE_ARGS as BASE_ARGS_FOR_SPAWN,
@@ -365,43 +364,77 @@ const SNAPSHOT_ENV = {
   GIT_COMMITTER_DATE: "@0 +0000",
 };
 
-/**
- * Captures the worktree (tracked changes + untracked, non-ignored files) as a dangling commit, using a
- * private copy of the index. The user's index, stash, refs and HEAD are never modified.
- */
-export async function snapshotWorktree(worktree: string): Promise<Snapshot> {
-  const [head, status, indexPath] = await Promise.all([
-    revParse(worktree, "HEAD"),
-    git(["status", "--porcelain=v1", "-z", "-uall", "--ignore-submodules=all"], { cwd: worktree }),
-    gitLine(["rev-parse", "--path-format=absolute", "--git-path", "index"], { cwd: worktree }),
-  ]);
-  if (status === "") return { commit: head, head, dirty: false };
+const snapshotQueues = new Map<string, Promise<unknown>>();
 
-  const tmp = await mkdtemp(join(tmpdir(), "lk-index-"));
-  const tmpIndex = join(tmp, "index");
-  try {
-    const env = { ...SNAPSHOT_ENV, GIT_INDEX_FILE: tmpIndex };
+/**
+ * Captures the worktree (tracked changes + untracked, non-ignored files) as a dangling commit, through a
+ * private index kept under `<git-common-dir>/lanekeeper/index/`. The user's index, stash, refs and HEAD are
+ * never modified. Snapshots of one worktree run one at a time (they share the private index).
+ */
+export function snapshotWorktree(worktree: string): Promise<Snapshot> {
+  const previous = snapshotQueues.get(worktree) ?? Promise.resolve();
+  const run = previous.then(
+    () => takeSnapshot(worktree),
+    () => takeSnapshot(worktree),
+  );
+  snapshotQueues.set(
+    worktree,
+    run.catch(() => undefined),
+  );
+  return run;
+}
+
+async function takeSnapshot(worktree: string): Promise<Snapshot> {
+  const [head = "", headTree = "", indexPath = "", commonDir = ""] = (
+    await git(
+      [
+        "rev-parse",
+        "--path-format=absolute",
+        "HEAD",
+        "HEAD^{tree}",
+        "--git-path",
+        "index",
+        "--git-common-dir",
+      ],
+      {
+        cwd: worktree,
+      },
+    )
+  )
+    .trim()
+    .split("\n");
+  // The private index persists between snapshots so its stat cache stays warm: `add -A` then only stats files.
+  // It is re-seeded from the user's index whenever HEAD moves.
+  const dir = join(commonDir, "lanekeeper", "index");
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const privateIndex = join(dir, hex16(worktree));
+  const headMarker = `${privateIndex}.head`;
+  const env = { ...SNAPSHOT_ENV, GIT_INDEX_FILE: privateIndex };
+  const seededFor = await readFile(headMarker, "utf8").catch((err: NodeJS.ErrnoException) => {
+    if (err.code === "ENOENT") return "";
+    throw err;
+  });
+  if (seededFor.trim() !== head) {
     try {
-      // Starting from a copy keeps the stat cache, so `add -A` only rehashes files that actually changed. The
-      // copy keeps the original's timestamps: git treats entries as "racily clean" (and re-reads them) by
-      // comparing them with the index file's mtime, and a fresh mtime would make it trust stale stat data.
+      // The copy keeps the original's timestamps: git decides which entries are "racily clean" (stat can't be
+      // trusted, content must be re-read) by comparing them with the index file's mtime.
       const st = await stat(indexPath);
-      await copyFile(indexPath, tmpIndex);
-      await utimes(tmpIndex, st.atime, st.mtime);
+      await copyFile(indexPath, privateIndex);
+      await utimes(privateIndex, st.atime, st.mtime);
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
       await git(["read-tree", head], { cwd: worktree, env });
     }
-    await git(["add", "-A", "--", ":/"], { cwd: worktree, env });
-    const tree = await gitLine(["write-tree"], { cwd: worktree, env });
-    const commit = await gitLine(["commit-tree", tree, "-p", head, "-m", "lanekeeper snapshot"], {
-      cwd: worktree,
-      env,
-    });
-    return { commit, head, dirty: true };
-  } finally {
-    await rm(tmp, { recursive: true, force: true });
+    await writeFile(headMarker, `${head}\n`, { mode: 0o600 });
   }
+  await git(["add", "-A", "--", ":/"], { cwd: worktree, env });
+  const tree = await gitLine(["write-tree"], { cwd: worktree, env });
+  if (tree === headTree) return { commit: head, head, dirty: false };
+  const commit = await gitLine(["commit-tree", tree, "-p", head, "-m", "lanekeeper snapshot"], {
+    cwd: worktree,
+    env,
+  });
+  return { commit, head, dirty: true };
 }
 
 // ---------------------------------------------------------------------------------------------------------

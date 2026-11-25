@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "bench": "node src/cli.ts",
-    "perf": "node src/perf.ts",
+    "perf": "node --expose-gc src/perf.ts",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
