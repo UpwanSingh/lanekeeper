@@ -19,5 +19,13 @@
   "devDependencies": {
     "@lanekeeper/daemon": "workspace:*",
     "wrangler": "4.168.0"
+  },
+  "exports": {
+    "./app": "./src/app.ts",
+    "./auth": "./src/auth.ts",
+    "./store": "./src/store.ts",
+    "./db": "./src/db.ts",
+    "./crypto": "./src/crypto.ts",
+    "./seats": "./src/seats.ts"
   }
 }

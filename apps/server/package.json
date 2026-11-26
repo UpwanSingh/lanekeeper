@@ -1,0 +1,23 @@
+{
+  "name": "@lanekeeper/server",
+  "private": true,
+  "type": "module",
+  "description": "Self-hosted Lanekeeper API server (Node), reusing the Cloudflare routes behind the Db interface",
+  "scripts": {
+    "dev": "node --env-file=.env.local src/main.ts",
+    "start": "node src/main.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@hono/node-server": "2.1.11",
+    "@lanekeeper/cloud": "workspace:*",
+    "@lanekeeper/protocol": "workspace:*",
+    "@lanekeeper/rules": "workspace:*",
+    "@lanekeeper/store": "workspace:*",
+    "hono": "4.13.22",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6"
+  }
+}

@@ -6,7 +6,40 @@ import { safeEqual } from "./crypto.ts";
 import { d1 } from "./db.ts";
 import { type Scope, tokenPrincipal, webSession } from "./store.ts";
 
-export interface AppEnv extends Env {
+/** The subset of D1's shape we actually use (prepared statements + `batch`). */
+export interface Database {
+  prepare(sql: string): {
+    bind(...params: unknown[]): {
+      first<T = unknown>(): Promise<T | null>;
+      all<T = unknown>(): Promise<{ results: T[] }>;
+      run(): Promise<{ meta: { changes?: number } }>;
+    };
+  };
+  batch(statements: unknown[]): Promise<unknown>;
+}
+
+/** The room namespace shape the Hono app depends on: a per-id handle with `fetch` (WS upgrade) and `summary` (RPC). */
+export interface RoomNamespace {
+  getByName(id: string): {
+    fetch(req: Request): Promise<Response>;
+    summary(): Promise<{ lanes: number; agents: number; openHigh: number; openWarn: number }>;
+  };
+}
+
+export interface AppEnv {
+  /** The API's own public URL (also governs the dev-login allow-list). */
+  API_URL: string;
+  /** The dashboard URL (CORS origin and the Origin required to open a room from a browser). */
+  APP_URL: string;
+  /** Relational store (D1 on Workers, node:sqlite on the self-hosted server). */
+  DB: Database;
+  /** Per-repository room namespace (Durable Object in the cloud; stub in the self-hosted server). */
+  ROOM: RoomNamespace;
+  /**
+   * The caller's IP, set per request by the self-hosted server from its socket or trusted proxy. Never configure
+   * it on Cloudflare (there the trusted source is `cf-connecting-ip`).
+   */
+  CLIENT_IP?: string;
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
   /** "1" enables POST /v1/auth/dev-login for local development and tests (localhost only). */

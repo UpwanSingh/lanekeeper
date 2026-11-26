@@ -24,6 +24,7 @@ import {
 import { applyBillingEvent, effectivePlan, type Plan, planAllows } from "./billing/state.ts";
 import { decryptSecret, encryptSecret, signState, verifyState } from "./crypto.ts";
 import { d1 } from "./db.ts";
+import { clientIp, rateLimit, tokenBucket } from "./ratelimit.ts";
 import { ciBreakMessage, notify, parseSettings, SLACK_SCOPES, slackApi } from "./slack.ts";
 import {
   acceptInvite,
@@ -64,6 +65,15 @@ import {
 } from "./store.ts";
 
 export const app = new Hono<App>().basePath("/v1");
+
+// Per-key limiters for the abuse surfaces (PLAN.md §28/§30). Device polling is also paced per device code by the
+// RFC 8628 `slow_down` answer in pollDevice; its IP bucket only stops hammering with guessed codes and leaves room
+// for several people signing in behind one NAT. The Paddle webhook isn't IP-limited: every customer's events come
+// from Paddle's few addresses, and its signature check already rejects forgeries.
+const deviceStartLimit = tokenBucket(5, 0.5); // 5 at once, then one every 2 s per IP
+const devicePollLimit = tokenBucket(120, 2); // 120 at once, then 2 a second per IP
+const tokenMintLimit = tokenBucket(10, 10 / 60); // 10 a minute per user
+const oauthCallbackLimit = tokenBucket(60, 1); // 60 at once, then 1 a second per IP
 
 /** zod validation failures in the API's error shape. */
 const json = <S extends z.ZodType>(schema: S) =>
@@ -207,41 +217,51 @@ app.post("/auth/logout", requireAuth(), async (c) => {
 
 // ---- CLI sign-in: device flow (RFC 8628 shape)
 
-app.post("/auth/device/start", json(z.object({ clientName: z.string().min(1).max(100) })), async (c) => {
-  const { deviceCode, userCode } = await startDevice(d1(c.env.DB), c.req.valid("json").clientName);
-  const verification = `${c.env.APP_URL}/device`;
-  return c.json({
-    device_code: deviceCode,
-    user_code: userCode,
-    verification_uri: verification,
-    verification_uri_complete: `${verification}?code=${userCode}`,
-    expires_in: DEVICE_EXPIRES_S,
-    interval: DEVICE_INTERVAL_S,
-  });
-});
+app.post(
+  "/auth/device/start",
+  rateLimit(deviceStartLimit, (c) => `device:${clientIp(c)}`),
+  json(z.object({ clientName: z.string().min(1).max(100) })),
+  async (c) => {
+    const { deviceCode, userCode } = await startDevice(d1(c.env.DB), c.req.valid("json").clientName);
+    const verification = `${c.env.APP_URL}/device`;
+    return c.json({
+      device_code: deviceCode,
+      user_code: userCode,
+      verification_uri: verification,
+      verification_uri_complete: `${verification}?code=${userCode}`,
+      expires_in: DEVICE_EXPIRES_S,
+      interval: DEVICE_INTERVAL_S,
+    });
+  },
+);
 
-app.post("/auth/device/poll", json(z.object({ deviceCode: z.string().min(1).max(100) })), async (c) => {
-  const db = d1(c.env.DB);
-  const r = await pollDevice(db, c.req.valid("json").deviceCode);
-  if (r.status !== "approved") {
-    const code = {
-      pending: "authorization_pending",
-      slow_down: "slow_down",
-      denied: "access_denied",
-      expired: "expired_token",
-    }[r.status];
-    return apiError(
-      c,
-      400,
-      code,
-      r.status === "pending"
-        ? "Waiting for you to confirm the code in the browser."
-        : `Device sign-in ${r.status}.`,
-    );
-  }
-  const t = await createApiToken(db, { userId: r.userId, name: r.clientName, scopes: ["sync", "read"] });
-  return c.json({ token: t.token, token_id: t.id });
-});
+app.post(
+  "/auth/device/poll",
+  rateLimit(devicePollLimit, (c) => `poll:${clientIp(c)}`),
+  json(z.object({ deviceCode: z.string().min(1).max(100) })),
+  async (c) => {
+    const db = d1(c.env.DB);
+    const r = await pollDevice(db, c.req.valid("json").deviceCode);
+    if (r.status !== "approved") {
+      const code = {
+        pending: "authorization_pending",
+        slow_down: "slow_down",
+        denied: "access_denied",
+        expired: "expired_token",
+      }[r.status];
+      return apiError(
+        c,
+        400,
+        code,
+        r.status === "pending"
+          ? "Waiting for you to confirm the code in the browser."
+          : `Device sign-in ${r.status}.`,
+      );
+    }
+    const t = await createApiToken(db, { userId: r.userId, name: r.clientName, scopes: ["sync", "read"] });
+    return c.json({ token: t.token, token_id: t.id });
+  },
+);
 
 app.post(
   "/auth/device/approve",
@@ -281,6 +301,7 @@ app.post(
   "/tokens",
   requireAuth("admin"),
   requireUnscoped,
+  rateLimit(tokenMintLimit, (c) => `tokens:${principal(c).userId}`),
   json(
     z.object({
       name: z.string().min(1).max(100),
@@ -742,50 +763,54 @@ const OAuthAccess = z.object({
   team: z.object({ id: z.string(), name: z.string() }),
 });
 
-app.get("/slack/oauth/callback", async (c) => {
-  const e = c.env;
-  if (!e.SLACK_CLIENT_ID || !e.SLACK_CLIENT_SECRET || !e.SECRETS_KEY)
-    return apiError(c, 500, "not_configured", "Slack isn't configured.");
-  const { code, state, error } = c.req.query();
-  const payload = state ? await verifyState(e.SECRETS_KEY, state) : null;
-  if (error || !code || !payload)
-    return apiError(
-      c,
-      400,
-      "bad_state",
-      error ?? "The Slack link expired or was tampered with. Connect again.",
-    );
-  const [orgId, userId] = payload.split(":") as [string, string];
-  const db = d1(e.DB);
-  const org = await db.first<{ slug: string }>("SELECT slug FROM orgs WHERE id = ?", orgId);
-  const role = await roleIn(db, orgId, userId);
-  if (!org || !role || !canManage(role))
-    return apiError(c, 403, "forbidden", "Only owners and admins connect Slack.");
-  const res = await fetch(`${e.SLACK_API_URL ?? "https://slack.com/api"}/oauth.v2.access`, {
-    method: "POST",
-    headers: {
-      Authorization: `Basic ${btoa(`${e.SLACK_CLIENT_ID}:${e.SLACK_CLIENT_SECRET}`)}`,
-      "Content-Type": "application/x-www-form-urlencoded",
-    },
-    body: new URLSearchParams({ code, redirect_uri: `${e.API_URL}/v1/slack/oauth/callback` }),
-  });
-  const body: unknown = await res.json();
-  const ok = z.object({ ok: z.boolean(), error: z.string().optional() }).parse(body);
-  if (!ok.ok) return apiError(c, 400, "slack", `Slack said: ${ok.error ?? "unknown error"}`);
-  const access = OAuthAccess.parse(body);
-  await db.run(
-    `INSERT INTO slack_installs (org_id, team_id, team_name, bot_token_enc, installed_by, installed_at) VALUES (?, ?, ?, ?, ?, ?)
+app.get(
+  "/slack/oauth/callback",
+  rateLimit(oauthCallbackLimit, (c) => `slack-oauth:${clientIp(c)}`),
+  async (c) => {
+    const e = c.env;
+    if (!e.SLACK_CLIENT_ID || !e.SLACK_CLIENT_SECRET || !e.SECRETS_KEY)
+      return apiError(c, 500, "not_configured", "Slack isn't configured.");
+    const { code, state, error } = c.req.query();
+    const payload = state ? await verifyState(e.SECRETS_KEY, state) : null;
+    if (error || !code || !payload)
+      return apiError(
+        c,
+        400,
+        "bad_state",
+        error ?? "The Slack link expired or was tampered with. Connect again.",
+      );
+    const [orgId, userId] = payload.split(":") as [string, string];
+    const db = d1(e.DB);
+    const org = await db.first<{ slug: string }>("SELECT slug FROM orgs WHERE id = ?", orgId);
+    const role = await roleIn(db, orgId, userId);
+    if (!org || !role || !canManage(role))
+      return apiError(c, 403, "forbidden", "Only owners and admins connect Slack.");
+    const res = await fetch(`${e.SLACK_API_URL ?? "https://slack.com/api"}/oauth.v2.access`, {
+      method: "POST",
+      headers: {
+        Authorization: `Basic ${btoa(`${e.SLACK_CLIENT_ID}:${e.SLACK_CLIENT_SECRET}`)}`,
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: new URLSearchParams({ code, redirect_uri: `${e.API_URL}/v1/slack/oauth/callback` }),
+    });
+    const body: unknown = await res.json();
+    const ok = z.object({ ok: z.boolean(), error: z.string().optional() }).parse(body);
+    if (!ok.ok) return apiError(c, 400, "slack", `Slack said: ${ok.error ?? "unknown error"}`);
+    const access = OAuthAccess.parse(body);
+    await db.run(
+      `INSERT INTO slack_installs (org_id, team_id, team_name, bot_token_enc, installed_by, installed_at) VALUES (?, ?, ?, ?, ?, ?)
      ON CONFLICT (org_id) DO UPDATE SET team_id = excluded.team_id, team_name = excluded.team_name,
        bot_token_enc = excluded.bot_token_enc, installed_by = excluded.installed_by, installed_at = excluded.installed_at`,
-    orgId,
-    access.team.id,
-    access.team.name,
-    await encryptSecret(e.SECRETS_KEY, access.access_token),
-    userId,
-    new Date().toISOString(),
-  );
-  return c.redirect(`${e.APP_URL}/${org.slug}/settings?slack=connected`);
-});
+      orgId,
+      access.team.id,
+      access.team.name,
+      await encryptSecret(e.SECRETS_KEY, access.access_token),
+      userId,
+      new Date().toISOString(),
+    );
+    return c.redirect(`${e.APP_URL}/${org.slug}/settings?slack=connected`);
+  },
+);
 
 app.get("/orgs/:org/slack/channels", requireAuth("read"), async (c) => {
   const m = await memberOrg(c);

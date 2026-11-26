@@ -1,0 +1,197 @@
+// The self-hosted Lanekeeper server end to end: start it with an ephemeral SQLite DB, exercise the same API
+// routes the cloud serves (auth, orgs, tokens, repos, billing), and check that the room WebSocket is honestly
+// declined with 503 (team sync is hosted-only in this release — PLAN.md §27 self-host v2.1).
+import { createServer } from "node:net";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { type RunningServer, startServer } from "../src/main.ts";
+
+let server: RunningServer;
+
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const s = createServer();
+    s.listen(0, "127.0.0.1", () => {
+      const port = (s.address() as { port: number }).port;
+      s.close(() => resolve(port));
+    });
+    s.on("error", reject);
+  });
+}
+
+beforeAll(async () => {
+  const port = await freePort();
+  server = await startServer({
+    port,
+    databasePath: ":memory:",
+    apiUrl: `http://127.0.0.1:${port}`,
+    appUrl: "http://localhost:4321",
+    // Stray variables named like bindings must not replace them: every route below fails if they did.
+    env: { DEV_LOGIN: "1", DB: "not-a-database", ROOM: "not-a-room", API_URL: "https://elsewhere.example" },
+    seatSyncIntervalMs: 0,
+  });
+}, 60_000);
+afterAll(async () => {
+  await server?.close();
+});
+
+/** Local-dev sign-in: returns the session cookie and a caller bound to it. */
+async function signIn(login: string): Promise<{
+  cookie: string;
+  csrf: string;
+  call: (method: string, path: string, body?: unknown) => Promise<Response>;
+}> {
+  const res = await fetch(`${server.url}/v1/auth/dev-login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ githubId: Math.floor(Math.random() * 1_000_000), login }),
+  });
+  if (!res.ok) throw new Error(`dev-login ${res.status}: ${await res.text()}`);
+  const cookie = (res.headers.get("set-cookie") ?? "").split(";")[0]!;
+  const { csrf } = (await res.json()) as { csrf: string };
+  const call = (method: string, path: string, body?: unknown) =>
+    fetch(`${server.url}${path}`, {
+      method,
+      headers: {
+        Cookie: cookie,
+        "X-CSRF-Token": csrf,
+        ...(body ? { "Content-Type": "application/json" } : {}),
+      },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+  return { cookie, csrf, call };
+}
+
+describe("self-hosted Lanekeeper server", () => {
+  it("serves health, config, and the HTTP routes the cloud serves", async () => {
+    expect(await (await fetch(`${server.url}/v1/health`)).json()).toEqual({ ok: true });
+    const config = (await (await fetch(`${server.url}/v1/auth/config`)).json()) as {
+      github: boolean;
+      devLogin: boolean;
+    };
+    expect(config).toEqual({ github: false, devLogin: true });
+
+    const owner = await signIn("owner");
+    const orgRes = (await (await owner.call("POST", "/v1/orgs", { slug: "acme", name: "Acme" })).json()) as {
+      org: { id: string };
+    };
+    expect(orgRes.org.id).toMatch(/.+/);
+
+    // Mint an API token with sync scope — same code path the device flow uses.
+    const token = (
+      (await (await owner.call("POST", "/v1/tokens", { name: "daemon", scopes: ["sync"] })).json()) as {
+        token: string;
+      }
+    ).token;
+    expect(token).toMatch(/^lk_live_/);
+
+    // Link a repository.
+    const repo = (
+      (await (
+        await fetch(`${server.url}/v1/orgs/acme/repos`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ repoKey: "aa".repeat(16), displayName: "acme/app" }),
+        })
+      ).json()) as { repo: { id: string } }
+    ).repo;
+    expect(repo.id).toMatch(/.+/);
+
+    // A new org starts on the 14-day Team trial even on the self-host.
+    const billing = (await (await owner.call("GET", "/v1/orgs/acme/billing")).json()) as {
+      billing: { effectivePlan: string; status: string };
+    };
+    expect(billing.billing).toMatchObject({ effectivePlan: "team", status: "trialing" });
+
+    // The overview reports zero live counts (self-host doesn't host the room).
+    const overview = (await (await owner.call("GET", "/v1/orgs/acme/overview")).json()) as {
+      repos: { live: { lanes: number; agents: number } }[];
+    };
+    expect(overview.repos).toHaveLength(1);
+    expect(overview.repos[0]!.live).toEqual({ lanes: 0, agents: 0, openHigh: 0, openWarn: 0 });
+  });
+
+  it("refuses the room WebSocket with 503 and a message pointing at the cloud", async () => {
+    const owner = await signIn("op2");
+    await owner.call("POST", "/v1/orgs", { slug: "beta", name: "Beta" });
+    const token = (
+      (await (await owner.call("POST", "/v1/tokens", { name: "sync", scopes: ["sync"] })).json()) as {
+        token: string;
+      }
+    ).token;
+    const linked = (
+      (await (
+        await fetch(`${server.url}/v1/orgs/beta/repos`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ repoKey: "bb".repeat(16), displayName: "beta/app" }),
+        })
+      ).json()) as { repo: { id: string } }
+    ).repo;
+    // A plain GET (without Upgrade) proves the route exists and is reachable with the token.
+    const probe = await fetch(`${server.url}/v1/repos/${linked.id}/room`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(probe.status).toBe(400);
+    expect(((await probe.json()) as { error: { code: string } }).error.code).toBe("upgrade_required");
+
+    // A real WebSocket upgrade reaches the stub; `.fetch()` returns a 503, so the handshake is refused.
+    const ws = new WebSocket(`${server.url.replace("http", "ws")}/v1/repos/${linked.id}/room`, {
+      headers: { Authorization: `Bearer ${token}` },
+    } as never);
+    const result = await new Promise<{ error: boolean; body?: string }>((resolve) => {
+      ws.addEventListener("open", () => resolve({ error: false }));
+      ws.addEventListener("error", (e: { message?: string } & Event) =>
+        resolve({ error: true, body: String(e.message ?? "") }),
+      );
+    });
+    expect(result.error).toBe(true);
+    // The handshake was refused (the stub returns 503), so the connection erred rather than opened.
+    // Node's WebSocket surfaces no handshake body here — error presence is the whole signal.
+  });
+
+  it("rate-limits by the socket address, ignoring client-sent IP headers", async () => {
+    // Without trustProxy, cf-connecting-ip and x-forwarded-for come from the client, so a fresh value per request
+    // must not buy a fresh bucket: the sixth device-flow start in a burst is refused.
+    const start = (i: number) =>
+      fetch(`${server.url}/v1/auth/device/start`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "cf-connecting-ip": `203.0.113.${i}`,
+          "x-forwarded-for": `198.51.100.${i}`,
+        },
+        body: JSON.stringify({ clientName: "spoof" }),
+      });
+    for (let i = 1; i <= 5; i++) expect((await start(i)).status).toBe(200);
+    const over = await start(6);
+    expect(over.status).toBe(429);
+    expect(over.headers.get("Retry-After")).toMatch(/^\d+$/);
+  });
+
+  it("behind a trusted proxy, limits per client from the proxy's last x-forwarded-for entry", async () => {
+    const port = await freePort();
+    const proxied = await startServer({
+      port,
+      databasePath: ":memory:",
+      apiUrl: `http://127.0.0.1:${port}`,
+      appUrl: "http://localhost:4321",
+      trustProxy: true,
+      seatSyncIntervalMs: 0,
+    });
+    try {
+      // The proxy appends the real client last; anything before it is whatever the client sent.
+      const start = (forged: string, client: string) =>
+        fetch(`${proxied.url}/v1/auth/device/start`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-forwarded-for": `${forged}, ${client}` },
+          body: JSON.stringify({ clientName: "proxied" }),
+        });
+      for (let i = 1; i <= 5; i++) expect((await start(`192.0.2.${i}`, "10.9.0.1")).status).toBe(200);
+      expect((await start("192.0.2.99", "10.9.0.1")).status).toBe(429);
+      // Another client behind the same proxy has its own bucket.
+      expect((await start("192.0.2.1", "10.9.0.2")).status).toBe(200);
+    } finally {
+      await proxied.close();
+    }
+  });
+});

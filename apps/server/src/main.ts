@@ -1,0 +1,129 @@
+// The self-hosted Lanekeeper API (PLAN.md §27). Runs the same Hono routes as the Cloudflare host against a
+// node:sqlite-backed `Db`. Team sync (the room WebSocket) is Cloudflare-only in this release — see room-stub.
+import type { IncomingMessage } from "node:http";
+import { serve } from "@hono/node-server";
+import { app } from "@lanekeeper/cloud/app";
+import type { AppEnv } from "@lanekeeper/cloud/auth";
+import { syncSeats } from "@lanekeeper/cloud/seats";
+import { openServerDb } from "./db.ts";
+import { ROOM_STUB } from "./room-stub.ts";
+
+/** The optional settings the routes read; nothing else from the environment reaches `c.env`. */
+const OPTIONAL_KEYS = [
+  "GITHUB_CLIENT_ID",
+  "GITHUB_CLIENT_SECRET",
+  "DEV_LOGIN",
+  "SECRETS_KEY",
+  "PADDLE_API_URL",
+  "PADDLE_API_KEY",
+  "PADDLE_WEBHOOK_SECRET",
+  "PADDLE_PRICE_TEAM_MONTH",
+  "PADDLE_PRICE_TEAM_YEAR",
+  "SLACK_CLIENT_ID",
+  "SLACK_CLIENT_SECRET",
+  "SLACK_API_URL",
+] as const satisfies readonly (keyof AppEnv)[];
+
+export interface ServerOptions {
+  /** Where to listen (default 8080). */
+  port?: number;
+  /** Hostname to bind (default 127.0.0.1 unless HOST is set). */
+  hostname?: string;
+  /** Path to the sqlite file; `:memory:` for an ephemeral database. */
+  databasePath: string;
+  /** API's own public URL (also used to detect dev-login eligibility). */
+  apiUrl: string;
+  /** Dashboard URL (CORS origin and the `Origin` required to open a room from a browser). */
+  appUrl: string;
+  /** Optional settings (GITHUB_CLIENT_*, PADDLE_*, SLACK_*, SECRETS_KEY, DEV_LOGIN); other keys are ignored. */
+  env?: Record<string, string | undefined>;
+  /**
+   * Behind a reverse proxy that appends the client to `x-forwarded-for`: take the client IP from its last entry.
+   * Without it the socket address is used, and `x-forwarded-for` from the request is ignored (clients forge it).
+   */
+  trustProxy?: boolean;
+  /** How often to run the daily seat sync (milliseconds); default 24h. 0 disables the timer (for tests). */
+  seatSyncIntervalMs?: number;
+}
+
+export interface RunningServer {
+  url: string;
+  env: AppEnv;
+  close(): Promise<void>;
+}
+
+/** The caller's IP as this host can vouch for it: the proxy's last `x-forwarded-for` entry, or the socket. */
+function clientAddress(incoming: IncomingMessage, trustProxy: boolean): string {
+  if (trustProxy) {
+    const hops = String(incoming.headers["x-forwarded-for"] ?? "")
+      .split(",")
+      .map((h) => h.trim())
+      .filter(Boolean);
+    const last = hops.at(-1);
+    if (last) return last;
+  }
+  return incoming.socket.remoteAddress ?? "unknown";
+}
+
+/** Starts the server; the returned handle stops the HTTP listener, closes the DB, and clears the timer. */
+export async function startServer(opts: ServerOptions): Promise<RunningServer> {
+  const port = opts.port ?? Number(process.env.PORT ?? 8080);
+  const hostname = opts.hostname ?? process.env.HOST ?? "127.0.0.1";
+  const { db, close: closeDb } = await openServerDb(opts.databasePath);
+
+  // The routes read `c.env`. Only known optional keys are copied in, and the bindings come last, so an
+  // environment variable can never replace the database, the room or the URLs.
+  const optional = Object.fromEntries(
+    OPTIONAL_KEYS.flatMap((k) => (opts.env?.[k] ? [[k, opts.env[k]]] : [])),
+  ) as Partial<AppEnv>;
+  const env: AppEnv = { ...optional, APP_URL: opts.appUrl, API_URL: opts.apiUrl, DB: db, ROOM: ROOM_STUB };
+
+  const seatTimer = opts.seatSyncIntervalMs ?? 24 * 60 * 60 * 1000;
+  let timer: ReturnType<typeof setInterval> | null = null;
+  if (seatTimer > 0 && env.PADDLE_API_KEY)
+    timer = setInterval(() => void syncSeats(env).catch((err) => console.error("seat sync", err)), seatTimer);
+
+  const trustProxy = opts.trustProxy ?? false;
+  const server = serve({
+    // Per request: the client IP this host vouches for, for the rate limiter (see clientIp in the cloud routes).
+    fetch: (req, bindings) =>
+      app.fetch(req, { ...env, CLIENT_IP: clientAddress(bindings.incoming as IncomingMessage, trustProxy) }),
+    port,
+    hostname,
+  });
+  const url = `http://${hostname}:${port}`;
+
+  return {
+    url,
+    env,
+    async close() {
+      if (timer) clearInterval(timer);
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      closeDb();
+    },
+  };
+}
+
+// CLI entry: `node src/main.ts`.
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const required = (name: string) => {
+    const v = process.env[name];
+    if (!v) throw new Error(`${name} is required (see SETUP.md, "Self-hosted server").`);
+    return v;
+  };
+  const server = await startServer({
+    databasePath: process.env.DATABASE_PATH ?? "./lanekeeper.sqlite",
+    apiUrl: required("API_URL"),
+    appUrl: required("APP_URL"),
+    env: process.env,
+    trustProxy: process.env.TRUST_PROXY === "1",
+  });
+  console.log(`Lanekeeper server listening on ${server.url}`);
+  const shutdown = async (signal: string) => {
+    console.log(`\n${signal}, shutting down`);
+    await server.close();
+    process.exit(0);
+  };
+  process.on("SIGINT", () => void shutdown("SIGINT"));
+  process.on("SIGTERM", () => void shutdown("SIGTERM"));
+}

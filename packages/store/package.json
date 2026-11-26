@@ -5,7 +5,8 @@
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./sqlite": "./src/db.ts"
   },
   "files": [
     "dist"
@@ -15,6 +16,10 @@
       ".": {
         "types": "./dist/index.d.ts",
         "import": "./dist/index.js"
+      },
+      "./sqlite": {
+        "types": "./dist/db.d.ts",
+        "import": "./dist/db.js"
       }
     }
   },

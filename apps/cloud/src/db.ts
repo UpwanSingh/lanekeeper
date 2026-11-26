@@ -10,7 +10,7 @@ export interface Db {
 }
 
 /** D1 binding → Db. */
-export function d1(db: D1Database): Db {
+export function d1(db: import("./auth.ts").Database): Db {
   const bind = (sql: string, params: unknown[]) => db.prepare(sql).bind(...params);
   return {
     first: (sql, ...params) => bind(sql, params).first(),

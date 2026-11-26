@@ -99,3 +99,24 @@ The sections below are filled in as each milestone lands (cloud, billing, SSO, r
    `SLACK_CLIENT_SECRET`. `SLACK_API_URL` (var) defaults to `https://slack.com/api`; tests point it at a mock.
 3. `SECRETS_KEY` (above) must be set for Slack to be offered; without `SLACK_CLIENT_ID` the dashboard shows "Slack
    isn't set up on this server". Each org then connects Slack and picks a channel from the dashboard's Settings page.
+
+### Self-hosted server (apps/server)
+
+An alternative to `apps/cloud` for teams that can't send code metadata to Cloudflare. Serves the same HTTP
+API over Node with SQLite; **team sync (the room WebSocket) is Cloudflare-only in this release and will be
+ported in v2.1** — the server returns 503 on `GET /v1/repos/:repoId/room` with a pointer to the cloud, and
+the org overview reports zero live counts.
+
+1. Install & build nothing — run from source with `pnpm --filter @lanekeeper/server start` (Node 22.13+).
+2. Environment: `API_URL` (its own public URL, e.g. `https://lanekeeper.internal`), `APP_URL` (the dashboard
+   origin, for CORS and the `Origin` the dashboard needs), `DATABASE_PATH` (default `./lanekeeper.sqlite`),
+   `PORT` (default 8080) and `HOST` (default `127.0.0.1`; use `0.0.0.0` inside a container).
+   Optional: `GITHUB_CLIENT_ID`/`GITHUB_CLIENT_SECRET` for web sign-in; `SECRETS_KEY` (32+ random chars) to
+   enable Slack; `PADDLE_*` to enable billing; `DEV_LOGIN=1` **only** on a local host.
+3. Put it behind a TLS reverse proxy and set `TRUST_PROXY=1`, so the rate limiter on `/auth/device/*`,
+   `/tokens` and the Slack callback keys on each client (the last `x-forwarded-for` entry, which the proxy
+   appends). Without `TRUST_PROXY` the socket address is used and `x-forwarded-for` is ignored — correct when
+   clients connect directly, but behind a proxy every client would then share the proxy's bucket. Only set
+   `TRUST_PROXY=1` when a proxy really is in front: otherwise clients could write the header themselves.
+4. Nothing else changes for clients: `lk login --server https://lanekeeper.internal`, the Action's
+   `cloud-api-url`, and the dashboard's `VITE_API_URL` all point at the self-host.
