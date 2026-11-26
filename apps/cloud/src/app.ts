@@ -4,6 +4,7 @@ import { GitHub, generateState } from "arctic";
 import { type Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { cors } from "hono/cors";
+import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import {
   type App,
@@ -22,10 +23,11 @@ import {
   verifyPaddleSignature,
 } from "./billing/paddle.ts";
 import { applyBillingEvent, effectivePlan, type Plan, planAllows } from "./billing/state.ts";
-import { decryptSecret, encryptSecret, signState, verifyState } from "./crypto.ts";
+import { decryptSecret, encryptSecret, newSecret, safeEqual, signState, verifyState } from "./crypto.ts";
 import { d1 } from "./db.ts";
 import { clientIp, rateLimit, tokenBucket } from "./ratelimit.ts";
 import { ciBreakMessage, notify, parseSettings, SLACK_SCOPES, slackApi } from "./slack.ts";
+import { DOMAIN_RE, discover, emailAllowed, exchangeCode, pkce, SsoError, verifyIdToken } from "./sso.ts";
 import {
   acceptInvite,
   activeDevCount,
@@ -58,6 +60,9 @@ import {
   roleIn,
   SESSION_DAYS,
   saveBilling,
+  saveSsoConnection,
+  ssoConnection,
+  ssoUser,
   startDevice,
   subscriptionFor,
   upsertGitHubUser,
@@ -74,6 +79,7 @@ const deviceStartLimit = tokenBucket(5, 0.5); // 5 at once, then one every 2 s p
 const devicePollLimit = tokenBucket(120, 2); // 120 at once, then 2 a second per IP
 const tokenMintLimit = tokenBucket(10, 10 / 60); // 10 a minute per user
 const oauthCallbackLimit = tokenBucket(60, 1); // 60 at once, then 1 a second per IP
+const ssoLimit = tokenBucket(30, 0.5); // SSO starts and callbacks: 30 at once, then one every 2 s per IP
 
 /** zod validation failures in the API's error shape. */
 const json = <S extends z.ZodType>(schema: S) =>
@@ -91,6 +97,7 @@ const json = <S extends z.ZodType>(schema: S) =>
   });
 
 app.onError((err, c) => {
+  if (err instanceof HTTPException) return err.getResponse();
   console.error(
     `${c.req.method} ${c.req.path}: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`,
   );
@@ -104,7 +111,7 @@ app.use("*", (c, next) =>
     origin: c.env.APP_URL,
     credentials: true,
     allowHeaders: ["Content-Type", "X-CSRF-Token", "Authorization"],
-    allowMethods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
   })(c, next),
 );
 app.use("*", identify);
@@ -115,13 +122,19 @@ app.get("/health", (c) => c.json({ ok: true }));
 app.get("/auth/config", (c) =>
   c.json({
     github: Boolean(c.env.GITHUB_CLIENT_ID && c.env.GITHUB_CLIENT_SECRET),
-    devLogin: c.env.DEV_LOGIN === "1" && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(c.env.API_URL),
+    devLogin: c.env.DEV_LOGIN === "1" && LOCAL_URL.test(c.env.API_URL),
+    // Per-org SSO needs SECRETS_KEY (client secrets are stored encrypted); each org then configures its IdP.
+    sso: Boolean(c.env.SECRETS_KEY),
   }),
 );
 
 // ---- web sign-in (GitHub OAuth) and sessions
 
 const STATE_COOKIE = "lk_oauth_state";
+
+/** A server whose own URL is local; with DEV_LOGIN=1 it allows dev sign-in and plain-http loopback SSO issuers. */
+const LOCAL_URL = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
+const localDev = (c: Context<App>) => c.env.DEV_LOGIN === "1" && LOCAL_URL.test(c.env.API_URL);
 
 function github(c: Context<App>): GitHub | null {
   const { GITHUB_CLIENT_ID: id, GITHUB_CLIENT_SECRET: secret } = c.env;
@@ -130,8 +143,8 @@ function github(c: Context<App>): GitHub | null {
 
 const secure = (c: Context<App>) => c.env.API_URL.startsWith("https://");
 
-async function startSession(c: Context<App>, userId: string) {
-  const s = await createWebSession(d1(c.env.DB), userId);
+async function startSession(c: Context<App>, userId: string, ssoOrgId: string | null = null) {
+  const s = await createWebSession(d1(c.env.DB), userId, ssoOrgId);
   setCookie(c, sessionCookieName(c.env), s.id, {
     httpOnly: true,
     secure: secure(c),
@@ -194,11 +207,11 @@ app.get("/auth/github/callback", async (c) => {
 /** Local development and tests only: sign in as a made-up GitHub user without GitHub. */
 app.post(
   "/auth/dev-login",
-  json(z.object({ githubId: z.number().int(), login: z.string().min(1).max(39) })),
+  json(z.object({ githubId: z.number().int().positive(), login: z.string().min(1).max(39) })),
   async (c) => {
     const host = new URL(c.req.url).hostname;
     // Off unless explicitly enabled on a server whose own URL is local (Host headers can be spoofed).
-    const local = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(c.env.API_URL);
+    const local = LOCAL_URL.test(c.env.API_URL);
     if (c.env.DEV_LOGIN !== "1" || !local || !["localhost", "127.0.0.1"].includes(host))
       return apiError(c, 404, "not_found", "No route for POST /v1/auth/dev-login.");
     const { githubId, login } = c.req.valid("json");
@@ -258,7 +271,12 @@ app.post(
           : `Device sign-in ${r.status}.`,
       );
     }
-    const t = await createApiToken(db, { userId: r.userId, name: r.clientName, scopes: ["sync", "read"] });
+    const t = await createApiToken(db, {
+      userId: r.userId,
+      name: r.clientName,
+      scopes: ["sync", "read"],
+      ssoOrgId: r.ssoOrgId,
+    });
     return c.json({ token: t.token, token_id: t.id });
   },
 );
@@ -272,7 +290,8 @@ app.post(
     if (p.kind !== "session")
       return apiError(c, 403, "forbidden", "Confirm device codes from a signed-in browser.");
     const { userCode, approve } = c.req.valid("json");
-    const ok = await approveDevice(d1(c.env.DB), userCode, p.userId, approve);
+    // The CLI's token inherits this session's SSO sign-in (see requireSsoIfEnforced).
+    const ok = await approveDevice(d1(c.env.DB), userCode, p.userId, approve, p.ssoOrgId);
     return ok
       ? c.json({ ok: true })
       : apiError(c, 404, "not_found", "That code is unknown, expired, or already used.");
@@ -319,7 +338,7 @@ app.post(
       if (!o || !(await roleIn(db, o.id, p.userId))) return apiError(c, 404, "not_found", `No org ${org}.`);
       orgId = o.id;
     }
-    const t = await createApiToken(db, { userId: p.userId, orgId, name, scopes });
+    const t = await createApiToken(db, { userId: p.userId, orgId, name, scopes, ssoOrgId: p.ssoOrgId });
     return c.json({ id: t.id, token: t.token }, 201);
   },
 );
@@ -342,7 +361,26 @@ async function memberOrg(c: Context<App>) {
   const org = await orgBySlug(db, c.req.param("org") ?? "");
   const role = org ? await roleIn(db, org.id, p.userId) : null;
   if (!org || !role || !tokenAllowsOrg(p, org.id)) return null;
+  await requireSsoIfEnforced(c, org.id, role);
   return { org, role };
+}
+
+/**
+ * Enforced SSO (PLAN.md §26): a browser session reaches the org only if it signed in through the org's connection,
+ * and a token only if the session that minted it (or approved its device code) did. Otherwise a member blocked in
+ * the browser could mint a token and use that instead. Owners are exempt so an org can't lock itself out.
+ */
+async function requireSsoIfEnforced(c: Context<App>, orgId: string, role: Role): Promise<void> {
+  const p = principal(c);
+  if (role === "owner" || p.ssoOrgId === orgId) return;
+  const conn = await ssoConnection(d1(c.env.DB), orgId);
+  if (!conn?.enforced) return;
+  throw new HTTPException(403, {
+    res: Response.json(
+      { error: { code: "sso_required", message: "This organization requires signing in with its SSO." } },
+      { status: 403 },
+    ),
+  });
 }
 
 app.get("/orgs", requireAuth("read", "sync"), async (c) => {
@@ -399,7 +437,9 @@ async function memberRepo(c: Context<App>) {
   const db = d1(c.env.DB);
   const p = principal(c);
   const repo = await repoById(db, c.req.param("repoId") ?? "");
-  if (!repo || !tokenAllowsOrg(p, repo.org_id) || !(await roleIn(db, repo.org_id, p.userId))) return null;
+  const role = repo && tokenAllowsOrg(p, repo.org_id) ? await roleIn(db, repo.org_id, p.userId) : null;
+  if (!repo || !role) return null;
+  await requireSsoIfEnforced(c, repo.org_id, role);
   return repo;
 }
 
@@ -871,3 +911,194 @@ app.delete("/orgs/:org/slack", requireAuth("admin"), requireUnscoped, async (c) 
   await d1(c.env.DB).run("DELETE FROM slack_installs WHERE org_id = ?", m.org.id);
   return c.json({ ok: true });
 });
+
+// ---- single sign-on (OpenID Connect; ADR 0015)
+
+const SSO_COOKIE = "lk_sso";
+const ssoRedirectUri = (c: Context<App>) => `${c.env.API_URL}/v1/auth/sso/callback`;
+
+app.get("/orgs/:org/sso", requireAuth("read"), async (c) => {
+  const m = await memberOrg(c);
+  if (!m) return apiError(c, 404, "not_found", "No such org.");
+  const conn = await ssoConnection(d1(c.env.DB), m.org.id);
+  return c.json({
+    available: Boolean(c.env.SECRETS_KEY),
+    configured: Boolean(conn),
+    // The exact redirect URI the sign-in sends, for the admin to register with the IdP.
+    redirectUri: ssoRedirectUri(c),
+    ...(conn
+      ? {
+          issuer: conn.issuer,
+          clientId: conn.client_id,
+          allowedDomains: conn.allowed_domains.split(","),
+          enforced: Boolean(conn.enforced),
+        }
+      : {}),
+  });
+});
+
+app.put(
+  "/orgs/:org/sso",
+  requireAuth("admin"),
+  requireUnscoped,
+  json(
+    z.object({
+      issuer: z.string().min(1).max(500),
+      clientId: z.string().min(1).max(500),
+      clientSecret: z.string().min(1).max(2000),
+      /** Email domains whose users may sign in (exact match). */
+      allowedDomains: z
+        .array(z.string().trim().toLowerCase().regex(DOMAIN_RE, "a domain like example.com"))
+        .min(1)
+        .max(20),
+      enforced: z.boolean().default(false),
+    }),
+  ),
+  async (c) => {
+    const m = await memberOrg(c);
+    if (!m || !canManage(m.role))
+      return apiError(c, 403, "forbidden", "Only owners and admins configure SSO.");
+    if (!c.env.SECRETS_KEY) return apiError(c, 500, "not_configured", "SSO isn't configured on this server.");
+    const body = c.req.valid("json");
+    try {
+      await discover(body.issuer, localDev(c));
+    } catch (err) {
+      if (err instanceof SsoError) return apiError(c, 400, "sso_invalid", err.message);
+      throw err;
+    }
+    await saveSsoConnection(d1(c.env.DB), {
+      orgId: m.org.id,
+      issuer: body.issuer,
+      clientId: body.clientId,
+      clientSecretEnc: await encryptSecret(c.env.SECRETS_KEY, body.clientSecret),
+      allowedDomains: [...new Set(body.allowedDomains)],
+      enforced: body.enforced,
+      by: principal(c).userId,
+    });
+    return c.json({ ok: true });
+  },
+);
+
+app.delete("/orgs/:org/sso", requireAuth("admin"), requireUnscoped, async (c) => {
+  const m = await memberOrg(c);
+  if (!m || !canManage(m.role)) return apiError(c, 403, "forbidden", "Only owners and admins configure SSO.");
+  await d1(c.env.DB).run("DELETE FROM sso_connections WHERE org_id = ?", m.org.id);
+  return c.json({ ok: true });
+});
+
+/**
+ * Starts an SSO sign-in for an org: discovery, then the IdP with state, nonce and a PKCE challenge. A form POST from
+ * the dashboard only (`Origin` must be APP_URL): otherwise any site could start a sign-in in a visitor's browser to
+ * an org and IdP it controls, and the callback would quietly sign them in to the attacker's account.
+ */
+app.post(
+  "/auth/sso/start",
+  rateLimit(ssoLimit, (c) => `sso:${clientIp(c)}`),
+  zValidator("form", z.object({ org: SLUG })),
+  async (c) => {
+    const key = c.env.SECRETS_KEY;
+    if (!key) return apiError(c, 500, "not_configured", "SSO isn't configured on this server.");
+    if (c.req.header("Origin") !== c.env.APP_URL)
+      return apiError(c, 403, "forbidden", "Start single sign-on from the Lanekeeper sign-in page.");
+    const db = d1(c.env.DB);
+    const org = await orgBySlug(db, c.req.valid("form").org);
+    const conn = org ? await ssoConnection(db, org.id) : null;
+    if (!org || !conn) return apiError(c, 404, "not_found", "That organization doesn't use SSO.");
+    let authorize: URL;
+    try {
+      authorize = new URL((await discover(conn.issuer, localDev(c))).authorization_endpoint);
+    } catch (err) {
+      if (err instanceof SsoError) return apiError(c, 400, "sso_failed", err.message);
+      throw err;
+    }
+    const { verifier, challenge } = await pkce();
+    const stateId = newSecret(32);
+    const nonce = newSecret(32);
+    // The verifier and nonce stay in an HttpOnly cookie signed with SECRETS_KEY; the IdP only sees the state id.
+    setCookie(c, SSO_COOKIE, await signState(key, `${org.id}:${stateId}:${nonce}:${verifier}`), {
+      httpOnly: true,
+      secure: secure(c),
+      sameSite: "Lax",
+      path: "/",
+      maxAge: 600,
+    });
+    for (const [k, v] of Object.entries({
+      response_type: "code",
+      client_id: conn.client_id,
+      redirect_uri: ssoRedirectUri(c),
+      scope: "openid email profile",
+      state: stateId,
+      nonce,
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+    }))
+      authorize.searchParams.set(k, v);
+    return c.redirect(authorize.toString());
+  },
+);
+
+app.get(
+  "/auth/sso/callback",
+  rateLimit(ssoLimit, (c) => `sso:${clientIp(c)}`),
+  async (c) => {
+    const e = c.env;
+    if (!e.SECRETS_KEY) return apiError(c, 500, "not_configured", "SSO isn't configured on this server.");
+    const { code, state, error, error_description: description } = c.req.query();
+    const cookie = getCookie(c, SSO_COOKIE);
+    deleteCookie(c, SSO_COOKIE, { path: "/" });
+    if (error)
+      return apiError(
+        c,
+        400,
+        "sso_denied",
+        `The identity provider refused: ${description ?? error}`.slice(0, 300),
+      );
+    const [orgId, stateId, nonce, verifier] =
+      (cookie ? await verifyState(e.SECRETS_KEY, cookie) : null)?.split(":") ?? [];
+    if (!code || !state || !orgId || !stateId || !nonce || !verifier || !safeEqual(state, stateId))
+      return apiError(
+        c,
+        400,
+        "bad_state",
+        "The sign-in link expired or was opened in another browser. Start again.",
+      );
+    const db = d1(e.DB);
+    const [conn, org] = await Promise.all([
+      ssoConnection(db, orgId),
+      db.first<{ slug: string }>("SELECT slug FROM orgs WHERE id = ?", orgId),
+    ]);
+    if (!conn || !org) return apiError(c, 404, "not_found", "This organization no longer uses SSO.");
+    try {
+      const d = await discover(conn.issuer, localDev(c));
+      const idToken = await exchangeCode(d, {
+        code,
+        redirectUri: ssoRedirectUri(c),
+        verifier,
+        clientId: conn.client_id,
+        clientSecret: await decryptSecret(e.SECRETS_KEY, conn.client_secret_enc),
+      });
+      const claims = await verifyIdToken(idToken, {
+        issuer: conn.issuer,
+        clientId: conn.client_id,
+        jwksUri: d.jwks_uri,
+        nonce,
+      });
+      if (!emailAllowed(claims, conn.allowed_domains.split(",")))
+        return apiError(
+          c,
+          403,
+          "sso_domain",
+          "Your account's email address isn't one this organization accepts. Ask an owner.",
+        );
+      const user = await ssoUser(db, orgId, conn.issuer, claims);
+      // A returning identity whose membership an admin removed stays out, even though the IdP still knows them.
+      if (!(await roleIn(db, orgId, user.id)))
+        return apiError(c, 403, "forbidden", "Your access to this organization was removed. Ask an owner.");
+      await startSession(c, user.id, orgId);
+      return c.redirect(`${e.APP_URL}/${org.slug}`);
+    } catch (err) {
+      if (err instanceof SsoError) return apiError(c, 400, "sso_failed", err.message);
+      throw err;
+    }
+  },
+);

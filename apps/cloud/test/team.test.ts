@@ -30,6 +30,8 @@ describe("team API", () => {
     expect(await (await fetch(`${cloud.url}/v1/auth/config`)).json()).toEqual({
       github: false,
       devLogin: true,
+      // SSO needs SECRETS_KEY, which this test's server doesn't set.
+      sso: false,
     });
   });
 

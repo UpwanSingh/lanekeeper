@@ -1,7 +1,7 @@
 // Every view's loading, empty and error states (PLAN.md §20): skeletons shaped like the page, an empty state that
 // says what to run, and errors that say what failed with a way to retry.
 import { useState } from "react";
-import { ApiError } from "../api.ts";
+import { ApiError, SSO_START_URL } from "../api.ts";
 import type { Resource } from "../data.ts";
 
 export function Skeleton({ width = "100%", height = 16 }: { width?: number | string; height?: number }) {
@@ -68,6 +68,21 @@ export function ErrorState({ error, retry }: { error: Error; retry?: () => void 
     error instanceof ApiError && error.code === "offline"
       ? "Lanekeeper's API isn't reachable. Check your connection; the page retries when you ask."
       : error.message;
+  // An org that enforces SSO: offer its sign-in instead of a retry that would fail the same way.
+  const ssoOrg =
+    error instanceof ApiError && error.code === "sso_required" ? window.location.pathname.split("/")[1] : "";
+  if (ssoOrg)
+    return (
+      <div className="error" role="alert">
+        <p>{what}</p>
+        <form method="post" action={SSO_START_URL}>
+          <input type="hidden" name="org" value={ssoOrg} />
+          <button type="submit" className="btn btn-primary">
+            Sign in with SSO
+          </button>
+        </form>
+      </div>
+    );
   return (
     <div className="error" role="alert">
       <p>{what}</p>

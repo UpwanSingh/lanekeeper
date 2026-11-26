@@ -58,8 +58,16 @@ export interface AppEnv {
 }
 
 export type Principal =
-  | { kind: "token"; tokenId: string; userId: string; orgId: string | null; scopes: Scope[] }
-  | { kind: "session"; userId: string; csrf: string };
+  | {
+      kind: "token";
+      tokenId: string;
+      userId: string;
+      orgId: string | null;
+      scopes: Scope[];
+      /** The org whose SSO the session that minted this token had signed in through, if any. */
+      ssoOrgId: string | null;
+    }
+  | { kind: "session"; userId: string; csrf: string; ssoOrgId: string | null };
 
 export type Vars = { principal: Principal | null };
 export type App = { Bindings: AppEnv; Variables: Vars };
@@ -86,11 +94,18 @@ export const identify: MiddlewareHandler<App> = async (c, next) => {
   if (bearer) {
     const t = await tokenPrincipal(db, bearer);
     if (t)
-      principal = { kind: "token", tokenId: t.tokenId, userId: t.userId, orgId: t.orgId, scopes: t.scopes };
+      principal = {
+        kind: "token",
+        tokenId: t.tokenId,
+        userId: t.userId,
+        orgId: t.orgId,
+        scopes: t.scopes,
+        ssoOrgId: t.ssoOrgId,
+      };
   } else {
     const sid = getCookie(c, sessionCookieName(c.env));
     const s = sid ? await webSession(db, sid) : null;
-    if (s) principal = { kind: "session", userId: s.user_id, csrf: s.csrf };
+    if (s) principal = { kind: "session", userId: s.user_id, csrf: s.csrf, ssoOrgId: s.sso_org_id };
   }
   c.set("principal", principal);
   await next();

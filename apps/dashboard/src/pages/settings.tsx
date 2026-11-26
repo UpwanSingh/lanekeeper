@@ -1,7 +1,7 @@
-// Settings: members and invites, API tokens, Slack, billing. Owners and admins manage; members see.
+// Settings: members and invites, API tokens, single sign-on, Slack, billing. Owners and admins manage; members see.
 import { useState } from "react";
 import { z } from "zod";
-import { API_URL, api, Billing, errorText, Invite, Member, Ok, type Org, Slack, Token } from "../api.ts";
+import { API_URL, api, Billing, errorText, Invite, Member, Ok, type Org, Slack, Sso, Token } from "../api.ts";
 import { useSession } from "../app.tsx";
 import { useResource } from "../data.ts";
 import { Ago } from "../ui/marks.tsx";
@@ -68,6 +68,7 @@ export function SettingsPage({ org }: { org: Org }) {
       </div>
       <Members org={org} manage={manage} />
       <Tokens org={org} />
+      <SsoSettings org={org} manage={manage} />
       <SlackSettings org={org} manage={manage} />
       <BillingSettings org={org} manage={manage} />
     </>
@@ -345,6 +346,144 @@ function Tokens({ org }: { org: Org }) {
         </div>
       ) : null}
     </section>
+  );
+}
+
+function SsoSettings({ org, manage }: { org: Org; manage: boolean }) {
+  const sso = useResource(() => api(Sso, `/orgs/${org.slug}/sso`), [org.slug]);
+  return (
+    <section className="section" aria-labelledby="sso-h">
+      <h2 id="sso-h">Single sign-on</h2>
+      <p>
+        Let people sign in through your identity provider (OpenID Connect). Members who sign in this way join{" "}
+        {org.name} automatically. Owners can always sign in with GitHub, so requiring SSO can't lock the
+        organization out.
+      </p>
+      <Load resource={sso} skeleton={<SkeletonRows rows={1} cols={2} />}>
+        {(s) =>
+          !s.available ? (
+            <p className="muted">Single sign-on isn't set up on this server (SECRETS_KEY).</p>
+          ) : (
+            <div style={{ display: "grid", gap: 16, maxWidth: "var(--measure)" }}>
+              <p role="status">
+                {s.configured ? (
+                  <>
+                    Signing in through <strong>{s.issuer}</strong>
+                    {s.enforced ? ", required for admins and members" : ""}.
+                  </>
+                ) : (
+                  "Not configured."
+                )}
+              </p>
+              {manage ? <SsoForm org={org} s={s} reload={sso.reload} /> : null}
+            </div>
+          )
+        }
+      </Load>
+    </section>
+  );
+}
+
+function SsoForm({ org, s, reload }: { org: Org; s: Sso; reload: () => void }) {
+  const [issuer, setIssuer] = useState(s.issuer ?? "");
+  const [clientId, setClientId] = useState(s.clientId ?? "");
+  const [clientSecret, setClientSecret] = useState("");
+  const [domains, setDomains] = useState((s.allowedDomains ?? []).join(", "));
+  const [enforced, setEnforced] = useState(s.enforced ?? false);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  return (
+    <form
+      style={{ display: "grid", gap: 12 }}
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setError(null);
+        setSaved(false);
+        try {
+          const allowedDomains = domains
+            .split(",")
+            .map((d) => d.trim())
+            .filter(Boolean);
+          await api(Ok, `/orgs/${org.slug}/sso`, {
+            method: "PUT",
+            body: { issuer, clientId, clientSecret, allowedDomains, enforced },
+          });
+          setClientSecret("");
+          setSaved(true);
+          reload();
+        } catch (err) {
+          setError(errorText(err));
+        }
+      }}
+    >
+      <p className="small">Register this redirect URI with your identity provider:</p>
+      <code className="secret">{s.redirectUri}</code>
+      <label>
+        Issuer URL
+        <input
+          type="url"
+          required
+          value={issuer}
+          placeholder="https://idp.example.com"
+          onChange={(e) => setIssuer(e.target.value)}
+        />
+      </label>
+      <label>
+        Client ID
+        <input required value={clientId} onChange={(e) => setClientId(e.target.value)} />
+      </label>
+      <label>
+        Client secret
+        <input
+          type="password"
+          required
+          autoComplete="off"
+          value={clientSecret}
+          placeholder={s.configured ? "Enter it again to save changes" : ""}
+          onChange={(e) => setClientSecret(e.target.value)}
+        />
+      </label>
+      <label>
+        Allowed email domains
+        <input
+          required
+          value={domains}
+          placeholder="acme.com, acme.co.uk"
+          aria-describedby="sso-domains-help"
+          onChange={(e) => setDomains(e.target.value)}
+        />
+      </label>
+      <p id="sso-domains-help" className="small muted">
+        Only people whose verified email is in one of these domains can join or sign in, even if your identity
+        provider lets others sign up.
+      </p>
+      <label className="check">
+        <input type="checkbox" checked={enforced} onChange={(e) => setEnforced(e.target.checked)} />
+        Require SSO for admins and members (and the API tokens they create)
+      </label>
+      <div className="form-row">
+        <button type="submit" className="btn btn-primary">
+          Save SSO settings
+        </button>
+        {s.configured ? (
+          <Action
+            label="Remove SSO"
+            className="btn btn-danger"
+            confirm="Remove single sign-on? Members who only sign in through it lose browser access until it's set up again."
+            run={async () => {
+              await api(Ok, `/orgs/${org.slug}/sso`, { method: "DELETE" });
+              reload();
+            }}
+          />
+        ) : null}
+      </div>
+      {saved ? <p role="status">Saved SSO settings.</p> : null}
+      {error ? (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </form>
   );
 }
 

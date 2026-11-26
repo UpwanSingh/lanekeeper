@@ -120,3 +120,27 @@ the org overview reports zero live counts.
    `TRUST_PROXY=1` when a proxy really is in front: otherwise clients could write the header themselves.
 4. Nothing else changes for clients: `lk login --server https://lanekeeper.internal`, the Action's
    `cloud-api-url`, and the dashboard's `VITE_API_URL` all point at the self-host.
+
+### Single sign-on (per org, OpenID Connect)
+
+Needs `SECRETS_KEY` on the API (client secrets are stored encrypted). Then, per organization:
+
+1. In your identity provider (Okta, Entra ID, Google Workspace, Keycloak, …) create an OpenID Connect web
+   application: authorization code flow, client authentication `client_secret_basic`, scopes `openid email
+   profile`, and the redirect URI shown in the dashboard's Settings → Single sign-on
+   (`<API_URL>/v1/auth/sso/callback`).
+2. In Settings → Single sign-on, an owner or admin enters the issuer URL (https; its
+   `/.well-known/openid-configuration` must name the same issuer), the client id, the client secret, and the
+   email domains allowed to join (for example `acme.com`). Only people whose email is in one of those domains,
+   and not marked unverified by the IdP, can sign in — even if the IdP lets others sign up.
+3. People sign in from the dashboard's sign-in page with the organization's short name. Their first sign-in
+   creates their account and adds them as a member. SSO accounts are never merged with existing GitHub accounts
+   by email.
+4. Optional: "Require SSO for admins and members". Members then reach the org only through SSO: in the browser,
+   and with API tokens or `lk login` sign-ins created from an SSO session. Tokens created earlier from a GitHub
+   session stop working for them. Owners can always sign in with GitHub, so this can't lock the org out.
+5. Self-hosted servers: the API refuses issuers on internal IP addresses, but a public DNS name that resolves
+   to an internal address can't be told apart. Restrict the server's outbound network access to the internet
+   (or to your IdP) if org admins aren't fully trusted.
+
+Not yet: SAML, SCIM directory sync, domain verification, changing an SSO member's role, and a plan gate (all v2.1).

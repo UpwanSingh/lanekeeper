@@ -80,7 +80,11 @@ export type Org = z.infer<typeof Org>;
 export const Me = z.object({ user: User, orgs: z.array(Org), csrf: z.string().optional() });
 export type Me = z.infer<typeof Me>;
 
-export const AuthConfig = z.object({ github: z.boolean(), devLogin: z.boolean() });
+export const AuthConfig = z.object({
+  github: z.boolean(),
+  devLogin: z.boolean(),
+  sso: z.boolean().default(false),
+});
 
 export const Repo = z.object({
   id: z.string(),
@@ -192,5 +196,22 @@ export const Slack = z.object({
   settings: z.object({ highClashes: z.boolean(), ciBreaks: z.boolean() }).optional(),
 });
 export type Slack = z.infer<typeof Slack>;
+
+export const Sso = z.object({
+  available: z.boolean(),
+  configured: z.boolean(),
+  redirectUri: z.string(),
+  issuer: z.string().optional(),
+  clientId: z.string().optional(),
+  allowedDomains: z.array(z.string()).optional(),
+  enforced: z.boolean().optional(),
+});
+export type Sso = z.infer<typeof Sso>;
+
+/**
+ * Where an org's SSO sign-in starts: a form POST (with an `org` field) from this origin. The API checks the Origin, so
+ * no other site can start a sign-in in someone's browser; it then redirects to the identity provider.
+ */
+export const SSO_START_URL = `${API_URL}/v1/auth/sso/start`;
 
 export const Ok = z.looseObject({ ok: z.literal(true) });

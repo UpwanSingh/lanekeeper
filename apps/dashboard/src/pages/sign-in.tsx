@@ -1,7 +1,7 @@
-// Sign in: GitHub, or (local development and tests only) a made-up GitHub user.
+// Sign in: GitHub, an organization's single sign-on, or (local development and tests only) a made-up GitHub user.
 import { useState } from "react";
 import { z } from "zod";
-import { API_URL, AuthConfig, api, errorText } from "../api.ts";
+import { API_URL, AuthConfig, api, errorText, SSO_START_URL } from "../api.ts";
 import { rememberReturn } from "../app.tsx";
 import { useResource } from "../data.ts";
 import { navigate } from "../router.ts";
@@ -33,8 +33,9 @@ export function SignInPage({ returnTo, onSignedIn }: { returnTo: string; onSigne
               </a>
             </p>
           ) : null}
+          {config.data.sso ? <SsoSignIn returnTo={returnTo} /> : null}
           {config.data.devLogin ? <DevLogin returnTo={returnTo} onSignedIn={onSignedIn} /> : null}
-          {!config.data.github && !config.data.devLogin ? (
+          {!config.data.github && !config.data.devLogin && !config.data.sso ? (
             <p>
               This server has no sign-in method configured. Set GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET.
             </p>
@@ -92,6 +93,33 @@ function DevLogin({ returnTo, onSignedIn }: { returnTo: string; onSignedIn: () =
         </button>
       </div>
       {error ? <p className="form-error">{error}</p> : null}
+    </form>
+  );
+}
+
+/** Sends the browser to the org's identity provider, through a form POST the API accepts only from this origin. */
+function SsoSignIn({ returnTo }: { returnTo: string }) {
+  const [org, setOrg] = useState("");
+  return (
+    <form className="plan-box" method="post" action={SSO_START_URL} onSubmit={() => rememberReturn(returnTo)}>
+      <h2>Single sign-on</h2>
+      <p className="muted small">For organizations that sign in through their own identity provider.</p>
+      <div className="form-row">
+        <label>
+          Organization short name
+          <input
+            name="org"
+            required
+            pattern="[a-z0-9]([a-z0-9\-]{0,37}[a-z0-9])?"
+            value={org}
+            onChange={(e) => setOrg(e.target.value.trim().toLowerCase())}
+            autoComplete="organization"
+          />
+        </label>
+        <button className="btn" type="submit">
+          Continue with SSO
+        </button>
+      </div>
     </form>
   );
 }

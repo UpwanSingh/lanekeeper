@@ -51,32 +51,24 @@ Versions: `@hono/node-server` 2.1.11 (new workspace dep), everything else unchan
   or one self-hosted Node process the bucket is consistent, and Cloudflare's own edge-level limits sit
   outside this.
 
-### SSO (PLAN.md §26) — deferred to v2.1
+### SSO (PLAN.md §26) — see ADR 0015
 
-WorkOS SAML/OIDC with a mock test IdP was in M13's gate. In this build:
-
-- No WorkOS account exists to exercise their API or SDK against test mode.
-- Writing a mock SAML IdP with full XML-dsig signatures (and keeping it faithful to a real one) is
-  substantial code to maintain for no deployed consumer.
-- OIDC can be exercised against a local mock implementing the discovery + authorization_code flow, but the
-  dashboard SSO flow it would plug into is itself a v2 page (M11 shipped it as "in development").
-
-Recorded as **M13 deferred, v2.1**. Nothing SSO-related exists yet — no routes, no dashboard page, no
-config — so nothing in the current build could accept an unverified SSO assertion.
+Deferred when this ADR was first written, then built later in the same milestone as generic per-org OpenID
+Connect, tested against a mock IdP (ADR 0015). SAML, WorkOS, SCIM and domain verification stay deferred to v2.1.
 
 ### Hashed-metadata mode (PLAN.md §29) — still fail-closed
 
 M10 recorded that `sync.hashedSymbols: true` would make the daemon refuse to start team sync rather than
 send plain names. That guard remains. A real implementation hashes every identifier on the way out
 (labels, paths, symbol ids, references, claim targets); it also needs a per-org key and clear rotation rules.
-Deferred to v2.1 with the SSO work.
+Deferred to v2.1 with SAML.
 
 ## Deviations
 
 - **No Node room**: the self-host refuses WS (503) and reports zero overview counts, versus PLAN.md §27 which
   said "@lanekeeper/room in-process … one room object per repo, single node". Documented in `SETUP.md` and in
   the test's assertion so it isn't silent.
-- **No SSO, no hashed mode**: see above.
+- **No SAML, no hashed mode**: see above (OIDC SSO is ADR 0015).
 
 ## Security review (M13)
 
@@ -115,7 +107,7 @@ Follow-ups: key IPv6 callers by /64 (one host owns a whole prefix); cross-node l
   billing status → overview with zero live counts); room WS politely refused with 503; rate-limiter unit
   tests + a /auth/device/start test that returns 429 with `Retry-After` after a burst. 521 unit + 8 e2e +
   187 bench green.
-- **Unverified / deferred:** SSO (no WorkOS, no mock SAML IdP) — v2.1; hashed-metadata sync — v2.1; cross-node
+- **Unverified / deferred:** SAML SSO (OIDC SSO is ADR 0015) — v2.1; hashed-metadata sync — v2.1; cross-node
   rate limiter — v2.2; Node self-host for the room — v2.1 (`SETUP.md` is explicit about this).
 - SETUP.md gains a "Self-hosted server" section with the start command, the required env vars, and
   `TRUST_PROXY=1` for deployments behind a reverse proxy.

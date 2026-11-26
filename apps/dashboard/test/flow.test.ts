@@ -38,7 +38,8 @@ function freePort(): Promise<number> {
 beforeAll(async () => {
   const port = await freePort();
   app = `http://localhost:${port}`;
-  cloud = await startCloud({ APP_URL: app });
+  // SECRETS_KEY turns on per-org SSO, so its sign-in form and settings section are audited too.
+  cloud = await startCloud({ APP_URL: app, SECRETS_KEY: "test-secrets-key-0123456789abcdefghij" });
   // The session cookie is per host: the dashboard and the API must both be "localhost".
   const apiUrl = cloud.url.replace("127.0.0.1", "localhost");
   outDir = mkdtempSync(join(tmpdir(), "lk-dashboard-"));

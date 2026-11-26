@@ -87,26 +87,37 @@ export function getUser(db: Db, id: string): Promise<User | null> {
 
 export const SESSION_DAYS = 30;
 
-export async function createWebSession(db: Db, userId: string): Promise<{ id: string; csrf: string }> {
+/** A browser session; `ssoOrgId` is the org it signed in to through SSO (null for GitHub sign-in). */
+export async function createWebSession(
+  db: Db,
+  userId: string,
+  ssoOrgId: string | null = null,
+): Promise<{ id: string; csrf: string }> {
   const id = newSecret(40);
   const csrf = newSecret(32);
   await db.run(
-    "INSERT INTO web_sessions (id_hash, user_id, csrf, created_at, expires_at) VALUES (?, ?, ?, ?, ?)",
+    "INSERT INTO web_sessions (id_hash, user_id, csrf, created_at, expires_at, sso_org_id) VALUES (?, ?, ?, ?, ?, ?)",
     await sha256Hex(id),
     userId,
     csrf,
     iso(),
     iso(Date.now() + SESSION_DAYS * 86_400_000),
+    ssoOrgId,
   );
   return { id, csrf };
 }
 
-export async function webSession(db: Db, id: string): Promise<{ user_id: string; csrf: string } | null> {
+export async function webSession(
+  db: Db,
+  id: string,
+): Promise<{ user_id: string; csrf: string; sso_org_id: string | null } | null> {
   const hash = await sha256Hex(id);
-  const row = await db.first<{ user_id: string; csrf: string; expires_at: string }>(
-    "SELECT user_id, csrf, expires_at FROM web_sessions WHERE id_hash = ?",
-    hash,
-  );
+  const row = await db.first<{
+    user_id: string;
+    csrf: string;
+    expires_at: string;
+    sso_org_id: string | null;
+  }>("SELECT user_id, csrf, expires_at, sso_org_id FROM web_sessions WHERE id_hash = ?", hash);
   if (!row || row.expires_at <= iso()) return null;
   await db.run(
     "UPDATE web_sessions SET expires_at = ? WHERE id_hash = ?",
@@ -124,12 +135,19 @@ export async function deleteWebSession(db: Db, id: string): Promise<void> {
 
 export async function createApiToken(
   db: Db,
-  opts: { userId: string; orgId?: string | null; name: string; scopes: Scope[] },
+  opts: {
+    userId: string;
+    orgId?: string | null;
+    name: string;
+    scopes: Scope[];
+    /** The org whose SSO the minting session signed in through (null when it didn't). */
+    ssoOrgId?: string | null;
+  },
 ): Promise<{ id: string; token: string }> {
   const token = newApiToken();
   const id = newId();
   await db.run(
-    "INSERT INTO api_tokens (id, user_id, org_id, name, token_hash, scopes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO api_tokens (id, user_id, org_id, name, token_hash, scopes, created_at, sso_org_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     id,
     opts.userId,
     opts.orgId ?? null,
@@ -137,6 +155,7 @@ export async function createApiToken(
     await sha256Hex(token),
     opts.scopes.join(" "),
     iso(),
+    opts.ssoOrgId ?? null,
   );
   return { id, token };
 }
@@ -146,12 +165,19 @@ export interface TokenPrincipal {
   userId: string;
   orgId: string | null;
   scopes: Scope[];
+  ssoOrgId: string | null;
 }
 
 export async function tokenPrincipal(db: Db, token: string): Promise<TokenPrincipal | null> {
   if (!/^lk_live_[0-9A-Za-z]{32}$/.test(token)) return null;
-  const row = await db.first<{ id: string; user_id: string; org_id: string | null; scopes: string }>(
-    "SELECT id, user_id, org_id, scopes FROM api_tokens WHERE token_hash = ? AND revoked_at IS NULL",
+  const row = await db.first<{
+    id: string;
+    user_id: string;
+    org_id: string | null;
+    scopes: string;
+    sso_org_id: string | null;
+  }>(
+    "SELECT id, user_id, org_id, scopes, sso_org_id FROM api_tokens WHERE token_hash = ? AND revoked_at IS NULL",
     await sha256Hex(token),
   );
   if (!row) return null;
@@ -161,6 +187,7 @@ export async function tokenPrincipal(db: Db, token: string): Promise<TokenPrinci
     userId: row.user_id,
     orgId: row.org_id,
     scopes: row.scopes.split(" ") as Scope[],
+    ssoOrgId: row.sso_org_id,
   };
 }
 
@@ -221,11 +248,13 @@ export async function approveDevice(
   userCode: string,
   userId: string,
   approve: boolean,
+  ssoOrgId: string | null,
 ): Promise<boolean> {
   const r = await db.run(
-    "UPDATE device_codes SET status = ?, user_id = ? WHERE user_code = ? AND status = 'pending' AND expires_at > ?",
+    "UPDATE device_codes SET status = ?, user_id = ?, sso_org_id = ? WHERE user_code = ? AND status = 'pending' AND expires_at > ?",
     approve ? "approved" : "denied",
     userId,
+    ssoOrgId,
     userCode
       .toUpperCase()
       .replace(/[^A-Z0-9]/g, "")
@@ -237,7 +266,7 @@ export async function approveDevice(
 
 export type DevicePoll =
   | { status: "pending" | "slow_down" | "denied" | "expired" }
-  | { status: "approved"; userId: string; clientName: string };
+  | { status: "approved"; userId: string; clientName: string; ssoOrgId: string | null };
 
 /** Polls a device code; an approved code is consumed by the first successful poll. */
 export async function pollDevice(db: Db, deviceCode: string): Promise<DevicePoll> {
@@ -248,8 +277,9 @@ export async function pollDevice(db: Db, deviceCode: string): Promise<DevicePoll
     client_name: string;
     expires_at: string;
     last_polled_at: string | null;
+    sso_org_id: string | null;
   }>(
-    "SELECT status, user_id, client_name, expires_at, last_polled_at FROM device_codes WHERE device_code_hash = ?",
+    "SELECT status, user_id, client_name, expires_at, last_polled_at, sso_org_id FROM device_codes WHERE device_code_hash = ?",
     hash,
   );
   if (!row || row.expires_at <= iso() || row.status === "consumed") return { status: "expired" };
@@ -263,7 +293,7 @@ export async function pollDevice(db: Db, deviceCode: string): Promise<DevicePoll
     hash,
   );
   if (consumed.changes === 0) return { status: "expired" };
-  return { status: "approved", userId: row.user_id!, clientName: row.client_name };
+  return { status: "approved", userId: row.user_id!, clientName: row.client_name, ssoOrgId: row.sso_org_id };
 }
 
 // ---- orgs, memberships, repos
@@ -664,4 +694,122 @@ export function activeSubscriptions(db: Db) {
 
 export async function setSeats(db: Db, orgId: string, seats: number): Promise<void> {
   await db.run("UPDATE subscriptions SET seats = ?, updated_at = ? WHERE org_id = ?", seats, iso(), orgId);
+}
+
+// ---- single sign-on (OIDC)
+
+export interface SsoConnection {
+  org_id: string;
+  issuer: string;
+  client_id: string;
+  client_secret_enc: string;
+  /** Comma-separated. */
+  allowed_domains: string;
+  enforced: number;
+}
+
+export function ssoConnection(db: Db, orgId: string): Promise<SsoConnection | null> {
+  return db.first<SsoConnection>(
+    "SELECT org_id, issuer, client_id, client_secret_enc, allowed_domains, enforced FROM sso_connections WHERE org_id = ?",
+    orgId,
+  );
+}
+
+export async function saveSsoConnection(
+  db: Db,
+  c: {
+    orgId: string;
+    issuer: string;
+    clientId: string;
+    clientSecretEnc: string;
+    allowedDomains: readonly string[];
+    enforced: boolean;
+    by: string;
+  },
+): Promise<void> {
+  await db.run(
+    `INSERT INTO sso_connections (org_id, issuer, client_id, client_secret_enc, allowed_domains, enforced, created_by, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (org_id) DO UPDATE SET issuer = excluded.issuer, client_id = excluded.client_id,
+       client_secret_enc = excluded.client_secret_enc, allowed_domains = excluded.allowed_domains,
+       enforced = excluded.enforced`,
+    c.orgId,
+    c.issuer,
+    c.clientId,
+    c.clientSecretEnc,
+    c.allowedDomains.join(","),
+    c.enforced ? 1 : 0,
+    c.by,
+    iso(),
+  );
+}
+
+/**
+ * The user an IdP subject is in this org, created (and added as a member) on first sign-in. Identities are keyed by
+ * (org, issuer, subject) and never matched to an existing account by email: without domain verification, the org's
+ * IdP could assert anyone's address. SSO users have no GitHub account: `users.github_id` is NOT NULL, so they get
+ * a random negative id (GitHub ids are positive) and their email as `login`, which can't equal a GitHub login, so
+ * a GitHub-addressed invite never matches them.
+ */
+export async function ssoUser(
+  db: Db,
+  orgId: string,
+  issuer: string,
+  claims: { sub: string; email?: string | undefined; name?: string | undefined },
+): Promise<User> {
+  const find = () =>
+    db.first<User>(
+      `SELECT u.* FROM sso_identities i JOIN users u ON u.id = i.user_id
+       WHERE i.org_id = ? AND i.issuer = ? AND i.subject = ?`,
+      orgId,
+      issuer,
+      claims.sub,
+    );
+  const known = await find();
+  const login = claims.email?.includes("@")
+    ? claims.email.toLowerCase()
+    : `${claims.sub}@${new URL(issuer).host}`;
+  if (known) {
+    await db.run(
+      "UPDATE users SET login = ?, name = ?, email = ? WHERE id = ?",
+      login,
+      claims.name ?? null,
+      claims.email ?? null,
+      known.id,
+    );
+    return { ...known, login, name: claims.name ?? null, email: claims.email ?? null };
+  }
+  const random = crypto.getRandomValues(new Uint32Array(2));
+  const user: User = {
+    id: newId(),
+    github_id: -((random[0]! & 0xfffff) * 2 ** 32 + random[1]! + 1),
+    login,
+    name: claims.name ?? null,
+    email: claims.email ?? null,
+    avatar_url: null,
+  };
+  const now = iso();
+  try {
+    await db.batch([
+      {
+        sql: "INSERT INTO users (id, github_id, login, name, email, avatar_url, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        params: [user.id, user.github_id, user.login, user.name, user.email, null, now],
+      },
+      {
+        sql: "INSERT INTO sso_identities (org_id, issuer, subject, user_id, created_at) VALUES (?, ?, ?, ?, ?)",
+        params: [orgId, issuer, claims.sub, user.id, now],
+      },
+      {
+        sql: "INSERT OR IGNORE INTO memberships (org_id, user_id, role, created_at) VALUES (?, ?, 'member', ?)",
+        params: [orgId, user.id, now],
+      },
+    ]);
+  } catch (err) {
+    // Two first sign-ins for the same subject at once: the batch is one transaction, so the loser left nothing
+    // behind; use the winner's user.
+    const winner = await find();
+    if (winner) return winner;
+    throw err;
+  }
+  return user;
 }
