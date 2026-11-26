@@ -1,3 +1,6 @@
+import { appendFileSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { type FixtureRepo, makeRepo } from "../../../e2e/fixtures/make-repo.ts";
 import { Engine } from "../src/engine.ts";
@@ -215,5 +218,40 @@ describe("Engine", () => {
     expect(quiet.clashes).toEqual([]);
     const told = engine.sessionIntent({ cwd: berlin.dir, sessionId: "s", intent: "x" });
     expect(told.clashes.map((c) => c.rule)).toContain("R2");
+  });
+
+  it("records agent token usage from a transcript incrementally and rolls it up", async () => {
+    const { engine, berlin } = await setup();
+    engine.sessionStart({ cwd: berlin.dir, sessionId: "s1", kind: "claude-code" });
+    const line = (model: string, u: Record<string, number>, id: string) =>
+      `${JSON.stringify({ type: "assistant", message: { id, model, usage: u } })}\n`;
+    const path = join(mkdtempSync(join(tmpdir(), "lk-transcript-")), "t.jsonl");
+    writeFileSync(path, line("claude-haiku-5-5", { input_tokens: 1000, output_tokens: 2000 }, "m1"));
+    engine.ingestUsage({ sessionId: "s1", transcriptPath: path });
+    // Appending more and ingesting again only counts the new lines (byte offset).
+    appendFileSync(
+      path,
+      line("claude-haiku-5-5", { input_tokens: 500, output_tokens: 1000 }, "m-new") +
+        line("claude-opus-5-5", { input_tokens: 1_000_000, output_tokens: 0 }, "m2"),
+    );
+    engine.ingestUsage({ sessionId: "s1", transcriptPath: path });
+
+    const byModel = engine.usageReport("model");
+    const haiku = byModel.rows.find((r) => r.key === "claude-haiku-5-5")!;
+    expect(haiku.inputTokens).toBe(1500);
+    expect(haiku.outputTokens).toBe(3000);
+    const opus = byModel.rows.find((r) => r.key === "claude-opus-5-5")!;
+    expect(opus.costUsd).toBeCloseTo(15, 5); // 1M input at $15/MTok
+    // Grouped by agent kind, everything is under claude-code.
+    const byAgent = engine.usageReport("agent");
+    expect(byAgent.rows.map((r) => r.key)).toEqual(["claude-code"]);
+    expect(byAgent.total.inputTokens).toBe(1_001_500);
+
+    // A rotated transcript (file shorter than the cursor) is re-ingested from the top instead of being skipped.
+    writeFileSync(path, line("claude-haiku-5-5", { input_tokens: 7 }, "fresh"));
+    engine.ingestUsage({ sessionId: "s1", transcriptPath: path });
+    expect(engine.usageReport("model").rows.find((r) => r.key === "claude-haiku-5-5")?.inputTokens).toBe(
+      1507,
+    );
   });
 });

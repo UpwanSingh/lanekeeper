@@ -81,11 +81,12 @@ function pidAlive(pid: number): boolean {
   }
 }
 
-/** Methods that answer from analysis results, so they wait for the initial index. */
+// Methods that answer from analysis results, so they wait for the initial index. Audit, usage and policyTest
+// read the store or evaluate pure data — they don't block on it — so the Stop hook can ingest usage even
+// while a large repo is still indexing (the hook's 250 ms deadline wouldn't survive otherwise).
 const NEEDS_ANALYSIS = new Set<IpcMethod>([
   "status",
   "checkEdit",
-  "policyTest",
   "recordEdit",
   "clashes",
   "explain",
@@ -115,6 +116,8 @@ export interface IpcResults {
   sessionStart: { session: Result<"sessionStart">; status: StatusResult };
   sessionEnd: { ok: true };
   policyTest: Result<"policyTest">;
+  auditVerify: Result<"auditVerify">;
+  auditExport: { events: Result<"auditEvents"> };
   sessionIntent: Result<"sessionIntent">;
   claim: Result<"claim">;
   release: { released: number };
@@ -127,7 +130,8 @@ export interface IpcResults {
   mergePlan: Result<"mergePlan">;
   reindex: { ok: true };
   syncStatus: ReturnType<TeamSync["status"]>;
-  usage: { rows: never[]; message: string };
+  usage: Result<"usageReport">;
+  ingestUsage: { ok: true };
   shutdown: { ok: true };
 }
 export type IpcResultOf<M extends IpcMethod> = IpcResults[M];
@@ -230,6 +234,8 @@ export async function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       return engine.checkEdit(p);
     },
     policyTest: (p: Parameters<Engine["policyTest"]>[0]) => engine.policyTest(p),
+    auditVerify: () => engine.auditVerify(),
+    auditExport: (p: { afterSeq?: number }) => ({ events: engine.auditEvents(p.afterSeq) }),
     recordEdit: async (p: Parameters<Engine["recordEdit"]>[0]) => {
       return engine.recordEdit(p);
     },
@@ -258,7 +264,11 @@ export async function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     },
     reindex: () => engine.reindex().then(() => ({ ok: true as const })),
     syncStatus: () => team.status(),
-    usage: () => ({ rows: [], message: "Cost tracking is part of Lanekeeper Enterprise (coming in v2)." }),
+    usage: (p: { by?: "agent" | "lane" | "day" | "model" | "session" }) => engine.usageReport(p.by),
+    ingestUsage: (p: Parameters<Engine["ingestUsage"]>[0]) => {
+      engine.ingestUsage(p);
+      return { ok: true as const };
+    },
     shutdown: () => {
       setImmediate(() => void close());
       return { ok: true as const };

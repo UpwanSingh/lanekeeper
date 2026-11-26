@@ -1,4 +1,4 @@
-// Parse a policy object (already loaded from YAML) into a Policy, failing closed: an invalid policy yields no
+// Parse a policy object (already loaded from YAML) into a Policy. Fails **open** per CLAUDE.md §4: an invalid policy yields no
 // rules and an error to surface, so a broken file never silently enforces or disables anything unexpectedly.
 import { EMPTY_POLICY, type Policy, PolicySchema } from "./schema.ts";
 

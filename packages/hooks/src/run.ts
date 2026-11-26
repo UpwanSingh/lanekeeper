@@ -305,6 +305,10 @@ async function handle(event: string, p: Payload, tool: ToolFile, call: Call, age
       return null;
     }
     case "stop":
+      // The turn ended: fold any new transcript usage in now (SessionEnd may never fire). Incremental, so this
+      // and a later SessionEnd never double-count.
+      if (p.session_id && p.transcript_path)
+        await call("ingestUsage", { cwd: p.cwd, sessionId: p.session_id, transcriptPath: p.transcript_path });
       return null;
     default:
       throw new Error(`unknown hook event "${event}"`);

@@ -742,6 +742,110 @@ const policy: CommandDef = {
   },
 };
 
+const usage: CommandDef = {
+  name: "usage",
+  usage: "lk usage [--by model|agent|lane|day|session] [--json]",
+  summary: "Estimated agent token cost from Claude Code transcripts (PLAN.md §25). Estimates, not a bill.",
+  group: "Enterprise (v2)",
+  options: [
+    { name: "by", type: "string", description: "Group by model (default), agent, lane, day or session." },
+    JSON_OPTION,
+  ],
+  async run(ctx) {
+    const by = typeof ctx.values.by === "string" ? ctx.values.by : undefined;
+    if (by !== undefined && !["model", "agent", "lane", "day", "session"].includes(by)) {
+      process.stderr.write("usage: lk usage [--by model|agent|lane|day|session]\n");
+      return EXIT.error;
+    }
+    const r = await rpc(ctx, "usage", { cwd: ctx.cwd, ...(by ? { by: by as never } : {}) });
+    if (ctx.json) {
+      printJson(r);
+      return EXIT.ok;
+    }
+    if (r.rows.length === 0) {
+      print("No agent usage recorded yet. Usage is read from Claude Code transcripts when a session stops.");
+      return EXIT.ok;
+    }
+    const usd = (n: number) => `$${n.toFixed(2)}`;
+    const tok = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
+    print(
+      table(
+        [r.by, "input", "output", "cache r/w", "est. cost"],
+        r.rows.map((row) => [
+          row.key,
+          tok(row.inputTokens),
+          tok(row.outputTokens),
+          `${tok(row.cacheRead)}/${tok(row.cacheWrite)}`,
+          usd(row.costUsd),
+        ]),
+      ),
+    );
+    print(c.dim(`Total (estimated): ${usd(r.total.costUsd)}`));
+    return EXIT.ok;
+  },
+};
+
+const auditVerify: CommandDef = {
+  name: "audit verify",
+  usage: "lk audit verify [--json]",
+  summary: "Check the local audit log's tamper-evident hash chain (PLAN.md §24).",
+  group: "Enterprise (v2)",
+  options: [JSON_OPTION],
+  async run(ctx) {
+    const r = await rpc(ctx, "auditVerify", { cwd: ctx.cwd });
+    if (ctx.json) {
+      printJson(r);
+      return r.ok ? EXIT.ok : EXIT.clashes;
+    }
+    if (r.ok) {
+      print(c.green(`The audit chain is intact (${r.count} ${r.count === 1 ? "event" : "events"}).`));
+      return EXIT.ok;
+    }
+    print(c.red(`The audit chain is broken at event #${r.brokenAt} (of ${r.count}).`));
+    return EXIT.clashes;
+  },
+};
+
+const auditExport: CommandDef = {
+  name: "audit export",
+  usage: "lk audit export [--format jsonl|csv] [--after <seq>]",
+  summary: "Write the audit events to stdout (JSONL by default, or CSV) for a SIEM or archive.",
+  group: "Enterprise (v2)",
+  options: [
+    { name: "format", type: "string", description: "jsonl (default) or csv." },
+    { name: "after", type: "string", description: "Only events after this sequence number." },
+  ],
+  async run(ctx) {
+    const format = ctx.values.format ?? "jsonl";
+    if (format !== "jsonl" && format !== "csv") {
+      process.stderr.write("usage: lk audit export [--format jsonl|csv]\n");
+      return EXIT.error;
+    }
+    const after = ctx.values.after ? Number(ctx.values.after) : undefined;
+    if (after !== undefined && !Number.isInteger(after)) {
+      process.stderr.write("--after must be an integer sequence number\n");
+      return EXIT.error;
+    }
+    const { events } = await rpc(ctx, "auditExport", {
+      cwd: ctx.cwd,
+      ...(after !== undefined ? { afterSeq: after } : {}),
+    });
+    if (format === "jsonl") {
+      for (const e of events) print(JSON.stringify(e));
+    } else {
+      const cell = (v: unknown) => `"${String(v ?? "").replaceAll('"', '""')}"`;
+      print("seq,at,type,lane_id,session_id,prev_hash,hash,data");
+      for (const e of events)
+        print(
+          [e.seq, e.at, e.type, e.laneId, e.sessionId, e.prevHash, e.hash, JSON.stringify(e.data)]
+            .map(cell)
+            .join(","),
+        );
+    }
+    return EXIT.ok;
+  },
+};
+
 export const COMMANDS: CommandDef[] = [
   status,
   check,
@@ -764,20 +868,9 @@ export const COMMANDS: CommandDef[] = [
   daemonRun,
   ...teamCommands(VERSION),
   policy,
-  stub(
-    "usage",
-    "lk usage [--by agent|lane|day]",
-    "Agent cost report.",
-    "Enterprise (v2)",
-    `Agent cost tracking: ${ENTERPRISE}`,
-  ),
-  stub(
-    "audit export",
-    "lk audit export --format jsonl|csv",
-    "Export audit events.",
-    "Enterprise (v2)",
-    ENTERPRISE,
-  ),
+  usage,
+  auditVerify,
+  auditExport,
 ];
 
 export function errorExit(err: unknown): number {

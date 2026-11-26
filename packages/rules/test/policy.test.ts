@@ -142,6 +142,63 @@ describe("evaluateEdit", () => {
     expect(evaluateEdit(p, { ...base, file: "src/other.ts", symbolId: "ts:src/other.ts#x" })).toEqual([]);
   });
 
+  it("a symbol claim only covers a symbol-targeted edit when it names the same symbol", () => {
+    const p = policy({
+      rules: [{ id: "protect", match: { symbols: ["ts:db/schema.ts#*"] }, require: { claim: "exclusive" } }],
+    });
+    const edit = { ...base, file: "db/schema.ts", symbolId: "ts:db/schema.ts#Billing" };
+    // A claim on a different symbol in the same file is not enough.
+    expect(
+      evaluateEdit(p, {
+        ...edit,
+        heldClaims: [
+          {
+            mode: "exclusive" as const,
+            target: { type: "symbol" as const, symbolId: "ts:db/schema.ts#UserTable" },
+          },
+        ],
+      }),
+    ).toMatchObject([{ ruleId: "protect", effect: "deny" }]);
+    // The exact symbol covers it.
+    expect(
+      evaluateEdit(p, {
+        ...edit,
+        heldClaims: [
+          {
+            mode: "exclusive" as const,
+            target: { type: "symbol" as const, symbolId: "ts:db/schema.ts#Billing" },
+          },
+        ],
+      }),
+    ).toEqual([]);
+    // A path claim over the file still covers (people usually claim with globs).
+    expect(
+      evaluateEdit(p, {
+        ...edit,
+        heldClaims: [{ mode: "exclusive" as const, target: { type: "path" as const, glob: "db/**" } }],
+      }),
+    ).toEqual([]);
+  });
+
+  it("counts a lane as touching a symbol-match limit rule when it edits the symbol's file", () => {
+    const p = policy({
+      rules: [
+        { id: "one-on-routes", match: { symbols: ["ts:src/routes.ts#*"] }, limit: { concurrentLanes: 1 } },
+      ],
+    });
+    const d = evaluateEdit(p, {
+      ...base,
+      file: "src/routes.ts",
+      symbolId: "ts:src/routes.ts#handler",
+      laneId: "A",
+      lanes: [
+        { laneId: "A", files: ["src/routes.ts"] },
+        { laneId: "B", files: ["src/routes.ts", "src/other.ts"] },
+      ],
+    });
+    expect(d).toMatchObject([{ ruleId: "one-on-routes", effect: "warn" }]);
+  });
+
   it("ci-only rules never fire on edits", () => {
     const p = policy({ rules: [{ id: "combined", ci: { requireCombinedCheck: true } }] });
     expect(evaluateEdit(p, { ...base, file: "anything.ts" })).toEqual([]);

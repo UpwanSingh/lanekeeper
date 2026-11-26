@@ -34,6 +34,9 @@ const MIGRATIONS = [
    CREATE TABLE sync_outbox (seq INTEGER PRIMARY KEY AUTOINCREMENT, json TEXT, created_at TEXT);
    CREATE INDEX claims_expiry ON claims (expires_at);
    CREATE INDEX sessions_lane ON sessions (lane_id);`,
+  // v2: where transcript parsing left off per path, so repeated Stop/SessionEnd hooks (incl. --resume with a
+  // new session id writing to the same transcript) never double-count usage.
+  "CREATE TABLE transcript_cursor (path TEXT PRIMARY KEY, offset INTEGER NOT NULL);",
 ];
 
 export interface LaneRecord {
@@ -443,6 +446,22 @@ export class Store {
       costUsd: Number(r.cost_usd),
       at: String(r.at),
     }));
+  }
+
+  /** How far transcript parsing has consumed `path` (0 when new). */
+  transcriptOffset(path: string): number {
+    return (
+      this.db.get<{ offset: number }>("SELECT offset FROM transcript_cursor WHERE path = ?", [path])
+        ?.offset ?? 0
+    );
+  }
+
+  setTranscriptOffset(path: string, offset: number): void {
+    this.db.run(
+      `INSERT INTO transcript_cursor (path, offset) VALUES (?, ?)
+       ON CONFLICT (path) DO UPDATE SET offset = excluded.offset`,
+      [path, offset],
+    );
   }
 
   /** Queues a message for the team room; returns its sequence number. */

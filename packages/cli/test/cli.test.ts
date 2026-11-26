@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
@@ -126,7 +126,7 @@ describe("lk on a three-worktree repository", () => {
     const whoami = lk(berlin.dir, "whoami", "--server", "http://127.0.0.1:9");
     expect(whoami.code).toBe(2);
     expect(whoami.err).toMatch(/Not signed in to http:\/\/127\.0\.0\.1:9/);
-    expect(lk(berlin.dir, "usage").out).toMatch(/v2/);
+    expect(lk(berlin.dir, "usage").out).toMatch(/No agent usage recorded yet/);
     expect(lk(berlin.dir, "frobnicate").code).toBe(2);
   });
 
@@ -134,6 +134,33 @@ describe("lk on a three-worktree repository", () => {
     const r = lk("/", "status");
     expect(r.code).toBe(2);
     expect(r.err).toMatch(/not a git repository/i);
+  });
+
+  it("verifies and exports the audit log, and evaluates a policy", () => {
+    const { berlin } = fixture();
+    // A committed policy.yml is present in every worktree; the daemon loads it from its own root (berlin here)
+    // when the first command spawns it.
+    mkdirSync(join(berlin.dir, ".lanekeeper"), { recursive: true });
+    writeFileSync(
+      join(berlin.dir, ".lanekeeper", "policy.yml"),
+      "version: 1\nrules:\n  - id: no-secrets\n    match: { paths: ['**/.env*'] }\n    effect: deny\n    message: No secrets, ask a human.\n",
+    );
+    const claim = lk(berlin.dir, "claim", "src/report.ts", "-m", "editing the report");
+    expect(claim.code).toBe(0);
+    const verify = lk(berlin.dir, "audit", "verify");
+    expect(verify.code).toBe(0);
+    expect(verify.out).toMatch(/audit chain is intact/);
+    const exported = lk(berlin.dir, "audit", "export", "--format", "jsonl");
+    expect(exported.out).toMatch(/"type":"claim\.create"/);
+    // CSV has a header and one row per event.
+    expect(lk(berlin.dir, "audit", "export", "--format", "csv").out).toMatch(/^seq,at,type/);
+
+    const deny = lk(berlin.dir, "policy", "test", ".env.local");
+    expect(deny.code).toBe(1);
+    expect(deny.out).toMatch(/deny.*No secrets/);
+    const allowed = lk(berlin.dir, "policy", "test", "src/app.ts");
+    expect(allowed.code).toBe(0);
+    expect(allowed.out).toMatch(/allowed by policy/);
   });
 });
 

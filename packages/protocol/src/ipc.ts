@@ -38,6 +38,8 @@ export const IpcParams = {
   }),
   sessionEnd: Where.extend({ sessionId: z.string().min(1), transcriptPath: z.string().optional() }),
   policyTest: Where.extend({ file: z.string().optional(), agentKind: AgentKindSchema.optional() }),
+  auditVerify: Where,
+  auditExport: Where.extend({ afterSeq: z.number().int().nonnegative().optional() }),
   sessionIntent: Where.extend({
     sessionId: z.string().min(1),
     intent: z.string().max(200),
@@ -72,7 +74,10 @@ export const IpcParams = {
   mergePlan: z.object({}).optional(),
   reindex: z.object({}).optional(),
   syncStatus: z.object({}).optional(),
-  usage: z.object({ by: z.enum(["agent", "lane", "day", "model"]).optional() }).optional(),
+  usage: Where.extend({ by: z.enum(["agent", "lane", "day", "model", "session"]).optional() }).partial({
+    cwd: true,
+  }),
+  ingestUsage: Where.extend({ sessionId: z.string().min(1), transcriptPath: z.string().min(1) }),
   shutdown: z.object({}).optional(),
 } as const;
 

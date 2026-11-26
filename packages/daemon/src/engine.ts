@@ -41,6 +41,8 @@ import {
 } from "@lanekeeper/protocol";
 import {
   claimTargetsOverlap,
+  costOf,
+  DEFAULT_PRICING,
   decide,
   detectClashes,
   type LaneInfo,
@@ -51,14 +53,22 @@ import {
 } from "@lanekeeper/rules";
 import {
   type CiPolicy,
+  EMPTY_POLICY,
   evaluateCi as evaluatePolicyCi,
   evaluateEdit as evaluatePolicyEdit,
   type Policy,
   type PolicyDecision,
   parsePolicy,
 } from "@lanekeeper/rules/policy";
-import { type LaneRecord, type SessionRecord, Store } from "@lanekeeper/store";
+import {
+  type AuditEvent,
+  type LaneRecord,
+  type SessionRecord,
+  Store,
+  type UsageRecord,
+} from "@lanekeeper/store";
 import { parse as parseYaml } from "yaml";
+import { parseUsageChunk } from "./usage.ts";
 
 export interface EngineOptions {
   repoRoot: string;
@@ -146,31 +156,35 @@ export type ClaimResult =
 const LANE_IDLE_MS = 15 * 60_000;
 const LANE_STALE_MS = 24 * 60 * 60_000;
 
+/** Reads a YAML file for loadConfig/loadPolicy: a missing file is `{yaml: undefined}`, any other error is `error`. */
+function readYamlFile(path: string): { yaml: unknown; error: string | null } {
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return { yaml: undefined, error: null };
+    return { yaml: undefined, error: String(err) };
+  }
+  try {
+    return { yaml: parseYaml(text) ?? {}, error: null };
+  } catch (err) {
+    return { yaml: undefined, error: `invalid YAML: ${err instanceof Error ? err.message : String(err)}` };
+  }
+}
+
 /** Loads `.lanekeeper/config.yml` (or `path`); an invalid file falls back to defaults and reports why (fail open). */
 export function loadConfig(
   repoRoot: string,
   path = join(repoRoot, ".lanekeeper", "config.yml"),
 ): { config: LanekeeperConfig; error: string | null } {
-  let text: string;
-  try {
-    text = readFileSync(path, "utf8");
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return { config: DEFAULT_CONFIG, error: null };
-    return { config: DEFAULT_CONFIG, error: String(err) };
-  }
-  try {
-    const parsed = LanekeeperConfigSchema.safeParse(parseYaml(text) ?? {});
-    if (parsed.success) return { config: parsed.data, error: null };
-    return {
-      config: DEFAULT_CONFIG,
-      error: parsed.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("; "),
-    };
-  } catch (err) {
-    return {
-      config: DEFAULT_CONFIG,
-      error: `invalid YAML: ${err instanceof Error ? err.message : String(err)}`,
-    };
-  }
+  const { yaml, error } = readYamlFile(path);
+  if (error || yaml === undefined) return { config: DEFAULT_CONFIG, error };
+  const parsed = LanekeeperConfigSchema.safeParse(yaml);
+  if (parsed.success) return { config: parsed.data, error: null };
+  return {
+    config: DEFAULT_CONFIG,
+    error: parsed.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("; "),
+  };
 }
 
 /** Loads `.lanekeeper/policy.yml` (fail open): a missing file is an empty policy, an invalid one enforces nothing and reports why. */
@@ -178,21 +192,9 @@ export function loadPolicy(
   repoRoot: string,
   path = join(repoRoot, ".lanekeeper", "policy.yml"),
 ): { policy: Policy; error: string | null } {
-  let text: string;
-  try {
-    text = readFileSync(path, "utf8");
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return parsePolicy({});
-    return { policy: { version: 1, rules: [] }, error: String(err) };
-  }
-  try {
-    return parsePolicy(parseYaml(text) ?? {});
-  } catch (err) {
-    return {
-      policy: { version: 1, rules: [] },
-      error: `invalid YAML: ${err instanceof Error ? err.message : String(err)}`,
-    };
-  }
+  const { yaml, error } = readYamlFile(path);
+  if (error || yaml === undefined) return { policy: EMPTY_POLICY, error };
+  return parsePolicy(yaml);
 }
 
 async function repoIdentity(repoRoot: string, commonDir: string): Promise<string> {
@@ -695,12 +697,19 @@ export class Engine {
     });
     const policy = this.evaluatePolicy(lane, p.edit.file, p.sessionId);
     // A policy `deny` is a hard rule: it blocks regardless of warn/block mode (unlike a clash, which only
-    // blocks in block mode). Clash reasons and policy reasons are shown together.
+    // blocks in block mode). Both reasons are folded into the decision so every consumer (hook, MCP, future
+    // CLI, audit) sees the complete why.
     const policyDenies = policy.filter((d) => d.effect === "deny");
+    const policyReason = policyDenies.map((d) => d.message).join("\n");
     const decision: Decision =
-      policyDenies.length && clashDecision.kind !== "deny"
-        ? { kind: "deny", clashes: [], reason: policyDenies.map((d) => d.message).join("\n") }
-        : clashDecision;
+      clashDecision.kind === "deny"
+        ? {
+            ...clashDecision,
+            reason: policyReason ? `${policyReason}\n\n${clashDecision.reason}` : clashDecision.reason,
+          }
+        : policyDenies.length
+          ? { kind: "deny", clashes: [], reason: policyReason }
+          : clashDecision;
     this.store.appendEvent({
       type: "edit.checked",
       laneId: lane.id,
@@ -737,6 +746,90 @@ export class Engine {
       heldClaims: claims.filter((c) => c.laneId === lane.id).map((c) => ({ mode: c.mode, target: c.target })),
       lanes,
     });
+  }
+
+  /** `lk audit verify`: recompute the tamper-evident event chain (PLAN.md §24). */
+  auditVerify(): ReturnType<Store["verifyEvents"]> {
+    return this.store.verifyEvents();
+  }
+
+  /** The audit events in order, for `lk audit export`. */
+  auditEvents(afterSeq?: number): AuditEvent[] {
+    return this.store.listEvents(afterSeq !== undefined ? { afterSeq } : {});
+  }
+
+  /**
+   * Reads new transcript bytes for a session and records per-model token usage and estimated cost (PLAN.md §25).
+   * Incremental (byte offset, per transcript path — Claude Code `--resume` keeps writing to the same file) and
+   * fail-open: a Stop/SessionEnd that fires again, or a missing/odd transcript, never double-counts or throws.
+   * A shorter file (rotation/clear) resets the cursor.
+   */
+  ingestUsage(p: { sessionId: string; transcriptPath: string }): void {
+    try {
+      let buf: Buffer;
+      try {
+        buf = readFileSync(p.transcriptPath);
+      } catch {
+        return; // no transcript (another agent, or already gone)
+      }
+      const stored = this.store.transcriptOffset(p.transcriptPath);
+      // Treat a file shorter than the cursor as a new transcript (rotation/clear): start from the top.
+      const offset = buf.length < stored ? 0 : stored;
+      if (buf.length <= offset) return;
+      const { usage, consumed } = parseUsageChunk(buf.subarray(offset).toString("utf8"));
+      const at = this.iso();
+      for (const u of usage)
+        this.store.addUsage({ sessionId: p.sessionId, ...u, costUsd: costOf(DEFAULT_PRICING, u) ?? 0, at });
+      this.store.setTranscriptOffset(p.transcriptPath, offset + consumed);
+    } catch (err) {
+      this.log(`usage: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  /** Cost rollup for `lk usage`, grouped by model (default), day, session, lane or agent kind. */
+  usageReport(by: "model" | "day" | "session" | "lane" | "agent" = "model"): {
+    by: string;
+    rows: {
+      key: string;
+      inputTokens: number;
+      outputTokens: number;
+      cacheRead: number;
+      cacheWrite: number;
+      costUsd: number;
+    }[];
+    total: {
+      inputTokens: number;
+      outputTokens: number;
+      cacheRead: number;
+      cacheWrite: number;
+      costUsd: number;
+    };
+  } {
+    const sessions = new Map(this.store.listSessions().map((sn) => [sn.id, sn]));
+    const keyOf = (u: UsageRecord): string => {
+      if (by === "model") return u.model;
+      if (by === "day") return u.at.slice(0, 10);
+      if (by === "session") return u.sessionId;
+      const session = sessions.get(u.sessionId);
+      if (by === "agent") return session?.kind ?? "unknown";
+      return session ? (this.lanes.get(session.laneId)?.label ?? session.laneId) : "unknown";
+    };
+    const empty = () => ({ inputTokens: 0, outputTokens: 0, cacheRead: 0, cacheWrite: 0, costUsd: 0 });
+    const groups = new Map<string, ReturnType<typeof empty>>();
+    const total = empty();
+    for (const u of this.store.listUsage()) {
+      const g = groups.get(keyOf(u)) ?? empty();
+      for (const f of ["inputTokens", "outputTokens", "cacheRead", "cacheWrite", "costUsd"] as const) {
+        g[f] += u[f];
+        total[f] += u[f];
+      }
+      groups.set(keyOf(u), g);
+    }
+    return {
+      by,
+      rows: [...groups.entries()].map(([key, v]) => ({ key, ...v })).sort((a, b) => b.costUsd - a.costUsd),
+      total,
+    };
   }
 
   /** `lk policy test`: the loaded policy's status, and (with a file) what an edit to it would trigger. */
@@ -831,8 +924,9 @@ export class Engine {
   }
 
   /** Ends a session: the agent disappears from the lane and its soft claims are released. */
-  sessionEnd(p: { cwd: string; sessionId: string }): void {
+  sessionEnd(p: { cwd: string; sessionId: string; transcriptPath?: string }): void {
     this.notified.delete(p.sessionId);
+    if (p.transcriptPath) this.ingestUsage({ sessionId: p.sessionId, transcriptPath: p.transcriptPath });
     const lane = this.requireLane(p.cwd);
     this.store.removeSession(p.sessionId);
     const released: string[] = [];

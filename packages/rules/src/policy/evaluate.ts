@@ -48,10 +48,16 @@ function appliesToAgent(rule: PolicyRule, kind: AgentKind): boolean {
   return !kinds || kinds.includes("*") || kinds.includes(kind);
 }
 
-/** The file a claim is about (its glob for a path claim, its symbol's file for a symbol claim). */
-function claimCovers(claim: HeldClaim, file: string): boolean {
-  if (claim.target.type === "path") return globToRegExp(claim.target.glob).test(file);
-  return parseSymbolId(claim.target.symbolId)?.file === file;
+/**
+ * Whether a held claim covers this edit. A path claim covers a file matching its glob. A symbol claim covers
+ * the specific symbol (when the edit names one), or any edit to the same file when the edit has no symbol id
+ * (a whole-file rule): holding some other symbol in the same file does not cover a rule that targets a symbol.
+ */
+function claimCovers(claim: HeldClaim, ctx: PolicyEditContext): boolean {
+  if (claim.target.type === "path") return globToRegExp(claim.target.glob).test(ctx.file);
+  const claimFile = parseSymbolId(claim.target.symbolId)?.file;
+  if (claimFile !== ctx.file) return false;
+  return ctx.symbolId === undefined || claim.target.symbolId === ctx.symbolId;
 }
 
 const MODE_RANK: Record<ClaimMode, number> = { soft: 1, exclusive: 2 };
@@ -64,7 +70,7 @@ export function evaluateEdit(policy: Policy, ctx: PolicyEditContext): PolicyDeci
 
     if (rule.require) {
       const need = MODE_RANK[rule.require.claim];
-      const held = ctx.heldClaims.some((c) => MODE_RANK[c.mode] >= need && claimCovers(c, ctx.file));
+      const held = ctx.heldClaims.some((c) => MODE_RANK[c.mode] >= need && claimCovers(c, ctx));
       if (!held)
         out.push({
           ruleId: rule.id,
@@ -102,9 +108,18 @@ export function evaluateEdit(policy: Policy, ctx: PolicyEditContext): PolicyDeci
   return out;
 }
 
+/** The file part of a symbol-id glob (`lang:file#qualifiedName`): everything between the first `:` and `#`. */
+function fileOfSymbolGlob(glob: string): string | null {
+  const m = /^[^:]+:([^#]+)#/.exec(glob);
+  return m?.[1] ?? null;
+}
+
+/** Whether a rule's `match` selects the lane-file `file`, for the `limit` check. */
 function filesMatch(match: PolicyRule["match"], file: string): boolean {
   if (!match || (!match.paths && !match.symbols)) return true;
-  return matchesAny(match.paths, file);
+  if (matchesAny(match.paths, file)) return true;
+  // A symbol glob names at most one file; the lane "touches" it if it edits that file.
+  return (match.symbols ?? []).some((g) => fileOfSymbolGlob(g) === file);
 }
 
 const article = (word: string) => (/^[aeiou]/i.test(word) ? "an" : "a");
