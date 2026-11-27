@@ -1,13 +1,13 @@
 ---
 title: Self-hosting
 description: Run the Lanekeeper team server inside your own network.
-availability: Preview; the room (live team sync) is hosted-only for now
+availability: Preview
 ---
 
-The self-hosted server runs the same API as the hosted service, on Node with SQLite. Sign-in, organizations,
-members and invites, API tokens, single sign-on, Slack, billing, policies and pull-request checks all work. Live
-team sync (the room) is hosted-only in this release: the server answers it with "not supported", and the
-dashboard's overview shows no live counts.
+The self-hosted server runs the same API and the same team sync as the hosted service, on Node with SQLite.
+Sign-in, organizations, members and invites, API tokens, single sign-on, Slack, billing, policies, pull-request
+checks and live team sync (each machine's lanes, clashes and claims) all work. It runs on a single node: rooms and
+rate limits live in that process.
 
 ## Run it
 
@@ -20,7 +20,8 @@ SECRETS_KEY="$(openssl rand -base64 32)" \
 docker compose up -d
 ```
 
-Data lives in SQLite on the `lanekeeper-data` volume, and schema changes apply on start. The image runs as an
+Data lives in SQLite on the `lanekeeper-data` volume (the API's database, and one file per repository's room
+under `rooms/`), and schema changes apply on start. The image runs as an
 unprivileged user and has a health check (`/v1/health`).
 
 | Variable | Meaning |

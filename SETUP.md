@@ -102,9 +102,9 @@ The sections below are filled in as each milestone lands (cloud, billing, SSO, r
 ### Self-hosted server (apps/server)
 
 An alternative to `apps/cloud` for teams that can't send code metadata to Cloudflare. Serves the same HTTP
-API over Node with SQLite; **team sync (the room WebSocket) is Cloudflare-only in this release and will be
-ported in v2.1** — the server returns 503 on `GET /v1/repos/:repoId/room` with a pointer to the cloud, and
-the org overview reports zero live counts.
+API and team sync (the same room code as the cloud's Durable Object) over Node with SQLite, on a single node.
+`node scripts/selfhost-e2e.ts` checks a build end to end: docker compose, two machines signing in with `lk login`,
+linking with `lk sync on`, and seeing each other's clash.
 
 1. Run it with Docker: `docker compose up -d` from the repository root builds `apps/server/Dockerfile` and keeps the
    database in the `lanekeeper-data` volume (after a release, the image is also on GHCR as

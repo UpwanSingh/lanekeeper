@@ -30,11 +30,13 @@ Versions: `@hono/node-server` 2.1.11 (new workspace dep), everything else unchan
   `prepare → bind → first/all/run` + `batch` surface the cloud's `d1()` helper expects, backed by
   `@lanekeeper/store/sqlite`'s synchronous driver. The adapter loads the cloud's `migrations/*.sql` so both
   hosts share one set of migrations.
-- **Room stub** (`room-stub.ts`): the self-hosted server's `env.ROOM.getByName(id)` returns a handle whose
-  `.fetch()` answers `503 { error: { code: "not_supported", message: … } }` and `.summary()` reports zero
-  live counts. A full Node port of `RepoRoom` (hibernatable WebSockets, per-DO SQLite, alarms) is non-trivial
-  and labelled **self-host v2.1**. Every other HTTP route — auth, orgs, members, invites, tokens, repos,
-  billing, Slack, policies, CI — behaves identically on both hosts.
+- **One room on both hosts** (updated in M14; first shipped as a 503 stub). The Durable Object's logic moved to
+  `apps/cloud/src/room-core.ts` behind a small host interface (SQL with transactions, sockets with attachments,
+  an alarm); `room-do.ts` adapts it to hibernatable WebSockets, DO SQLite and alarms, and `apps/server/src/room.ts`
+  to `ws` WebSockets, one SQLite file per room under `rooms/` beside the database, and a timer. The server's
+  `upgrade` handler runs the same Hono route (requireAuth, membership, plan, Origin) with a per-request room
+  namespace that captures the accepted identity, then completes the handshake; a refusal goes back as the route's
+  HTTP response. Messages are handled one at a time per room, as the DO's input gate does.
 - `startServer({...})` is the test entry; `node src/main.ts` runs it from env variables (`API_URL`,
   `APP_URL`, `DATABASE_PATH`, optionally `GITHUB_CLIENT_*`, `PADDLE_*`, `SLACK_*`, `SECRETS_KEY`, `DEV_LOGIN`).
   The daily seat sync (M11) runs on a `setInterval`.
@@ -65,9 +67,7 @@ Deferred to v2.1 with SAML.
 
 ## Deviations
 
-- **No Node room**: the self-host refuses WS (503) and reports zero overview counts, versus PLAN.md §27 which
-  said "@lanekeeper/room in-process … one room object per repo, single node". Documented in `SETUP.md` and in
-  the test's assertion so it isn't silent.
+- ~~No Node room~~: resolved in M14 (see "One room on both hosts"); PLAN.md §27's single-node in-process room.
 - **No SAML, no hashed mode**: see above (OIDC SSO is ADR 0015).
 
 ## Security review (M13)
@@ -97,7 +97,7 @@ regression tests:
 
 Checked and fine: parameters always go through `bind()` (no SQL string building in the adapter); dev login
 stays off unless `DEV_LOGIN=1` and the configured `API_URL` is local; the `__Host-` cookie follows the
-configured `API_URL`, so a TLS-proxied self-host gets Secure cookies; the room stub's 503 is returned as-is.
+configured `API_URL`, so a TLS-proxied self-host gets Secure cookies; a refused room upgrade gets the route's own status and body.
 
 Follow-ups: key IPv6 callers by /64 (one host owns a whole prefix); cross-node limiter state (v2.2).
 
@@ -108,6 +108,7 @@ Follow-ups: key IPv6 callers by /64 (one host owns a whole prefix); cross-node l
   tests + a /auth/device/start test that returns 429 with `Retry-After` after a burst. 521 unit + 8 e2e +
   187 bench green.
 - **Unverified / deferred:** SAML SSO (OIDC SSO is ADR 0015) — v2.1; hashed-metadata sync — v2.1; cross-node
-  rate limiter — v2.2; Node self-host for the room — v2.1 (`SETUP.md` is explicit about this).
+  rate limiter — v2.2. (The Node room shipped in M14: `apps/server/test/sync.test.ts` and
+  `scripts/selfhost-e2e.ts`.)
 - SETUP.md gains a "Self-hosted server" section with the start command, the required env vars, and
   `TRUST_PROXY=1` for deployments behind a reverse proxy.
