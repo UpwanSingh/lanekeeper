@@ -31,6 +31,11 @@ export interface SyncLink {
   apiUrl: string;
   org: string;
   repoId: string;
+  /**
+   * The key fingerprint this clone last synced with. Hashing then stays on, whatever branch is checked out: going
+   * back to plain names takes `lk sync plain`.
+   */
+  hashed?: string;
 }
 
 export interface SyncOptions {

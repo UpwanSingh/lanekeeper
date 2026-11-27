@@ -569,6 +569,8 @@ export class Engine {
   /** Replaces what is known about other machines and recomputes clashes with it. */
   setRemote(state: RemoteState): Promise<void> {
     this.remote = state;
+    // Cached "before" clashes were computed against the old state.
+    this.generation++;
     return this.serial(async () => {
       this.lastOpened = await this.recomputeClashes();
     });

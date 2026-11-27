@@ -683,4 +683,47 @@ describe("Room", () => {
     const [dup] = clashesIn(apply(room, "mac-b", update(b, route("B", "services/billing/src/routes.ts"))));
     expect(dup).toMatchObject({ rule: "R9" });
   });
+
+  it("drops a lane's claims on a key switch, arbitrates claims within a key, and counts lanes without changes", () => {
+    const team = createHasher("0f".repeat(32));
+    const claim = (laneId: string, glob: string) =>
+      ({
+        id: id(),
+        type: "claim_create",
+        laneId,
+        target: { type: "path", glob },
+        intent: "rewrite acme billing",
+        mode: "exclusive",
+        ttlMinutes: 60,
+      }) as const;
+    const room = new Room();
+    const a = lane("A", "mac-a", "moscow");
+    const b = lane("B", "mac-b", "berlin");
+    apply(room, "mac-a", hello("mac-a", [a]));
+    apply(room, "mac-b", hello("mac-b", [b]));
+    expect(apply(room, "mac-a", claim("A", "src/secret-billing/**")).reply[0]).toMatchObject({ ok: true });
+    // A turns hashing on: its plain claim leaves the room with its change set.
+    const hashedA = {
+      ...a,
+      label: team.token("moscow"),
+      branch: team.token("moscow"),
+      keyFingerprint: team.fingerprint,
+    };
+    const out = apply(room, "mac-a", hello("mac-a", [hashedA]));
+    expect(out.broadcast).toEqual([
+      expect.objectContaining({ delta: expect.objectContaining({ removedClaims: [expect.any(String)] }) }),
+    ]);
+    expect(JSON.stringify(room.state().claims)).not.toContain("secret-billing");
+    // A wildcard-only claim on a plain lane doesn't refuse a claim on a hashed lane (nor the reverse).
+    expect(apply(room, "mac-b", claim("B", "**")).reply[0]).toMatchObject({ ok: true });
+    expect(apply(room, "mac-a", claim("A", `${team.token("src")}/**`)).reply[0]).toMatchObject({ ok: true });
+
+    // A lane known only from its hello still has its claims checked against other lanes' edits (R5).
+    const fresh = new Room();
+    const c = lane("C", "mac-c", "rome");
+    apply(fresh, "mac-b", hello("mac-b", [b]));
+    apply(fresh, "mac-c", hello("mac-c", [c]));
+    expect(apply(fresh, "mac-c", claim("C", "src/report.ts")).reply[0]).toMatchObject({ ok: true });
+    expect(clashesIn(apply(fresh, "mac-b", update(b, caller("B")))).map((x) => x.rule)).toContain("R5");
+  });
 });

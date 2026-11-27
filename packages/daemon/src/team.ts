@@ -64,7 +64,15 @@ export function removeToken(server: string): boolean {
 
 // ---- this machine's link of the repository to an org
 
-const LinkSchema = z.object({ apiUrl: z.string().url(), org: z.string(), repoId: z.string() });
+const LinkSchema = z.object({
+  apiUrl: z.string().url(),
+  org: z.string(),
+  repoId: z.string(),
+  hashed: z
+    .string()
+    .regex(/^[0-9a-f]{16}$/)
+    .optional(),
+});
 
 export function linkPath(commonDir: string): string {
   return join(daemonPaths(commonDir).stateDir, "sync.json");
@@ -120,21 +128,24 @@ export interface TeamSync {
   };
   stop(): void;
   /** The settings it started with (teamSyncMode); the daemon restarts sync when they change. */
-  mode: string;
+  mode: string | null;
 }
 
 /**
  * What team sync depends on in the repository: the `sync` settings and the key. Read fresh, so a teammate who pulls
  * a new key or setting gets it without restarting the daemon (it checks this every 30 s).
  */
-export function teamSyncMode(repoRoot: string): string {
+export function teamSyncMode(repoRoot: string): string | null {
+  const { config, error } = loadConfig(repoRoot);
+  // A config file that doesn't parse (say, half-saved) keeps sync as it is rather than turn it off and on.
+  if (error) return null;
   let key: string | null = null;
   try {
     key = readSyncKey(repoRoot);
   } catch (err) {
     key = `unreadable: ${String(err)}`;
   }
-  return JSON.stringify([loadConfig(repoRoot).config.sync, key ? sha256Hex(key) : null]);
+  return JSON.stringify([config.sync, key ? sha256Hex(key) : null]);
 }
 
 /** Starts team sync when this machine is linked, signed in, and the repository's config enables sync. */
@@ -165,15 +176,29 @@ export function startTeamSync(
   // Privacy settings fail closed: without the team key, nothing is sent rather than plain names.
   let hasher: Hasher | null = null;
   if (sync.hashedSymbols) {
-    const key = readSyncKey(engine.repoRoot);
-    if (!key)
-      return off(
-        "sync.hashedSymbols is on but .lanekeeper/sync.key is missing: run lk sync key and commit the file, so every teammate hashes names the same way.",
-      );
     try {
+      const key = readSyncKey(engine.repoRoot);
+      if (!key)
+        return off(
+          "sync.hashedSymbols is on but .lanekeeper/sync.key is missing: run lk sync key and commit the file, so every teammate hashes names the same way.",
+        );
       hasher = createHasher(key);
     } catch (err) {
+      opts.log(`sync: .lanekeeper/sync.key: ${err instanceof Error ? err.message : String(err)}`);
       return off(`.lanekeeper/sync.key: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  // Once this clone has synced hashed names, checking out a branch from before hashing doesn't send plain ones.
+  if (!hasher && link.hashed)
+    return off(
+      "This clone syncs hashed names, but the checked-out .lanekeeper/config.yml doesn't turn hashing on (sync.hashedSymbols and .lanekeeper/sync.key). Sync stays off rather than send plain names; run lk sync plain to send plain names again.",
+    );
+  if (hasher && link.hashed !== hasher.fingerprint) {
+    link = { ...link, hashed: hasher.fingerprint };
+    try {
+      writeLink(opts.commonDir, link);
+    } catch (err) {
+      return off(`could not record hashed sync in ${linkPath(opts.commonDir)}: ${String(err)}`);
     }
   }
   engine.setHashing(hasher);
@@ -217,8 +242,12 @@ export function startTeamSync(
     stop: () => {
       engine.onLocalChange = null;
       engine.onUsage = null;
-      engine.setHashing(null);
       client.stop();
+      engine.setHashing(null);
+      // Other machines' lanes, change sets and claims go with the connection.
+      engine
+        .setRemote({ lanes: [], changeSets: [], claims: [] })
+        .catch((err: unknown) => opts.log(`sync: clearing other machines' state: ${String(err)}`));
     },
     mode,
   };

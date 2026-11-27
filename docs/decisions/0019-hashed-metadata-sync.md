@@ -59,12 +59,20 @@ checked against RFC 4231 test case 2 and against Node's `crypto.createHmac` on r
     review showed that one machine switching keys before the key was committed could then lock the whole team out,
     and drop teammates' exclusive claims from the room.
   - When a machine syncs a lane a different way than before, the room empties that lane's stored change set and
-    the clashes built on it. Plain names don't outlive a switch to hashing, even if the first hashed change set is
-    too large to send.
+    removes its claims and the clashes built on them. Plain names don't outlive a switch to hashing, even if the
+    first hashed change set is too large to send. Claims made before the switch stay on their machine, unarbitrated,
+    until they expire.
+  - Exclusive claims are arbitrated within a group too. Only wildcard-only globs (`**`) would overlap across keys,
+    and the refused machine couldn't see the lane that holds the claim.
   - Fingerprints live on lanes, which are already persisted, so no storage migration is needed on either host.
 - **Settings take effect without a restart.** The daemon re-reads the `sync` settings and the key every 30 s
   (`teamSyncMode`) and starts team sync again when they change. A teammate who pulls the key joins the hashed group
-  within a minute.
+  within a minute. A config file that doesn't parse leaves sync as it is. A failed restart is logged and local
+  warnings carry on (fail open). Stopping sync clears other machines' lanes, change sets and claims from the engine.
+- **Hashing is sticky per clone.** The working tree's settings follow the checked-out branch, and a branch from
+  before hashing would otherwise switch a machine back to plain names within 30 s. Once a clone has synced hashed,
+  its sync link records the fingerprint. From then on, a checkout without hashing turns sync off rather than send
+  plain names. `lk sync plain` clears the record, and `lk sync on` keeps it when re-linking.
 - **The outbox is cleared on a mode change.** The daemon records the mode (`plain` or the fingerprint) in its
   store. Messages queued under another mode are dropped, never sent: otherwise plain names queued offline could
   leave after hashing was turned on. The client's reconnect backoff now resets when the room sends its state, not

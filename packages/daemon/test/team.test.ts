@@ -26,5 +26,8 @@ describe("teamSyncMode", () => {
     expect(keyed).not.toContain("0f0f"); // the key itself isn't kept in the mode
     writeFileSync(join(root, ".lanekeeper", "sync.key"), `${"1e".repeat(32)}\n`);
     expect(teamSyncMode(root)).not.toBe(keyed);
+    // A config that doesn't parse (half-saved) leaves sync as it is.
+    writeFileSync(join(root, ".lanekeeper", "config.yml"), "sync:\n  enabled: [\n");
+    expect(teamSyncMode(root)).toBeNull();
   });
 });

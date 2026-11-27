@@ -46,7 +46,8 @@ does a teammate's lane name you don't have.
 
 Lanes are compared only with lanes synced the same way: the same key, or plain names on both sides. If some
 teammates haven't pulled the key yet, or have another one, `lk sync status` says how many lanes it can't compare and
-what to do. Nobody is turned away. A running daemon picks up a pulled key or setting within a minute. Rotate by
+what to do. Nobody is turned away. A running daemon picks up a pulled key or setting within a minute. Once a clone has synced hashed names, checking out
+a branch from before hashing turns sync off instead of sending plain names; `lk sync plain` allows plain names again. Rotate by
 deleting the file, running `lk sync key` again and committing; machines move over as they pull it. Claims on globs
 with a wildcard inside a name (`src/auth*`, `**/*.ts`) can't be hashed, so they stay on your machine, and other
 machines aren't warned about edits inside them.

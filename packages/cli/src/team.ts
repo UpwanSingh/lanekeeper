@@ -159,9 +159,9 @@ export const teamCommands = (VERSION: string): CommandDef[] => [
   },
   {
     name: "sync",
-    usage: "lk sync on --org <org> | key | off | status",
+    usage: "lk sync on --org <org> | key | plain | off | status",
     summary:
-      "Link this repository to a team so lanes on teammates' machines see each other. `lk sync key` turns on hashed sync: names and paths leave this machine hashed with the team's key (.lanekeeper/sync.key; commit it).",
+      "Link this repository to a team so lanes on teammates' machines see each other. `lk sync key` turns on hashed sync: names and paths leave this machine hashed with the team's key (.lanekeeper/sync.key; commit it). Hashing then stays on for this clone until `lk sync plain`.",
     group: "Team (v1)",
     options: [
       { name: "org", type: "string", description: "The team (organization) to sync with." },
@@ -187,7 +187,9 @@ export const teamCommands = (VERSION: string): CommandDef[] => [
           { method: "POST", token, body: JSON.stringify({ repoKey: key, displayName }) },
           z.object({ repo: z.object({ id: z.string() }) }),
         );
-        writeLink(commonDir, { apiUrl: server, org, repoId: repo.id });
+        // Re-linking keeps hashed sync on if this clone had it (lk sync plain turns it off).
+        const hashed = readLink(commonDir)?.hashed;
+        writeLink(commonDir, { apiUrl: server, org, repoId: repo.id, ...(hashed ? { hashed } : {}) });
         const configNote = enableInConfig(root);
         await restart();
         print(`Linked ${displayName} to ${org}. ${configNote}`);
@@ -205,6 +207,19 @@ export const teamCommands = (VERSION: string): CommandDef[] => [
         }
         const note = hashedInConfig(root);
         if (note) print(note);
+        await restart();
+        return EXIT.ok;
+      }
+      if (action === "plain") {
+        const link = readLink(commonDir);
+        if (!link?.hashed) print("This clone doesn't sync hashed names.");
+        else {
+          const { hashed: _hashed, ...plain } = link;
+          writeLink(commonDir, plain);
+          print(
+            "This clone may sync plain names again: they're sent once sync.hashedSymbols is off in the checked-out .lanekeeper/config.yml.",
+          );
+        }
         await restart();
         return EXIT.ok;
       }
@@ -233,7 +248,7 @@ export const teamCommands = (VERSION: string): CommandDef[] => [
           );
         return EXIT.ok;
       }
-      process.stderr.write("usage: lk sync on --org <org> | key | off | status\n");
+      process.stderr.write("usage: lk sync on --org <org> | key | plain | off | status\n");
       return EXIT.error;
     },
   },

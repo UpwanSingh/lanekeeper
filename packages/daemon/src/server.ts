@@ -174,10 +174,16 @@ export async function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   let team = startTeamSync(engine, teamOpts);
   // A pulled sync key or `sync` setting takes effect without a restart: team sync starts again with it.
   const teamCheck = setInterval(() => {
-    if (teamSyncMode(engine.repoRoot) === team.mode) return;
-    log("sync: the sync settings or key changed; starting team sync again");
-    team.stop();
-    team = startTeamSync(engine, teamOpts);
+    try {
+      const mode = teamSyncMode(engine.repoRoot);
+      if (mode === null || mode === team.mode) return;
+      log("sync: the sync settings or key changed; starting team sync again");
+      team.stop();
+      team = startTeamSync(engine, teamOpts);
+    } catch (err) {
+      // Fail open: local warnings keep working whatever happens to sync.
+      log(`sync: could not restart team sync: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }, 30_000);
   teamCheck.unref();
   // daemon.idleTimeout in .lanekeeper/config.yml (read once at start; a running daemon keeps its timeout).

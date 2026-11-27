@@ -1,7 +1,7 @@
 // The CLI against the local cloud: `lk login` (device flow, confirmed as a browser would), `lk sync on`, and a
 // daemon that starts syncing by itself.
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -100,5 +100,20 @@ describe("lk login and lk sync", () => {
       await new Promise((r) => setTimeout(r, 100));
     }
     expect(status).toMatch(/^online: Syncing with acme, names and paths hashed/);
+
+    // A branch from before hashing doesn't switch this clone back to plain names; lk sync plain does.
+    const config = join(repo.dir, ".lanekeeper/config.yml");
+    writeFileSync(config, "mode: warn\nsync:\n  enabled: true\n");
+    lk(repo.dir, "daemon", "stop");
+    lk(repo.dir, "status");
+    expect(lk(repo.dir, "sync", "status")).toMatch(/^off: This clone syncs hashed names[\s\S]*lk sync plain/);
+    expect(lk(repo.dir, "sync", "plain")).toMatch(/may sync plain names again/);
+    lk(repo.dir, "status");
+    status = "";
+    for (let i = 0; i < 100 && !status.startsWith("online"); i++) {
+      status = lk(repo.dir, "sync", "status");
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    expect(status).toMatch(/^online: Syncing with acme\.$/m);
   }, 60_000);
 });

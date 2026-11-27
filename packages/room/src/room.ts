@@ -222,21 +222,30 @@ export class Room {
       const held = this.lanes.get(l.id);
       return l.machineId === ctx.machineId && (!held || held.machineId === ctx.machineId);
     });
-    // A lane now synced with another key (or none) drops its old change set: plain names must not outlive a
-    // switch to hashing, and old tokens could never match again.
+    // A lane now synced with another key (or none) drops its old change set and claims: plain names must not
+    // outlive a switch to hashing, and old tokens could never match again.
     const rekeyed: SyncedChangeSet[] = [];
+    const unclaimed: string[] = [];
     for (const l of lanes) {
       const held = this.lanes.get(l.id);
-      const cs = this.changeSets.get(l.id);
-      if (held && cs && keyOf(held) !== keyOf(l)) {
-        const empty = { ...cs, files: [], symbolChanges: [], referencesAdded: [], special: [] };
-        this.changeSets.set(l.id, empty);
-        rekeyed.push(empty);
+      if (held && keyOf(held) !== keyOf(l)) {
+        const cs = this.changeSets.get(l.id);
+        if (cs) {
+          const empty = { ...cs, files: [], symbolChanges: [], referencesAdded: [], special: [] };
+          this.changeSets.set(l.id, empty);
+          rekeyed.push(empty);
+        }
+        for (const c of [...this.claims.values()])
+          if (c.laneId === l.id) {
+            this.claims.delete(c.id);
+            unclaimed.push(c.id);
+          }
       }
       this.lanes.set(l.id, l);
     }
     if (lanes.length) delta.lanes = lanes;
     if (rekeyed.length) delta.changeSets = rekeyed;
+    if (unclaimed.length) delta.removedClaims = unclaimed;
     const out = this.changed(delta, ctx);
     out.reply.unshift(
       { type: "welcome", roomVersion: this.version, serverTime: ctx.now },
@@ -294,9 +303,13 @@ export class Room {
         if (!this.lanes.has(msg.laneId)) return notFound(`lane ${msg.laneId}`);
         if (!owns(msg.laneId)) return forbidden(`lane ${msg.laneId}`);
         if (msg.mode === "exclusive") {
+          // Only lanes synced the same way: another key's targets can't be compared (only wildcards would match).
           const held = [...this.claims.values()].find(
             (c) =>
-              c.mode === "exclusive" && c.laneId !== msg.laneId && claimTargetsOverlap(c.target, msg.target),
+              c.mode === "exclusive" &&
+              c.laneId !== msg.laneId &&
+              this.lanes.get(c.laneId)?.keyFingerprint === this.lanes.get(msg.laneId)?.keyFingerprint &&
+              claimTargetsOverlap(c.target, msg.target),
           );
           if (held)
             return {
@@ -398,16 +411,11 @@ export class Room {
       }));
       // Lanes are compared only with lanes synced the same way (the same key, or plain): names hashed with
       // different keys never compare equal, and each machine reports the lanes it can't compare (lk sync status).
-      const groups = new Map<string, LaneChangeSet[]>();
-      for (const c of this.changeSets.values()) {
-        const lane = this.lanes.get(c.laneId);
-        if (!lane) continue;
-        const group = groups.get(keyOf(lane)) ?? [];
-        group.push(c);
-        groups.set(keyOf(lane), group);
-      }
-      const next = [...groups.values()].flatMap((sets) => {
-        const ids = new Set(sets.map((c) => c.laneId));
+      const groups = new Map<string, Set<string>>();
+      for (const l of this.lanes.values())
+        groups.set(keyOf(l), (groups.get(keyOf(l)) ?? new Set()).add(l.id));
+      const next = [...groups.values()].flatMap((ids) => {
+        const sets: LaneChangeSet[] = [...this.changeSets.values()].filter((c) => ids.has(c.laneId));
         const claims = [...this.claims.values()].filter((c) => ids.has(c.laneId));
         return detectClashes(sets, claims, ctx.config, { now: ctx.now, lanes, previous });
       });
