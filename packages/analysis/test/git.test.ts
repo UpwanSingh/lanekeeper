@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { type FixtureRepo, makeRepo } from "../../../e2e/fixtures/make-repo.ts";
 import {
@@ -63,7 +63,8 @@ describe("listWorktrees", () => {
     r.addWorktree("zürich ünïcode", { branch: "feat/ü" });
     const wts = await listWorktrees(r.dir);
     expect(wts).toHaveLength(4);
-    const byName = Object.fromEntries(wts.map((w) => [w.path.split("/").pop(), w]));
+    // Paths are in the platform's form (backslashes on Windows), so name them with basename.
+    const byName = Object.fromEntries(wts.map((w) => [basename(w.path), w]));
     expect(byName.main?.branch).toBe("main");
     expect(byName.main?.isMain).toBe(true);
     expect(byName.moscow?.branch).toBe("moscow");
