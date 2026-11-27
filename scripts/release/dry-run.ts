@@ -148,6 +148,11 @@ try {
     run("docker", [
       "run",
       "--rm",
+      // As the caller, so it can write the key and signature into these directories (on Linux the mounts keep
+      // host ownership, and the image's own user would be refused).
+      ...(process.getuid && process.getgid ? ["--user", `${process.getuid()}:${process.getgid()}`] : []),
+      "-e",
+      "HOME=/keys",
       "-e",
       "COSIGN_PASSWORD=",
       "-v",

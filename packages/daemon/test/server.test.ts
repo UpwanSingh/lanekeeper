@@ -203,8 +203,11 @@ describe("socket location", () => {
     const base = realpathSync(mkdtempSync(join(tmpdir(), "lk-env-")));
     // Deep enough that the socket can't sit in .git/lanekeeper, so its directory comes from the environment.
     const deep = join(base, "d".repeat(90));
-    const [daemonTmp, callerTmp] = [join(base, "a"), join(base, "b")];
-    for (const d of [deep, daemonTmp, callerTmp]) mkdirSync(d, { recursive: true });
+    mkdirSync(deep, { recursive: true });
+    // Short directories for the sockets themselves (a deep one would hit the same length limit).
+    const [daemonTmp, callerTmp] = [mkdtempSync("/tmp/lk-a-"), mkdtempSync("/tmp/lk-b-")].map((d) =>
+      realpathSync(d),
+    );
     try {
       delete process.env.XDG_RUNTIME_DIR;
       process.env.TMPDIR = deep;
@@ -224,7 +227,7 @@ describe("socket location", () => {
         if (v === undefined) delete process.env[k];
         else process.env[k] = v;
       }
-      rmSync(base, { recursive: true, force: true });
+      for (const d of [base, daemonTmp, callerTmp]) rmSync(d, { recursive: true, force: true });
     }
   });
 });
