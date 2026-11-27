@@ -27,9 +27,8 @@ The sections below are filled in as each milestone lands (cloud, billing, SSO, r
 - Create the GitHub org/user that will own the public repository and the Action (plan: `lanekeeper`).
 - Push this repository; enable GitHub Actions. The CI workflow (`.github/workflows/ci.yml`) runs on macOS,
   Ubuntu and Windows and has not been run yet (pushing was not authorized during the build).
-- Publish the Action: create the repository `lanekeeper/action`, copy `packages/action/action.yml`, `dist/`
-  (from `pnpm --filter @lanekeeper/action build`) and a README into it, commit `dist/` (the runner doesn't build
-  it), tag `v1.0.0`, move the `v1` tag to it, and publish to the GitHub Marketplace from the release page.
+- Publish the Action: the release workflow pushes `action.yml` + `dist/` to `lanekeeper/action` and moves its `v1`
+  tag on every release; see "Releases" below for the repository and token it needs.
 - Dogfood: `.github/workflows/lanekeeper.yml` runs the Action from this repository on its own pull requests; it
   needs the repository setting "Workflow permissions: read and write" or the permissions block it declares.
 - Users add the workflow `lk init --ci` writes (permissions: contents read, pull-requests write, issues write,
@@ -107,7 +106,10 @@ API over Node with SQLite; **team sync (the room WebSocket) is Cloudflare-only i
 ported in v2.1** — the server returns 503 on `GET /v1/repos/:repoId/room` with a pointer to the cloud, and
 the org overview reports zero live counts.
 
-1. Install & build nothing — run from source with `pnpm --filter @lanekeeper/server start` (Node 22.13+).
+1. Run it with Docker: `docker compose up -d` from the repository root builds `apps/server/Dockerfile` and keeps the
+   database in the `lanekeeper-data` volume (after a release, the image is also on GHCR as
+   `ghcr.io/<owner>/lanekeeper-server:<version>`). Or run from source with
+   `pnpm --filter @lanekeeper/server start` (Node 22.13+).
 2. Environment: `API_URL` (its own public URL, e.g. `https://lanekeeper.internal`), `APP_URL` (the dashboard
    origin, for CORS and the `Origin` the dashboard needs), `DATABASE_PATH` (default `./lanekeeper.sqlite`),
    `PORT` (default 8080) and `HOST` (default `127.0.0.1`; use `0.0.0.0` inside a container).
@@ -144,3 +146,51 @@ Needs `SECRETS_KEY` on the API (client secrets are stored encrypted). Then, per 
    (or to your IdP) if org admins aren't fully trusted.
 
 Not yet: SAML, SCIM directory sync, domain verification, changing an SSO member's role, and a plan gate (all v2.1).
+
+### Releases (npm, binaries, Homebrew, Action, image)
+
+The release pipeline is `.github/workflows/release.yml` (ADR 0016). `pnpm release:dry-run` builds every artifact
+locally into `dist-release/` (needs Docker, and Bun ≥ 1.4 as `bun` or `BUN=/path/to/bun`); a manual run of the
+workflow with "dry-run" checked does the same in CI and smoke-tests each binary on its own platform.
+
+1. **GitHub settings.** Settings → Actions → General: allow GitHub Actions to create and approve pull requests
+   (Changesets opens the "Version packages" pull request). The repository must be public for npm provenance.
+2. **npm.**
+   - Create the npm account or org that will own `lanekeeper`, with 2FA.
+   - Publish the first version by hand, because trusted publishing is configured on an existing package. Download
+     the `release` artifact from a dry-run workflow run, or run `pnpm release:dry-run`, then run
+     `npm publish --access public dist-release/npm/lanekeeper-0.1.0.tgz`.
+   - On npmjs.com → `lanekeeper` → Settings → Trusted publishing, add GitHub Actions with the repository's owner
+     and name, and workflow `release.yml`. Tick direct `npm publish` under allowed actions (configurations created
+     after 2026-09-03 default to staged publishing only). No npm token is stored in GitHub.
+   - `packages/cli/package.json` `repository.url` must name the repository that runs the workflow exactly. It says
+     `lanekeeper/lanekeeper`; change it (and the install script's `repo=`, the tap and Action URLs in
+     `release.yml`, and the site links) if the public repository lives elsewhere.
+3. **Turn releases on.** Add the repository variable `RELEASE_ENABLED` = `true`. From then on:
+   - Each `pnpm changeset` entry merged to master updates the "Version packages" pull request.
+   - Merging that pull request publishes the version: npm, a GitHub Release with the binaries, `SHA256SUMS`, its
+     Sigstore bundle, SBOMs and the Homebrew formula, and the image on GHCR.
+4. **GHCR.** Nothing to create; the workflow pushes `ghcr.io/<owner>/lanekeeper-server` with its own token. After
+   the first push, set the package's visibility to public (GitHub → Packages → lanekeeper-server → Settings).
+5. **Action repository.**
+   - Create `lanekeeper/action` with a README (Marketplace listing text).
+   - Add a fine-grained token with contents read/write on that repository as the secret `ACTION_REPO_TOKEN`.
+   - Each release commits `action.yml` + `dist/`, tags `v<version>` and moves `v1`.
+   - Publish the listing to the Marketplace once from a release page in that repository.
+6. **Homebrew tap.** Create `lanekeeper/homebrew-tap`. Add a token with contents read/write on it as
+   `HOMEBREW_TAP_TOKEN`; each release writes `Formula/lanekeeper.rb`. Users run
+   `brew install lanekeeper/tap/lanekeeper`.
+7. **Install script.** `apps/web/public/install` is served by the website at `https://lanekeeper.dev/install`;
+   nothing to do beyond deploying the site.
+8. **Cloud deploy.** Create a Cloudflare API token (Workers Scripts edit, D1 edit, account read).
+   - Store it as the `CLOUDFLARE_API_TOKEN` secret, with `CLOUDFLARE_ACCOUNT_ID`, in GitHub environments named
+     `staging` and `production`. Add a required reviewer on `production`.
+   - Set the repository variable `CLOUD_DEPLOY` = `true`. `.github/workflows/deploy-cloud.yml` then deploys staging
+     on master and production only when run by hand.
+9. **Code signing (optional).** Binaries are signed with Sigstore (keyless, through the workflow's identity).
+   macOS notarization and Windows Authenticode need an Apple Developer ID and a Windows code-signing certificate.
+   Neither is wired up; until then macOS Gatekeeper may quarantine a binary downloaded in a browser (the install
+   script and Homebrew aren't affected).
+10. **Error and product analytics (optional, not wired up).** PLAN.md §31 lists Sentry for the API and dashboard
+    and PostHog for the dashboard. Neither is integrated in this release. CLI telemetry is Lanekeeper's own:
+    opt-in, anonymous, `POST /v1/telemetry`.
