@@ -30,6 +30,9 @@ interface Grant {
 
 let cloud: Cloud;
 let idp: MockServer;
+/** A DNS-over-HTTPS resolver (Cloudflare's JSON shape) serving `txt`: name → TXT strings. */
+let dns: MockServer;
+const txt = new Map<string, string[]>();
 let owner: Session;
 const rsa = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const ec = generateKeyPairSync("ec", { namedCurve: "P-256" });
@@ -109,7 +112,20 @@ beforeAll(async () => {
     }
     return { status: 404, body: {} };
   });
-  cloud = await startCloud({ SECRETS_KEY: "test-secrets-key-0123456789abcdefghij" });
+  dns = await mockServer((r) => {
+    const q = new URL(r.path, "http://dns").searchParams;
+    const name = q.get("name") ?? "";
+    const records = txt.get(name);
+    return {
+      body: records
+        ? { Status: 0, Answer: records.map((v) => ({ name: `${name}.`, type: 16, TTL: 60, data: `"${v}"` })) }
+        : { Status: 3 },
+    };
+  });
+  cloud = await startCloud({
+    SECRETS_KEY: "test-secrets-key-0123456789abcdefghij",
+    DNS_RESOLVER_URL: `${dns.url}/dns-query`,
+  });
   owner = await cloud.signIn(9001, "olive");
   await owner.call("POST", "/v1/orgs", { slug: "acme", name: "Acme" });
   const configured = await owner.call("PUT", "/v1/orgs/acme/sso", connection(["acme.example"]));
@@ -118,6 +134,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await cloud?.close();
   await idp?.close();
+  await dns?.close();
 });
 
 function connection(allowedDomains: string[], enforced = false) {
@@ -465,6 +482,59 @@ describe("SSO (OpenID Connect)", () => {
     expect(after.callback.status).toBe(403);
     expect(await after.callback.text()).toMatch(/directory has deactivated/);
     await owner.call("DELETE", "/v1/orgs/acme/scim");
+  });
+
+  it("verifies a domain by its TXT record, one org per domain, and routes SSO sign-in by email", async () => {
+    const added = (await (
+      await owner.call("POST", "/v1/orgs/acme/domains", { domain: "Acme.example" })
+    ).json()) as {
+      domain: string;
+      record: { name: string; type: string; value: string };
+    };
+    expect(added.domain).toBe("acme.example");
+    expect(added.record).toMatchObject({ name: "_lanekeeper.acme.example", type: "TXT" });
+    expect(added.record.value).toMatch(/^lanekeeper-verification=/);
+    // Not published yet: refused with the record to add.
+    const early = await owner.call("POST", "/v1/orgs/acme/domains/acme.example/verify");
+    expect(early.status).toBe(400);
+    expect(((await early.json()) as { error: { message: string } }).error.message).toContain(
+      added.record.value,
+    );
+    // Starting SSO by email needs a verified domain.
+    const startByEmail = (email: string) =>
+      fetch(`${cloud.url}/v1/auth/sso/start`, {
+        method: "POST",
+        redirect: "manual",
+        headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: APP, ...fromNewClient() },
+        body: new URLSearchParams({ email }),
+      });
+    expect((await startByEmail("kim@acme.example")).status).toBe(404);
+    txt.set(added.record.name, ["some-other=record", added.record.value]);
+    expect(await (await owner.call("POST", "/v1/orgs/acme/domains/acme.example/verify")).json()).toEqual({
+      verified: true,
+    });
+    const started = await startByEmail("Kim@ACME.example");
+    expect(started.status).toBe(302);
+    expect(new URL(started.headers.get("location") ?? "").origin).toBe(idp.url);
+    expect((await startByEmail("kim@elsewhere.example")).status).toBe(404);
+    // Another org can add the domain but not verify it while acme holds it.
+    const other = await cloud.signIn(9050, "otto");
+    await other.call("POST", "/v1/orgs", { slug: "other", name: "Other" });
+    const theirs = (await (
+      await other.call("POST", "/v1/orgs/other/domains", { domain: "acme.example" })
+    ).json()) as {
+      record: { name: string; value: string };
+    };
+    txt.set(theirs.record.name, [added.record.value, theirs.record.value]);
+    expect((await other.call("POST", "/v1/orgs/other/domains/acme.example/verify")).status).toBe(409);
+    const list = (await (await owner.call("GET", "/v1/orgs/acme/domains")).json()) as {
+      domains: { domain: string; verifiedAt: string | null }[];
+    };
+    expect(list.domains).toEqual([
+      expect.objectContaining({ domain: "acme.example", verifiedAt: expect.any(String) }),
+    ]);
+    expect((await owner.call("DELETE", "/v1/orgs/acme/domains/acme.example")).status).toBe(200);
+    expect((await startByEmail("kim@acme.example")).status).toBe(404);
   });
 
   it("keeps a removed member out even though the IdP still signs them in", async () => {

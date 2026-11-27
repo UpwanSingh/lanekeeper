@@ -97,23 +97,27 @@ function DevLogin({ returnTo, onSignedIn }: { returnTo: string; onSignedIn: () =
   );
 }
 
-/** Sends the browser to the org's identity provider, through a form POST the API accepts only from this origin. */
+/**
+ * Sends the browser to the org's identity provider, through a form POST the API accepts only from this origin. A work
+ * email works when the org verified its domain; otherwise the org's short name.
+ */
 function SsoSignIn({ returnTo }: { returnTo: string }) {
-  const [org, setOrg] = useState("");
+  const [who, setWho] = useState("");
+  const email = who.includes("@");
   return (
     <form className="plan-box" method="post" action={SSO_START_URL} onSubmit={() => rememberReturn(returnTo)}>
       <h2>Single sign-on</h2>
       <p className="muted small">For organizations that sign in through their own identity provider.</p>
       <div className="form-row">
         <label>
-          Organization short name
+          Work email or organization short name
           <input
-            name="org"
+            name={email ? "email" : "org"}
             required
-            pattern="[a-z0-9]([a-z0-9\-]{0,37}[a-z0-9])?"
-            value={org}
-            onChange={(e) => setOrg(e.target.value.trim().toLowerCase())}
-            autoComplete="organization"
+            {...(email ? { type: "email" } : { pattern: "[a-z0-9]([a-z0-9\\-]{0,37}[a-z0-9])?" })}
+            value={who}
+            onChange={(e) => setWho(email ? e.target.value.trim() : e.target.value.trim().toLowerCase())}
+            autoComplete="email"
           />
         </label>
         <button className="btn" type="submit">

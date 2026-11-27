@@ -35,6 +35,8 @@ export interface AppEnv {
   DB: Database;
   /** Per-repository room namespace (Durable Object in the cloud; stub in the self-hosted server). */
   ROOM: RoomNamespace;
+  /** DNS-over-HTTPS JSON endpoint for domain verification (default Cloudflare's); tests point it at a mock. */
+  DNS_RESOLVER_URL?: string;
   /** Where unexpected errors are reported (Sentry DSN); unset sends nothing. */
   SENTRY_DSN?: string;
   SENTRY_ENVIRONMENT?: string;

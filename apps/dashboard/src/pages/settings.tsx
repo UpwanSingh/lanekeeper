@@ -69,6 +69,7 @@ export function SettingsPage({ org }: { org: Org }) {
       <Members org={org} manage={manage} />
       <Tokens org={org} />
       <SsoSettings org={org} manage={manage} />
+      {manage ? <DomainSettings org={org} /> : null}
       {manage ? <ScimSettings org={org} /> : null}
       <SlackSettings org={org} manage={manage} />
       <BillingSettings org={org} manage={manage} />
@@ -405,6 +406,125 @@ function Tokens({ org }: { org: Org }) {
           <code className="secret">{created}</code>
         </div>
       ) : null}
+    </section>
+  );
+}
+
+const Domains = z.object({
+  domains: z.array(
+    z.object({
+      domain: z.string(),
+      verifiedAt: z.string().nullable(),
+      record: z.object({ name: z.string(), type: z.string(), value: z.string() }),
+    }),
+  ),
+});
+
+/** Domains the org proves it controls with a DNS TXT record; people with an email there can start SSO by email. */
+function DomainSettings({ org }: { org: Org }) {
+  const domains = useResource(() => api(Domains, `/orgs/${org.slug}/domains`), [org.slug]);
+  const [domain, setDomain] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <section className="section" aria-labelledby="domains-h">
+      <h2 id="domains-h">Verified domains</h2>
+      <p>
+        Prove {org.name} controls a domain by adding a DNS TXT record. People with an email address there can
+        then start single sign-on with their email instead of the organization's short name.
+      </p>
+      <Load resource={domains} skeleton={<SkeletonRows rows={1} cols={3} />}>
+        {({ domains: list }) =>
+          list.length === 0 ? (
+            <p className="muted">No domains yet.</p>
+          ) : (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Domain</th>
+                    <th scope="col">TXT record</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">
+                      <span className="visually-hidden">Actions</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {list.map((d) => (
+                    <tr key={d.domain}>
+                      <td>{d.domain}</td>
+                      <td className="small mono">
+                        {d.record.name}
+                        <br />
+                        {d.record.value}
+                      </td>
+                      <td className="small">
+                        {d.verifiedAt ? (
+                          <>
+                            Verified <Ago at={d.verifiedAt} />
+                          </>
+                        ) : (
+                          "Not verified"
+                        )}
+                      </td>
+                      <td style={{ textAlign: "right" }}>
+                        {d.verifiedAt ? null : (
+                          <Action
+                            label="Verify"
+                            run={async () => {
+                              await api(z.looseObject({}), `/orgs/${org.slug}/domains/${d.domain}/verify`, {
+                                method: "POST",
+                              });
+                              domains.reload();
+                            }}
+                          />
+                        )}{" "}
+                        <Action
+                          label="Remove"
+                          className="btn btn-small btn-danger"
+                          confirm={`Remove ${d.domain}?`}
+                          run={async () => {
+                            await api(Ok, `/orgs/${org.slug}/domains/${d.domain}`, { method: "DELETE" });
+                            domains.reload();
+                          }}
+                        />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )
+        }
+      </Load>
+      <form
+        className="form-row"
+        style={{ marginTop: 16 }}
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setError(null);
+          try {
+            await api(z.looseObject({}), `/orgs/${org.slug}/domains`, { method: "POST", body: { domain } });
+            setDomain("");
+            domains.reload();
+          } catch (err) {
+            setError(errorText(err));
+          }
+        }}
+      >
+        <label>
+          Domain
+          <input required value={domain} placeholder="acme.com" onChange={(e) => setDomain(e.target.value)} />
+        </label>
+        <button type="submit" className="btn">
+          Add domain
+        </button>
+        {error ? (
+          <span className="form-error" role="alert">
+            {error}
+          </span>
+        ) : null}
+      </form>
     </section>
   );
 }

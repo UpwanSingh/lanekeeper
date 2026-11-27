@@ -28,6 +28,7 @@ const OPTIONAL_KEYS = [
   "SLACK_CLIENT_SECRET",
   "SLACK_API_URL",
   "SENTRY_DSN",
+  "DNS_RESOLVER_URL",
   "SENTRY_ENVIRONMENT",
 ] as const satisfies readonly (keyof AppEnv)[];
 

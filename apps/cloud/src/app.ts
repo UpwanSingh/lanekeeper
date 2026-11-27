@@ -38,6 +38,7 @@ import {
 import { applyBillingEvent, effectivePlan, type Plan, planAllows } from "./billing/state.ts";
 import { decryptSecret, encryptSecret, newSecret, safeEqual, signState, verifyState } from "./crypto.ts";
 import { d1 } from "./db.ts";
+import { addDomain, type DomainRow, orgForEmail, recordFor, verifyDomain } from "./domains.ts";
 import { inBackground, reportError } from "./errors.ts";
 import { clientKey, rateLimit, tokenBucket } from "./ratelimit.ts";
 import { createScimToken, scim, scimUserByEmail } from "./scim.ts";
@@ -820,6 +821,80 @@ app.post(
   },
 );
 
+// ---- verified domains (PLAN.md §26; ADR 0018)
+
+app.get("/orgs/:org/domains", requireAuth("read"), async (c) => {
+  const m = await memberOrg(c);
+  if (!m || !canManage(m.role))
+    return apiError(c, 403, "forbidden", "Only owners and admins manage domains.");
+  const rows = await d1(c.env.DB).all<DomainRow>(
+    "SELECT domain, token, created_at, verified_at FROM org_domains WHERE org_id = ? ORDER BY domain",
+    m.org.id,
+  );
+  return c.json({
+    domains: rows.map((r) => ({ domain: r.domain, verifiedAt: r.verified_at, record: recordFor(r) })),
+  });
+});
+
+app.post(
+  "/orgs/:org/domains",
+  requireAuth("admin"),
+  requireUnscoped,
+  json(
+    z.strictObject({ domain: z.string().trim().toLowerCase().regex(DOMAIN_RE, "a domain like example.com") }),
+  ),
+  async (c) => {
+    const m = await memberOrg(c);
+    if (!m || !canManage(m.role))
+      return apiError(c, 403, "forbidden", "Only owners and admins manage domains.");
+    const db = d1(c.env.DB);
+    const row = await addDomain(db, m.org.id, c.req.valid("json").domain, principal(c).userId);
+    await appendAudit(db, m.org.id, "domain.add", principal(c).userId, { domain: row.domain });
+    return c.json({ domain: row.domain, verifiedAt: row.verified_at, record: recordFor(row) }, 201);
+  },
+);
+
+app.post("/orgs/:org/domains/:domain/verify", requireAuth("admin"), requireUnscoped, async (c) => {
+  const m = await memberOrg(c);
+  if (!m || !canManage(m.role))
+    return apiError(c, 403, "forbidden", "Only owners and admins manage domains.");
+  const db = d1(c.env.DB);
+  const row = await db.first<DomainRow>(
+    "SELECT domain, token, created_at, verified_at FROM org_domains WHERE org_id = ? AND domain = ?",
+    m.org.id,
+    c.req.param("domain").toLowerCase(),
+  );
+  if (!row) return apiError(c, 404, "not_found", "Add the domain first.");
+  if (row.verified_at) return c.json({ verified: true });
+  const r = await verifyDomain(c.env, db, m.org.id, row);
+  if (r === "verified") {
+    await appendAudit(db, m.org.id, "domain.verify", principal(c).userId, { domain: row.domain });
+    return c.json({ verified: true });
+  }
+  if (r === "taken")
+    return apiError(c, 409, "taken", `Another organization has already verified ${row.domain}.`);
+  if (r === "not_found")
+    return apiError(
+      c,
+      400,
+      "not_verified",
+      `No TXT record ${recordFor(row).value} at ${recordFor(row).name} yet. DNS changes can take a few minutes.`,
+    );
+  return apiError(c, 400, "dns_error", `Couldn't check ${row.domain}: ${r.error}. Try again shortly.`);
+});
+
+app.delete("/orgs/:org/domains/:domain", requireAuth("admin"), requireUnscoped, async (c) => {
+  const m = await memberOrg(c);
+  if (!m || !canManage(m.role))
+    return apiError(c, 403, "forbidden", "Only owners and admins manage domains.");
+  const db = d1(c.env.DB);
+  const domain = c.req.param("domain").toLowerCase();
+  const r = await db.run("DELETE FROM org_domains WHERE org_id = ? AND domain = ?", m.org.id, domain);
+  if (r.changes === 0) return apiError(c, 404, "not_found", "No such domain.");
+  await appendAudit(db, m.org.id, "domain.remove", principal(c).userId, { domain });
+  return c.json({ ok: true });
+});
+
 // ---- SCIM directory sync (PLAN.md §26; ADR 0018): the SCIM API itself is scim.ts
 
 app.route("/scim/v2", scim);
@@ -1463,14 +1538,29 @@ app.delete("/orgs/:org/sso", requireAuth("admin"), requireUnscoped, async (c) =>
 app.post(
   "/auth/sso/start",
   rateLimit(ssoLimit, (c) => `sso:${clientKey(c)}`),
-  zValidator("form", z.object({ org: SLUG })),
+  // The org's short name, or a work email whose domain the org verified.
+  zValidator(
+    "form",
+    z
+      .object({ org: SLUG.optional(), email: z.string().trim().max(320).optional() })
+      .refine((f) => f.org || f.email, { message: "an org or an email" }),
+  ),
   async (c) => {
     const key = c.env.SECRETS_KEY;
     if (!key) return apiError(c, 500, "not_configured", "SSO isn't configured on this server.");
     if (c.req.header("Origin") !== c.env.APP_URL)
       return apiError(c, 403, "forbidden", "Start single sign-on from the Lanekeeper sign-in page.");
     const db = d1(c.env.DB);
-    const org = await orgBySlug(db, c.req.valid("form").org);
+    const form = c.req.valid("form");
+    const byEmail = !form.org && form.email ? await orgForEmail(db, form.email) : null;
+    if (!form.org && !byEmail)
+      return apiError(c, 404, "not_found", "No organization signs in with that email address's domain.");
+    const org = form.org
+      ? await orgBySlug(db, form.org)
+      : await db.first<{ id: string; slug: string; name: string }>(
+          "SELECT * FROM orgs WHERE id = ?",
+          byEmail,
+        );
     const conn = org ? await ssoConnection(db, org.id) : null;
     if (!org || !conn) return apiError(c, 404, "not_found", "That organization doesn't use SSO.");
     let authorize: URL;
