@@ -18,6 +18,14 @@ export const RuleOverrideSchema = z.strictObject({
   severity: SeveritySchema.optional(),
 });
 
+/** USD per million tokens for one model (the shape of `packages/rules/pricing.json` entries). */
+const ModelRateConfigSchema = z.strictObject({
+  input: z.number().nonnegative(),
+  output: z.number().nonnegative(),
+  cacheRead: z.number().nonnegative(),
+  cacheWrite: z.number().nonnegative(),
+});
+
 /** `.lanekeeper/config.yml`. Field descriptions are published as the config reference on the website. */
 export const LanekeeperConfigSchema = z.strictObject({
   base: z
@@ -70,6 +78,22 @@ export const LanekeeperConfigSchema = z.strictObject({
         .max(50)
         .default(6)
         .describe("Most pull request pairs the Action builds and tests together."),
+    })
+    .prefault({}),
+  cost: z
+    .strictObject({
+      pricing: z
+        .record(z.string().min(1).max(100), ModelRateConfigSchema)
+        .default({})
+        .describe(
+          "Your rates, USD per million tokens, by model id or id prefix: { input, output, cacheRead, cacheWrite }. They replace the built-in estimates for those models.",
+        ),
+      acceptReportedUsage: z
+        .boolean()
+        .default(false)
+        .describe(
+          "Let agents without a readable transcript report their token usage through the MCP tool lanekeeper_report_usage.",
+        ),
     })
     .prefault({}),
   sync: z

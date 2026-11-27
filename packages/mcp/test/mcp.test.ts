@@ -58,10 +58,19 @@ describe("lanekeeper mcp", () => {
       "lanekeeper_clashes",
       "lanekeeper_merge_plan",
       "lanekeeper_release",
+      "lanekeeper_report_usage",
       "lanekeeper_status",
     ]);
     const resources = await client.listResources();
     expect(resources.resources.map((r) => r.uri)).toContain("lanekeeper://status");
+  });
+
+  it("takes reported token usage only when the repository opts in", async () => {
+    const { client } = await connect();
+    const usage = { model: "gpt-5", inputTokens: 1000, outputTokens: 500 };
+    const refused = await client.callTool({ name: "lanekeeper_report_usage", arguments: usage });
+    expect(text(refused)).toMatch(/acceptReportedUsage/);
+    expect((refused.structuredContent as { recorded: boolean }).recorded).toBe(false);
   });
 
   it("reports lanes and other agents' work in status, as text and structured data", async () => {

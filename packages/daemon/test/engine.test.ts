@@ -254,4 +254,37 @@ describe("Engine", () => {
       1507,
     );
   });
+
+  it("prices usage with configured rates, takes reported usage only when opted in, and imports files", async () => {
+    const { engine } = await setup(
+      "cost:\n  pricing:\n    gpt-5: { input: 2, output: 10, cacheRead: 0, cacheWrite: 0 }\n  acceptReportedUsage: true\n",
+    );
+    const reported = engine.reportUsage({
+      sessionId: "codex-1",
+      usage: { model: "gpt-5", inputTokens: 1_000_000, outputTokens: 100_000, cacheRead: 0, cacheWrite: 0 },
+    });
+    expect(reported).toEqual({ recorded: true, costUsd: 3 }); // $2 + $1
+    const file = join(mkdtempSync(join(tmpdir(), "lk-import-")), "usage.jsonl");
+    writeFileSync(
+      file,
+      `${JSON.stringify({ model: "gpt-5", inputTokens: 500_000, outputTokens: 0 })}\nnot json\n`,
+    );
+    expect(engine.importUsage({ path: file, sessionId: "import-1" })).toEqual({
+      models: 1,
+      costUsd: 1,
+      skipped: 1,
+    });
+    const gpt = engine.usageReport("model").rows.find((r) => r.key === "gpt-5")!;
+    expect(gpt.inputTokens).toBe(1_500_000);
+    expect(gpt.costUsd).toBeCloseTo(4, 5);
+
+    // Without the opt-in, reported usage is refused with the setting to change.
+    const { engine: closed } = await setup();
+    const refused = closed.reportUsage({
+      sessionId: "s",
+      usage: { model: "gpt-5", inputTokens: 1, outputTokens: 1, cacheRead: 0, cacheWrite: 0 },
+    });
+    expect(refused).toMatchObject({ recorded: false, reason: expect.stringMatching(/acceptReportedUsage/) });
+    expect(closed.usageReport("model").rows).toEqual([]);
+  });
 });

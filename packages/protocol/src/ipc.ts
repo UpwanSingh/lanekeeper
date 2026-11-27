@@ -18,6 +18,17 @@ import { AgentKindSchema, ClaimModeSchema, ClaimTargetSchema, SeveritySchema } f
 /** Location of the caller, used to find its lane. */
 const Where = z.object({ cwd: z.string().min(1) });
 
+const TOKENS = z.number().int().min(0).max(1e12);
+/** Token usage an agent reports for itself (MCP `lanekeeper_report_usage`, `lk usage import`). */
+export const ReportedUsageSchema = z.strictObject({
+  model: z.string().min(1).max(100),
+  inputTokens: TOKENS,
+  outputTokens: TOKENS,
+  cacheRead: TOKENS.default(0),
+  cacheWrite: TOKENS.default(0),
+});
+export type ReportedUsage = z.infer<typeof ReportedUsageSchema>;
+
 export const PendingEditSchema = z.object({
   file: z.string().min(1),
   content: z.string().optional(),
@@ -78,6 +89,8 @@ export const IpcParams = {
     cwd: true,
   }),
   ingestUsage: Where.extend({ sessionId: z.string().min(1), transcriptPath: z.string().min(1) }),
+  reportUsage: z.object({ sessionId: z.string().min(1).max(200), usage: ReportedUsageSchema }),
+  importUsage: z.object({ path: z.string().min(1), sessionId: z.string().min(1).max(200) }),
   shutdown: z.object({}).optional(),
 } as const;
 

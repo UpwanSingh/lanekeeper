@@ -177,6 +177,39 @@ export function createServer(opts: McpOptions): McpServer {
   );
 
   server.registerTool(
+    "lanekeeper_report_usage",
+    {
+      title: "Report token usage",
+      description:
+        "Report this agent's token usage for cost tracking, for agents whose transcripts Lanekeeper can't read. Off unless the repository sets cost.acceptReportedUsage.",
+      inputSchema: {
+        model: z.string().min(1).max(100).describe("Model id, e.g. gpt-5 or claude-sonnet-5-5"),
+        inputTokens: z.number().int().min(0),
+        outputTokens: z.number().int().min(0),
+        cacheRead: z.number().int().min(0).optional(),
+        cacheWrite: z.number().int().min(0).optional(),
+        sessionId: z
+          .string()
+          .min(1)
+          .max(200)
+          .optional()
+          .describe("Your session id, to group usage by session"),
+      },
+    },
+    ({ sessionId, ...usage }) =>
+      safe(async () => {
+        const r = await call("reportUsage", { sessionId: sessionId ?? `mcp-${process.pid}`, usage });
+        if (!r.recorded) return ok(r.reason ?? "Usage wasn't recorded.", r);
+        return ok(
+          r.costUsd === null
+            ? `Recorded usage for ${usage.model} (no rate configured for it, so no cost estimate).`
+            : `Recorded usage for ${usage.model}: about $${r.costUsd.toFixed(4)}.`,
+          r,
+        );
+      }),
+  );
+
+  server.registerTool(
     "lanekeeper_clashes",
     {
       title: "Clashes involving this lane",

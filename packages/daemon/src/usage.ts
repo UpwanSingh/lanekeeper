@@ -3,6 +3,7 @@
 // `message.usage` (input/output/cache tokens); we sum them per model. Reading is incremental by byte offset, so a
 // Stop/SessionEnd that fires repeatedly never double-counts.
 
+import { ReportedUsageSchema } from "@lanekeeper/protocol";
 import type { TokenUsage } from "@lanekeeper/rules";
 import { z } from "zod";
 
@@ -61,4 +62,49 @@ export function parseUsageChunk(chunk: string): { usage: TokenUsage[]; consumed:
     byModel.set(key, agg);
   }
   return { usage: [...byModel.values()], consumed };
+}
+
+/**
+ * Usage from a file someone imports (`lk usage import`): Claude Code transcript lines, and plain lines in the shape
+ * agents report through MCP (`{ model, inputTokens, outputTokens, cacheRead?, cacheWrite? }`), summed per model.
+ * Lines that are neither are counted in `skipped`, never thrown on.
+ */
+export function parseUsageImport(text: string): { usage: TokenUsage[]; skipped: number } {
+  const byModel = new Map<string, TokenUsage>();
+  const add = (u: TokenUsage) => {
+    const agg = byModel.get(u.model) ?? {
+      model: u.model,
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+    };
+    agg.inputTokens += u.inputTokens;
+    agg.outputTokens += u.outputTokens;
+    agg.cacheRead += u.cacheRead;
+    agg.cacheWrite += u.cacheWrite;
+    byModel.set(u.model, agg);
+  };
+  let skipped = 0;
+  const transcriptLines: string[] = [];
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    let raw: unknown;
+    try {
+      raw = JSON.parse(line);
+    } catch {
+      skipped++;
+      continue;
+    }
+    if (UsageLine.safeParse(raw).success) {
+      transcriptLines.push(line);
+      continue;
+    }
+    const reported = ReportedUsageSchema.safeParse(raw);
+    if (reported.success) add(reported.data);
+    else skipped++;
+  }
+  // Transcript lines go through the transcript parser, which also drops repeated message ids.
+  for (const u of parseUsageChunk(`${transcriptLines.join("\n")}\n`).usage) add(u);
+  return { usage: [...byModel.values()].sort((a, b) => a.model.localeCompare(b.model)), skipped };
 }

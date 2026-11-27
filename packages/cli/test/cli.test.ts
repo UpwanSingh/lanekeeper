@@ -132,6 +132,15 @@ describe("lk on a three-worktree repository", () => {
     expect(whoami.code).toBe(2);
     expect(whoami.err).toMatch(/Not signed in to http:\/\/127\.0\.0\.1:9/);
     expect(lk(berlin.dir, "usage").out).toMatch(/No agent usage recorded yet/);
+    writeFileSync(
+      join(berlin.dir, "usage.jsonl"),
+      `${JSON.stringify({ model: "claude-sonnet-5-5", inputTokens: 1_000_000, outputTokens: 0 })}\n`,
+    );
+    expect(lk(berlin.dir, "usage", "import", "usage.jsonl").out).toMatch(
+      /Imported usage for 1 model, estimated \$3\.00, as session import-usage\.jsonl/,
+    );
+    expect(lk(berlin.dir, "usage").out).toMatch(/claude-sonnet-5-5[\s\S]*\$3\.00/);
+    expect(lk(berlin.dir, "usage", "import", "missing.jsonl").code).toBe(2);
     expect(lk(berlin.dir, "frobnicate").code).toBe(2);
   });
 

@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, relative, resolve, sep } from "node:path";
+import { basename, join, relative, resolve, sep } from "node:path";
 import {
   gitCommonDir,
   gitVersion,
@@ -770,6 +770,44 @@ const usage: CommandDef = {
   },
 };
 
+const usageImport: CommandDef = {
+  name: "usage import",
+  usage: "lk usage import <file> [--session <id>]",
+  summary:
+    "Add token usage from a file: a Claude Code transcript, or JSONL lines of { model, inputTokens, outputTokens, cacheRead, cacheWrite }.",
+  group: "Enterprise (v2)",
+  options: [
+    {
+      name: "session",
+      type: "string",
+      description: "Record it under this session id (default: import-<file name>).",
+    },
+  ],
+  async run(ctx) {
+    const file = ctx.positionals[0];
+    if (!file) {
+      process.stderr.write("usage: lk usage import <file> [--session <id>]\n");
+      return EXIT.error;
+    }
+    const path = resolve(ctx.cwd, file);
+    if (!existsSync(path)) return errorExit(`No such file: ${file}`);
+    const sessionId =
+      typeof ctx.values.session === "string" ? ctx.values.session : `import-${basename(path)}`;
+    const r = await rpc(ctx, "importUsage", { path, sessionId });
+    if (ctx.json) {
+      printJson(r);
+      return EXIT.ok;
+    }
+    print(
+      `Imported usage for ${r.models} model${r.models === 1 ? "" : "s"}, estimated $${r.costUsd.toFixed(2)}, as session ${sessionId}.` +
+        (r.skipped
+          ? c.dim(` Skipped ${r.skipped} line${r.skipped === 1 ? "" : "s"} that weren't usage.`)
+          : ""),
+    );
+    return EXIT.ok;
+  },
+};
+
 const auditVerify: CommandDef = {
   name: "audit verify",
   usage: "lk audit verify [--json]",
@@ -854,6 +892,7 @@ export const COMMANDS: CommandDef[] = [
   ...teamCommands(VERSION),
   policy,
   usage,
+  usageImport,
   auditVerify,
   auditExport,
 ];

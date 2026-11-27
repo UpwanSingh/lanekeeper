@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { costOf, DEFAULT_PRICING, rateFor } from "../src/pricing.ts";
+import { costOf, DEFAULT_PRICING, rateFor, withOverrides } from "../src/pricing.ts";
 
 describe("pricing", () => {
   it("has rates for the current model family", () => {
@@ -34,5 +34,18 @@ describe("pricing", () => {
         cacheWrite: 0,
       }),
     ).toBeNull();
+  });
+});
+
+describe("withOverrides", () => {
+  it("lays configured rates over the built-in ones, by model id or id prefix", () => {
+    const rate = { input: 2, output: 8, cacheRead: 0.2, cacheWrite: 2.5 };
+    const pricing = withOverrides(DEFAULT_PRICING, { "claude-sonnet-5-5": rate, "gpt-5": rate });
+    expect(rateFor(pricing, "claude-sonnet-5-5")).toEqual(rate);
+    expect(rateFor(pricing, "gpt-5-mini-2026-01-01")).toEqual(rate);
+    // Models nobody overrode keep their built-in rate, and the built-in table is untouched.
+    expect(rateFor(pricing, "claude-opus-5-5")).toEqual(DEFAULT_PRICING.models["claude-opus-5-5"]);
+    expect(rateFor(DEFAULT_PRICING, "gpt-5")).toBeNull();
+    expect(withOverrides(DEFAULT_PRICING, {})).toBe(DEFAULT_PRICING);
   });
 });

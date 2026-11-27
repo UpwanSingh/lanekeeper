@@ -1,7 +1,7 @@
 ---
 title: Cost tracking
 description: Estimated model cost per session, lane, agent, day and model.
-availability: Claude Code sessions, in the CLI today
+availability: In the CLI today
 ---
 
 Lanekeeper reads the token usage Claude Code records in each session's transcript and turns it into an estimated
@@ -24,9 +24,34 @@ lk usage --json
 
 Costs come from a table of per-model rates in US dollars per million tokens (`packages/rules/pricing.json`). The
 rates there are **placeholders** until you set them to what your plan actually costs; your provider's invoice is
-the source of truth.
+the source of truth. Set your own rates in `.lanekeeper/config.yml`, by model id or id prefix:
+
+```yaml
+cost:
+  pricing:
+    claude-sonnet-5-5: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 }
+    gpt-5: { input: 1.25, output: 10, cacheRead: 0.125, cacheWrite: 0 }
+```
+
+They apply to usage recorded from then on.
+
+## Other agents
+
+Agents whose transcripts Lanekeeper can't read can report their own usage through the MCP tool
+`lanekeeper_report_usage` (`model`, `inputTokens`, `outputTokens`, optional `cacheRead`, `cacheWrite`,
+`sessionId`). It's off until the repository opts in, so an agent can't add to the numbers unasked:
+
+```yaml
+cost:
+  acceptReportedUsage: true
+```
+
+Or import a file: a Claude Code transcript, or one JSON object per line in the same shape as the MCP tool.
+
+```sh
+lk usage import usage.jsonl --session codex-tuesday
+```
 
 ## Not yet
 
-Other agents (an MCP tool to report usage, OpenTelemetry import), rates you can override in config, rollups by
-developer and repository across a team, and budget alerts.
+OpenTelemetry import, rollups by developer and repository across a team, and budget alerts.

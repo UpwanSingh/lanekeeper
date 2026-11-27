@@ -132,6 +132,8 @@ export interface IpcResults {
   syncStatus: ReturnType<TeamSync["status"]>;
   usage: Result<"usageReport">;
   ingestUsage: { ok: true };
+  reportUsage: ReturnType<Engine["reportUsage"]>;
+  importUsage: ReturnType<Engine["importUsage"]>;
   shutdown: { ok: true };
 }
 export type IpcResultOf<M extends IpcMethod> = IpcResults[M];
@@ -268,6 +270,8 @@ export async function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     reindex: () => engine.reindex().then(() => ({ ok: true as const })),
     syncStatus: () => team.status(),
     usage: (p: { by?: "agent" | "lane" | "day" | "model" | "session" }) => engine.usageReport(p.by),
+    reportUsage: (p: Parameters<Engine["reportUsage"]>[0]) => engine.reportUsage(p),
+    importUsage: (p: Parameters<Engine["importUsage"]>[0]) => engine.importUsage(p),
     ingestUsage: (p: Parameters<Engine["ingestUsage"]>[0]) => {
       engine.ingestUsage(p);
       return { ok: true as const };

@@ -50,3 +50,9 @@ export function costOf(pricing: Pricing, u: TokenUsage): number | null {
     M
   );
 }
+
+/** The pricing table with configured rates (`cost.pricing` in config) laid over it; the input isn't changed. */
+export function withOverrides(base: Pricing, overrides: Record<string, ModelRate>): Pricing {
+  if (Object.keys(overrides).length === 0) return base;
+  return { version: base.version, models: { ...base.models, ...overrides } };
+}

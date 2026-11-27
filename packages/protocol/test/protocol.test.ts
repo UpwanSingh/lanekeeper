@@ -246,6 +246,22 @@ describe("config", () => {
     expect(cfg.base).toBe("origin/main");
   });
 
+  it("takes per-model rates and the reported-usage opt-in under cost", () => {
+    expect(DEFAULT_CONFIG.cost).toEqual({ pricing: {}, acceptReportedUsage: false });
+    const rate = { input: 2, output: 8, cacheRead: 0.2, cacheWrite: 2.5 };
+    const cfg = LanekeeperConfigSchema.parse({
+      cost: { pricing: { "gpt-5": rate }, acceptReportedUsage: true },
+    });
+    expect(cfg.cost.pricing["gpt-5"]).toEqual(rate);
+    expect(cfg.cost.acceptReportedUsage).toBe(true);
+    // A rate must name all four prices, none negative, and nothing else.
+    expect(() => LanekeeperConfigSchema.parse({ cost: { pricing: { m: { input: 1 } } } })).toThrow();
+    expect(() =>
+      LanekeeperConfigSchema.parse({ cost: { pricing: { m: { ...rate, input: -1 } } } }),
+    ).toThrow();
+    expect(() => LanekeeperConfigSchema.parse({ cost: { pricing: { m: { ...rate, extra: 1 } } } })).toThrow();
+  });
+
   it("rejects unknown top-level keys and bad values", () => {
     expect(() => LanekeeperConfigSchema.parse({ mode: "deny" })).toThrow();
     expect(() => LanekeeperConfigSchema.parse({ colour: "red" })).toThrow();

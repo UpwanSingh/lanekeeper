@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseUsageChunk } from "../src/usage.ts";
+import { parseUsageChunk, parseUsageImport } from "../src/usage.ts";
 
 const assistant = (model: string, u: Record<string, number>, id?: string) =>
   JSON.stringify({ type: "assistant", message: { ...(id ? { id } : {}), model, usage: u } });
@@ -57,5 +57,28 @@ describe("parseUsageChunk", () => {
 
   it("never throws on garbage and returns nothing useful", () => {
     expect(parseUsageChunk("\n\n{bad}\n").usage).toEqual([]);
+  });
+});
+
+describe("parseUsageImport", () => {
+  it("reads Claude Code transcript lines and plain usage lines, summed per model", () => {
+    const text = [
+      JSON.stringify({
+        type: "assistant",
+        message: { id: "m1", model: "claude-opus-5-5", usage: { input_tokens: 10, output_tokens: 5 } },
+      }),
+      JSON.stringify({ model: "gpt-5", inputTokens: 100, outputTokens: 50 }),
+      JSON.stringify({ model: "gpt-5", inputTokens: 1, outputTokens: 2, cacheRead: 3, cacheWrite: 4 }),
+      "not json",
+      JSON.stringify({ model: "gpt-5", inputTokens: -1, outputTokens: 2 }),
+      JSON.stringify({ hello: "world" }),
+    ].join("\n");
+    const { usage, skipped } = parseUsageImport(text);
+    expect(usage).toEqual([
+      { model: "claude-opus-5-5", inputTokens: 10, outputTokens: 5, cacheRead: 0, cacheWrite: 0 },
+      { model: "gpt-5", inputTokens: 101, outputTokens: 52, cacheRead: 3, cacheWrite: 4 },
+    ]);
+    // A line that is neither (bad JSON, a negative count, an unrelated object) is counted, never thrown on.
+    expect(skipped).toBe(3);
   });
 });

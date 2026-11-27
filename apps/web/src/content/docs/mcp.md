@@ -17,6 +17,7 @@ speaks MCP can ask Lanekeeper before it changes shared code. `lk init` registers
 | `lanekeeper_release` | optional `claimId` | How many claims were released. |
 | `lanekeeper_clashes` | optional `severity`, `refresh` | Open clashes with this lane, each with what to do. |
 | `lanekeeper_merge_plan` | none | The suggested merge order and why. |
+| `lanekeeper_report_usage` | `model`, `inputTokens`, `outputTokens`, optional `cacheRead`, `cacheWrite`, `sessionId` | Records the usage and its estimated cost, if the repository set `cost.acceptReportedUsage` ([cost tracking](/docs/cost)). |
 
 The resource `lanekeeper://status` has the same content as `lanekeeper_status`. Every tool answers in plain text
 for the model and as structured data for clients that use it. If the daemon can't be reached the tool returns an

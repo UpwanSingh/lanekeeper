@@ -46,10 +46,13 @@ import {
   decide,
   detectClashes,
   type LaneInfo,
+  type Pricing,
   pairKey,
   planItemSize,
   planMerge,
   rulesConfigFrom,
+  type TokenUsage,
+  withOverrides,
 } from "@lanekeeper/rules";
 import {
   type CiPolicy,
@@ -68,7 +71,7 @@ import {
   type UsageRecord,
 } from "@lanekeeper/store";
 import { parse as parseYaml } from "yaml";
-import { parseUsageChunk } from "./usage.ts";
+import { parseUsageChunk, parseUsageImport } from "./usage.ts";
 
 export interface EngineOptions {
   repoRoot: string;
@@ -779,11 +782,47 @@ export class Engine {
       const { usage, consumed } = parseUsageChunk(buf.subarray(offset).toString("utf8"));
       const at = this.iso();
       for (const u of usage)
-        this.store.addUsage({ sessionId: p.sessionId, ...u, costUsd: costOf(DEFAULT_PRICING, u) ?? 0, at });
+        this.store.addUsage({ sessionId: p.sessionId, ...u, costUsd: costOf(this.pricing(), u) ?? 0, at });
       this.store.setTranscriptOffset(p.transcriptPath, offset + consumed);
     } catch (err) {
       this.log(`usage: ${err instanceof Error ? err.message : String(err)}`);
     }
+  }
+
+  /** The built-in rates with this repository's `cost.pricing` laid over them. */
+  pricing(): Pricing {
+    return withOverrides(DEFAULT_PRICING, this.config.cost.pricing);
+  }
+
+  /** Records usage an agent reported itself (MCP `lanekeeper_report_usage`), only when config opts in. */
+  reportUsage(p: { sessionId: string; usage: TokenUsage }): {
+    recorded: boolean;
+    costUsd: number | null;
+    reason?: string;
+  } {
+    if (!this.config.cost.acceptReportedUsage)
+      return {
+        recorded: false,
+        costUsd: null,
+        reason:
+          "Reported usage is off for this repository (cost.acceptReportedUsage in .lanekeeper/config.yml).",
+      };
+    const costUsd = costOf(this.pricing(), p.usage);
+    this.store.addUsage({ sessionId: p.sessionId, ...p.usage, costUsd: costUsd ?? 0, at: this.iso() });
+    return { recorded: true, costUsd };
+  }
+
+  /** Imports usage from a transcript or usage JSONL file (`lk usage import`), recorded under `sessionId`. */
+  importUsage(p: { path: string; sessionId: string }): { models: number; costUsd: number; skipped: number } {
+    const { usage, skipped } = parseUsageImport(readFileSync(p.path, "utf8"));
+    const at = this.iso();
+    let costUsd = 0;
+    for (const u of usage) {
+      const cost = costOf(this.pricing(), u) ?? 0;
+      costUsd += cost;
+      this.store.addUsage({ sessionId: p.sessionId, ...u, costUsd: cost, at });
+    }
+    return { models: usage.length, costUsd, skipped };
   }
 
   /** Cost rollup for `lk usage`, grouped by model (default), day, session, lane or agent kind. */
