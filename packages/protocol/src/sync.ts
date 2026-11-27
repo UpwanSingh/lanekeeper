@@ -74,6 +74,11 @@ export const SyncedLaneSchema = z.object({
   agents: z.array(SyncedAgentSchema).max(50).default([]),
   lastActivityAt: Timestamp,
   status: LaneStatusSchema,
+  /** Hashed-metadata sync: the team key's fingerprint (absent when names are sent plain). */
+  keyFingerprint: z
+    .string()
+    .regex(/^[0-9a-f]{16}$/)
+    .optional(),
 });
 export type SyncedLane = z.infer<typeof SyncedLaneSchema>;
 

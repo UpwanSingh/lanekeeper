@@ -1,9 +1,12 @@
 // The M10 gate: two machines, each a separate clone with its own engine, store and sync client, connected through
 // the real Worker and RepoRoom Durable Object (workerd). They see each other's lanes and clashes in under 2 s,
-// the room arbitrates exclusive claims, and a machine that was offline replays its outbox on reconnect.
+// the room arbitrates exclusive claims, and a machine that was offline replays its outbox on reconnect. In
+// hashed-metadata mode the room sees only hashes, machines still read each other's clashes in plain names, and a
+// machine with another key is kept apart and reported.
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { Engine, SyncClient } from "@lanekeeper/daemon";
+import { createHasher, type Hasher, type ServerMessage } from "@lanekeeper/protocol";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { makeRepo } from "../../../e2e/fixtures/make-repo.ts";
 import { api, type Cloud, startCloud } from "./harness.ts";
@@ -12,6 +15,7 @@ const AUTH = "export function login(user: string): boolean {\n  return user.leng
 let cloud: Cloud;
 let token: string;
 let repoId: string;
+let hashedRepoId: string;
 const cleanups: (() => unknown)[] = [];
 
 beforeAll(async () => {
@@ -31,6 +35,14 @@ beforeAll(async () => {
       })
     ).json()) as { repo: { id: string } }
   ).repo.id;
+  hashedRepoId = (
+    (await (
+      await api(cloud, token, "POST", "/v1/orgs/acme/repos", {
+        repoKey: "fe".repeat(16),
+        displayName: "acme/secret",
+      })
+    ).json()) as { repo: { id: string } }
+  ).repo.id;
 }, 120_000);
 
 afterAll(async () => {
@@ -42,7 +54,13 @@ const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: "pipe" }).trim();
 
 /** A machine: a clone of the shared origin, a worktree lane with `files`, an engine and a sync client. */
-async function machine(origin: string, machineId: string, laneName: string, files: Record<string, string>) {
+async function machine(
+  origin: string,
+  machineId: string,
+  laneName: string,
+  files: Record<string, string>,
+  hashed?: { repoId: string; hasher: Hasher },
+) {
   const root = join(origin, "..", machineId);
   git(join(origin, ".."), "clone", "-q", origin, root);
   const lanePath = join(origin, "..", `${machineId}-lanes`, laneName);
@@ -55,8 +73,9 @@ async function machine(origin: string, machineId: string, laneName: string, file
   };
   write(files);
   const engine = await Engine.open({ repoRoot: root, machineId });
+  if (hashed) engine.setHashing(hashed.hasher);
   const sync = new SyncClient({
-    link: { apiUrl: cloud.url, org: "acme", repoId },
+    link: { apiUrl: cloud.url, org: "acme", repoId: hashed?.repoId ?? repoId },
     token,
     machineId,
     clientVersion: "0.1.0",
@@ -65,6 +84,7 @@ async function machine(origin: string, machineId: string, laneName: string, file
     log: () => {},
     shareIntents: false,
     backoff: { minMs: 50, maxMs: 200 },
+    ...(hashed ? { hasher: hashed.hasher } : {}),
   });
   engine.onLocalChange = () => sync.publish();
   cleanups.push(() => {
@@ -140,5 +160,91 @@ describe("team sync across two machines", () => {
       a.engine.status().remoteLanes.find((l) => l.changedFiles === 2),
     );
     await until("B's outbox drained", () => b.engine.store.peekOutbox(10).length === 0);
+  });
+
+  it("syncs hashed names in hashed mode: the room sees hashes, machines read plain clashes, other keys stay apart", async () => {
+    const key = "0f".repeat(32);
+    const origin = makeRepo({ "src/auth.ts": AUTH });
+    cleanups.push(() => origin.cleanup());
+    const hashed = () => ({ repoId: hashedRepoId, hasher: createHasher(key) });
+    const a = await machine(
+      origin.dir,
+      "mac-ha",
+      "moscow",
+      { "src/auth.ts": AUTH.replace("login(user: string)", "login(user: string, remember: boolean)") },
+      hashed(),
+    );
+    const b = await machine(
+      origin.dir,
+      "mac-hb",
+      "berlin",
+      { "src/report.ts": 'import { login } from "./auth";\nexport const r = () => login("x");\n' },
+      hashed(),
+    );
+    a.sync.start();
+    b.sync.start();
+    await until("both online", () => a.sync.state === "online" && b.sync.state === "online");
+    await a.engine.refresh();
+    await b.engine.refresh();
+    const r2 = (e: Engine) => e.status().clashes.find((c) => c.rule === "R2");
+    await until("both machines see the clash", () => r2(a.engine) && r2(b.engine), 2000);
+    // Each machine reads the clash in names it knows: both mention login in src/auth.ts.
+    expect(r2(a.engine)?.summary).toContain("login");
+    expect(r2(b.engine)?.summary).toContain("login");
+    expect(JSON.stringify(r2(b.engine))).toContain("src/auth.ts");
+
+    // What the room holds: hashes, never the names, paths or lane names.
+    const ws = new WebSocket(`${cloud.url.replace(/^http/, "ws")}/v1/repos/${hashedRepoId}/room`, {
+      headers: { Authorization: `Bearer ${token}` },
+    } as never);
+    const state = await new Promise<string>((resolve, reject) => {
+      ws.addEventListener("open", () => ws.send(JSON.stringify({ id: "watch-1", type: "watch" })));
+      ws.addEventListener("message", (e) => {
+        const m = JSON.parse(String(e.data)) as ServerMessage;
+        if (m.type === "room_state") resolve(JSON.stringify(m.state));
+      });
+      ws.addEventListener("error", () => reject(new Error("websocket failed")));
+    });
+    ws.close();
+    expect(state).toMatch(/"rule":"R2"/);
+    expect(state).toMatch(/~[0-9a-f]{16}/);
+    // (The signed-in owner is `{"login":"ana"}`; that key is the only "login" the room may hold.)
+    expect(state.replaceAll('"login":"ana"', "")).not.toMatch(/login|auth|report|remember|moscow|berlin/);
+
+    // A machine that hasn't touched login is warned before its first call to it: the pending edit's names are
+    // learned before other machines' hashed change sets are read back.
+    const d = await machine(origin.dir, "mac-hd", "paris", {}, hashed());
+    d.sync.start();
+    await until("D sees A's lane", () => d.engine.status().remoteLanes.some((l) => l.changedFiles === 1));
+    const warned = await d.engine.checkEdit({
+      cwd: d.lanePath,
+      edit: {
+        file: "src/p.ts",
+        content: 'import { login } from "./auth";\nexport const p = () => login("z");\n',
+      },
+    });
+    expect(warned.introduced.map((x) => x.rule)).toEqual(["R2"]);
+    expect(warned.introduced[0]?.summary).toContain("login");
+
+    // A machine hashing with another key can't be compared: it isn't turned away and turns nobody away, its lanes
+    // are left out on both sides, and each side says so.
+    const c = await machine(
+      origin.dir,
+      "mac-hc",
+      "rome",
+      { "src/report2.ts": 'import { login } from "./auth";\nexport const r = () => login("x");\n' },
+      { repoId: hashedRepoId, hasher: createHasher("1e".repeat(32)) },
+    );
+    c.sync.start();
+    await until("C is online", () => c.sync.state === "online");
+    await c.engine.refresh();
+    await until("A notices C's lanes", () => a.sync.otherKeyLanes > 0);
+    await until("C notices the others", () => c.sync.otherKeyLanes > 0);
+    expect(c.engine.status().remoteLanes).toEqual([]);
+    expect(c.engine.status().clashes.filter((x) => x.rule === "R2")).toEqual([]);
+    expect(
+      a.engine.status().remoteLanes.some((l) => l.label.includes("rome") || l.id.includes("mac-hc")),
+    ).toBe(false);
+    expect(a.sync.state).toBe("online");
   });
 });

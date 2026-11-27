@@ -36,6 +36,21 @@ Lanes (name, branch, base), the symbols each lane changed with their hashes and 
 adds (symbol, file, line), claims and clashes. Never source code, diffs, signature text or prompts; each session's
 one-line intent only with `sync.shareIntents: true`. See [Privacy and data](/docs/privacy).
 
+## Hashed sync
+
+To keep even names off the server, run `lk sync key` and commit the two files it touches:
+`.lanekeeper/sync.key` (the team's key) and `.lanekeeper/config.yml` (`sync.hashedSymbols: true`). Names, paths,
+lane and branch names and claims then leave each machine hashed with that key. Clashes still reach your agents in
+plain names, because your machine reads back every name it also knows. The dashboard and Slack show hashes, and so
+does a teammate's lane name you don't have.
+
+Lanes are compared only with lanes synced the same way: the same key, or plain names on both sides. If some
+teammates haven't pulled the key yet, or have another one, `lk sync status` says how many lanes it can't compare and
+what to do. Nobody is turned away. A running daemon picks up a pulled key or setting within a minute. Rotate by
+deleting the file, running `lk sync key` again and committing; machines move over as they pull it. Claims on globs
+with a wildcard inside a name (`src/auth*`, `**/*.ts`) can't be hashed, so they stay on your machine, and other
+machines aren't warned about edits inside them.
+
 ## In the dashboard
 
 The dashboard shows each repository's lanes live: what every lane is changing, its claims, and its clashes, which

@@ -1,5 +1,5 @@
 import type { Clash, ClientMessage, RoomState, SyncedChangeSet, SyncedLane } from "@lanekeeper/protocol";
-import { applyDelta, DEFAULT_CONFIG } from "@lanekeeper/protocol";
+import { applyDelta, createHasher, DEFAULT_CONFIG, type LaneChangeSet } from "@lanekeeper/protocol";
 import { rulesConfigFrom } from "@lanekeeper/rules";
 import { describe, expect, it } from "vitest";
 import { MAX_LANES_PER_MACHINE, Room, type RoomOutput } from "../src/index.ts";
@@ -550,5 +550,137 @@ describe("Room", () => {
     expect(out.reply.map((m) => m.type)).toEqual(["welcome", "room_state"]);
     expect(out.broadcast).toEqual([]);
     expect(room.version).toBe(version);
+  });
+
+  it("finds clashes between hashed lanes, and compares lanes only with lanes synced the same way", () => {
+    const team = createHasher("0f".repeat(32));
+    const other = createHasher("1e".repeat(32));
+    const hashed = (h: typeof team, cs: SyncedChangeSet) =>
+      h.changeSet(cs as LaneChangeSet) as SyncedChangeSet;
+    const room = new Room();
+    const a = lane("A", "mac-a", team.token("moscow"), { keyFingerprint: team.fingerprint });
+    const b = lane("B", "mac-b", team.token("berlin"), { keyFingerprint: team.fingerprint });
+    apply(room, "mac-a", hello("mac-a", [a]));
+    apply(room, "mac-b", hello("mac-b", [b]));
+    apply(room, "mac-a", update(a, hashed(team, breaking("A"))));
+    const [r2] = clashesIn(apply(room, "mac-b", update(b, hashed(team, caller("B")))));
+    expect(r2).toMatchObject({ rule: "R2", lanes: ["A", "B"] });
+    expect(JSON.stringify(room.state())).not.toMatch(/login|auth|report|moscow|berlin/);
+
+    // Another key, or plain names: nobody is turned away or evicted, but lanes are compared only within a key.
+    const c = lane("C", "mac-c", other.token("rome"), { keyFingerprint: other.fingerprint });
+    const d = lane("D", "mac-d", "paris");
+    expect(apply(room, "mac-c", hello("mac-c", [c])).reply.map((m) => m.type)).toContain("welcome");
+    expect(apply(room, "mac-d", hello("mac-d", [d])).reply.map((m) => m.type)).toContain("welcome");
+    // A wildcard-only claim overlaps anything; it must not tie lanes on different keys together.
+    expect(clashesIn(apply(room, "mac-c", update(c, hashed(other, caller("C")))))).toEqual([]);
+    expect(clashesIn(apply(room, "mac-d", update(d, caller("D"))))).toEqual([]);
+    expect(
+      room
+        .state()
+        .lanes.map((l) => l.id)
+        .sort(),
+    ).toEqual(["A", "B", "C", "D"]);
+    expect(room.state().clashes.map((x) => x.lanes)).toEqual([["A", "B"]]);
+  });
+
+  it("drops a lane's change set when its machine starts syncing it another way", () => {
+    const team = createHasher("0f".repeat(32));
+    const room = new Room();
+    const a = lane("A", "mac-a", "moscow");
+    const b = lane("B", "mac-b", "berlin");
+    apply(room, "mac-a", hello("mac-a", [a]));
+    apply(room, "mac-b", hello("mac-b", [b]));
+    apply(room, "mac-a", update(a, breaking("A")));
+    apply(room, "mac-b", update(b, caller("B")));
+    expect(room.state().clashes).toHaveLength(1);
+    // Machine A turns hashing on: its plain change set (and the clash built on it) mustn't outlive the switch.
+    const out = apply(
+      room,
+      "mac-a",
+      hello("mac-a", [
+        { ...a, label: team.token("moscow"), branch: team.token("moscow"), keyFingerprint: team.fingerprint },
+      ]),
+    );
+    expect(out.broadcast).toEqual([
+      expect.objectContaining({ delta: expect.objectContaining({ resolvedClashes: [expect.any(String)] }) }),
+    ]);
+    const state = room.state();
+    const aside = [
+      state.lanes.find((l) => l.id === "A"),
+      state.changeSets.find((cs) => cs.laneId === "A"),
+      state.clashes,
+    ];
+    expect(JSON.stringify(aside)).not.toMatch(/login|auth|moscow/);
+    expect(room.state().changeSets.find((cs) => cs.laneId === "A")).toMatchObject({
+      files: [],
+      symbolChanges: [],
+    });
+  });
+
+  it("keeps route wildcards and private members as the rules read them in hashed lanes", () => {
+    const team = createHasher("0f".repeat(32));
+    const room = new Room();
+    const a = lane("A", "mac-a", "a", { keyFingerprint: team.fingerprint });
+    const b = lane("B", "mac-b", "b", { keyFingerprint: team.fingerprint });
+    apply(room, "mac-a", hello("mac-a", [a]));
+    apply(room, "mac-b", hello("mac-b", [b]));
+    const route = (laneId: string, path: string): SyncedChangeSet =>
+      team.changeSet({
+        ...empty(laneId),
+        special: [{ kind: "route", file: "src/app.ts", method: "GET", path }],
+      } as LaneChangeSet) as SyncedChangeSet;
+    apply(room, "mac-a", update(a, route("A", "/files/*")));
+    const [r9] = clashesIn(apply(room, "mac-b", update(b, route("B", "/files/:name"))));
+    expect(r9).toMatchObject({ rule: "R9" });
+
+    // Removing a private member while another lane calls a same-named unresolved `#reset`: no clash, as in plain mode.
+    const removed = team.changeSet({
+      ...empty("A"),
+      symbolChanges: [
+        {
+          laneId: "A",
+          symbolId: "ts:src/cart.ts#Cart.#reset",
+          kind: "method",
+          changeType: "removed",
+          exported: false,
+        },
+      ],
+    } as LaneChangeSet) as SyncedChangeSet;
+    const call = team.changeSet({
+      ...empty("B"),
+      referencesAdded: [
+        {
+          laneId: "B",
+          fromSymbolId: null,
+          file: "src/x.ts",
+          line: 1,
+          targetName: "#reset",
+          confidence: 0.9,
+          usage: "call",
+        },
+      ],
+    } as LaneChangeSet) as SyncedChangeSet;
+    apply(room, "mac-a", update(a, removed));
+    expect(clashesIn(apply(room, "mac-b", update(b, call))).filter((x) => x.rule === "R3")).toEqual([]);
+  });
+
+  it("scopes hashed routes by workspace package, like plain ones", () => {
+    const team = createHasher("0f".repeat(32));
+    const route = (laneId: string, file: string): SyncedChangeSet =>
+      team.changeSet({
+        ...empty(laneId),
+        files: [{ path: file, status: "M", hunks: [] }],
+        special: [{ kind: "route", file, method: "GET", path: "/health" }],
+      } as LaneChangeSet) as SyncedChangeSet;
+    const room = new Room();
+    const a = lane("A", "mac-a", "a", { keyFingerprint: team.fingerprint });
+    const b = lane("B", "mac-b", "b", { keyFingerprint: team.fingerprint });
+    apply(room, "mac-a", hello("mac-a", [a]));
+    apply(room, "mac-b", hello("mac-b", [b]));
+    apply(room, "mac-a", update(a, route("A", "services/billing/src/app.ts")));
+    expect(clashesIn(apply(room, "mac-b", update(b, route("B", "services/search/src/app.ts"))))).toEqual([]);
+    const [dup] = clashesIn(apply(room, "mac-b", update(b, route("B", "services/billing/src/routes.ts"))));
+    expect(dup).toMatchObject({ rule: "R9" });
   });
 });

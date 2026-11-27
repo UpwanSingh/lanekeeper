@@ -81,5 +81,24 @@ describe("lk login and lk sync", () => {
       repos: { display_name: string }[];
     };
     expect(repos.repos.map((r) => r.display_name)).toEqual(["acme/app"]);
+
+    // Hashed sync: a team key, the setting turned on, and the daemon syncs again with names hashed.
+    expect(lk(repo.dir, "sync", "key")).toMatch(
+      /Created .lanekeeper\/sync.key[\s\S]*Turned on sync.hashedSymbols/,
+    );
+    expect(readFileSync(join(repo.dir, ".lanekeeper/sync.key"), "utf8")).toMatch(/^[0-9a-f]{64}\n$/);
+    expect(readFileSync(join(repo.dir, ".lanekeeper/config.yml"), "utf8")).toMatch(
+      /sync:\n {2}hashedSymbols: true\n {2}enabled: true/,
+    );
+    expect(lk(repo.dir, "sync", "key")).toBe(
+      "This repository already has a sync key (.lanekeeper/sync.key).\n",
+    );
+    lk(repo.dir, "status");
+    status = "";
+    for (let i = 0; i < 100 && !status.startsWith("online"); i++) {
+      status = lk(repo.dir, "sync", "status");
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    expect(status).toMatch(/^online: Syncing with acme, names and paths hashed/);
   }, 60_000);
 });

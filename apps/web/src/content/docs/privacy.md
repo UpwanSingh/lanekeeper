@@ -25,8 +25,13 @@ Team sync (Team plan, off unless you turn it on) shares lanes between machines b
 It never sends source code, diffs, file contents, signature text or your prompts. The one-line session intent is
 shared only if you set `sync.shareIntents: true`.
 
-Hashing names and paths before they leave the machine (`sync.hashedSymbols`) isn't built yet. Setting it today keeps
-Team sync off, so plain names are never sent when you asked for hashes.
+With hashed sync (`lk sync key`, which sets `sync.hashedSymbols: true`), every name leaves the machine as a keyed hash
+instead. That covers symbol and parameter names, path segments, lane, branch and base-branch names, env-var,
+dependency and table names, dependency versions, example-value hashes, and claim targets and intents. Session
+intents aren't sent at all. The key is `.lanekeeper/sync.key`, committed with your code and never sent to the
+server. The server then sees directory depth, which names are equal, content hashes, line numbers, commit ids and the
+repository's display name, but no other names. The folder names `packages`, `apps`, `services` and `libs` stay
+readable so routes stay scoped by package. Without the key file, Team sync stays off rather than send plain names.
 
 The GitHub Action, given a `cloud-token`, sends each pull request's verdict to the dashboard: the summary and its
 clashes (rule, severity, a one-line summary, the other pull requests). Never code.

@@ -1,8 +1,9 @@
 // `lk login`, `lk logout`, `lk whoami`, `lk sync on|off|status`: signing in to the team service (device flow) and
 // linking this repository so the daemon syncs lanes with teammates' machines.
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { repoLocation } from "@lanekeeper/analysis";
 import {
   apiUrl,
@@ -158,8 +159,9 @@ export const teamCommands = (VERSION: string): CommandDef[] => [
   },
   {
     name: "sync",
-    usage: "lk sync on --org <org> | off | status",
-    summary: "Link this repository to a team so lanes on teammates' machines see each other.",
+    usage: "lk sync on --org <org> | key | off | status",
+    summary:
+      "Link this repository to a team so lanes on teammates' machines see each other. `lk sync key` turns on hashed sync: names and paths leave this machine hashed with the team's key (.lanekeeper/sync.key; commit it).",
     group: "Team (v1)",
     options: [
       { name: "org", type: "string", description: "The team (organization) to sync with." },
@@ -191,6 +193,21 @@ export const teamCommands = (VERSION: string): CommandDef[] => [
         print(`Linked ${displayName} to ${org}. ${configNote}`);
         return EXIT.ok;
       }
+      if (action === "key") {
+        const file = join(root, ".lanekeeper", "sync.key");
+        if (existsSync(file)) print("This repository already has a sync key (.lanekeeper/sync.key).");
+        else {
+          mkdirSync(dirname(file), { recursive: true });
+          writeFileSync(file, `${randomBytes(32).toString("hex")}\n`);
+          print(
+            "Created .lanekeeper/sync.key. Commit it: every teammate needs the same key, and the server never sees it.",
+          );
+        }
+        const note = hashedInConfig(root);
+        if (note) print(note);
+        await restart();
+        return EXIT.ok;
+      }
       if (action === "off") {
         print(
           removeLink(commonDir)
@@ -216,11 +233,30 @@ export const teamCommands = (VERSION: string): CommandDef[] => [
           );
         return EXIT.ok;
       }
-      process.stderr.write("usage: lk sync on --org <org> | off | status\n");
+      process.stderr.write("usage: lk sync on --org <org> | key | off | status\n");
       return EXIT.error;
     },
   },
 ];
+
+/** Turns `sync.hashedSymbols` on in .lanekeeper/config.yml; says what it did. */
+function hashedInConfig(root: string): string {
+  const file = join(root, ".lanekeeper", "config.yml");
+  const byHand = "Set sync.hashedSymbols: true in .lanekeeper/config.yml and commit it with the key.";
+  if (!existsSync(file)) return `${byHand} (Run lk init first.)`;
+  const text = readFileSync(file, "utf8");
+  if (/^\s+hashedSymbols:\s*true\s*(#.*)?$/m.test(text)) return "";
+  let next: string;
+  if (/^\s+hashedSymbols:/m.test(text))
+    next = text.replace(/^(\s+)hashedSymbols:.*$/m, "$1hashedSymbols: true");
+  else if (/^sync:\s*(#.*)?$/m.test(text))
+    next = text.replace(/^sync:.*$/m, (line) => `${line}\n  hashedSymbols: true`);
+  // A `sync:` written another way (`sync: {enabled: true}`) is left to the user rather than risk breaking it.
+  else if (/^sync:/m.test(text)) return byHand;
+  else next = `${text.endsWith("\n") ? text : `${text}\n`}sync:\n  hashedSymbols: true\n`;
+  writeFileSync(file, next);
+  return "Turned on sync.hashedSymbols in .lanekeeper/config.yml: commit it with the key.";
+}
 
 /** Turns `sync.enabled` on in .lanekeeper/config.yml when the file doesn't decide yet; says what it did. */
 function enableInConfig(root: string): string {

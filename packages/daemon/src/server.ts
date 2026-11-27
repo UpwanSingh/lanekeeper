@@ -26,7 +26,7 @@ import {
 import { Engine, type LaneLabels, type StatusResult } from "./engine.ts";
 import { rotatingLog } from "./log.ts";
 import { type DaemonPaths, daemonPaths } from "./paths.ts";
-import { startTeamSync, type TeamSync } from "./team.ts";
+import { startTeamSync, type TeamSync, teamSyncMode } from "./team.ts";
 
 export interface DaemonOptions {
   repoRoot: string;
@@ -165,12 +165,21 @@ export async function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     rmSync(paths.lockFile, { force: true });
     throw err;
   }
-  const team = startTeamSync(engine, {
+  const teamOpts = {
     commonDir,
     machineId: engine.machineId,
     clientVersion: opts.clientVersion ?? "0.0.0",
     log,
-  });
+  };
+  let team = startTeamSync(engine, teamOpts);
+  // A pulled sync key or `sync` setting takes effect without a restart: team sync starts again with it.
+  const teamCheck = setInterval(() => {
+    if (teamSyncMode(engine.repoRoot) === team.mode) return;
+    log("sync: the sync settings or key changed; starting team sync again");
+    team.stop();
+    team = startTeamSync(engine, teamOpts);
+  }, 30_000);
+  teamCheck.unref();
   // daemon.idleTimeout in .lanekeeper/config.yml (read once at start; a running daemon keeps its timeout).
   const idleMs = opts.idleMs ?? parseDuration(engine.config.daemon.idleTimeout);
   const pollMs = opts.pollMs ?? 5_000;
@@ -404,6 +413,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     closingPromise ??= (async () => {
       closing = true;
       clearInterval(poll);
+      clearInterval(teamCheck);
       if (debounce) clearTimeout(debounce);
       for (const w of watchers.values()) w.close();
       const stopped = new Promise<void>((r) => server.close(() => r()));

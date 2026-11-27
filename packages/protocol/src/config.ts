@@ -108,7 +108,7 @@ export const LanekeeperConfigSchema = z.strictObject({
         .boolean()
         .default(false)
         .describe(
-          "Reserved for hashing symbol names and paths before they leave the machine. Not built yet: while it's on, team sync stays off rather than send plain names.",
+          "Send symbol names, paths, branches and lane names hashed with the team key in .lanekeeper/sync.key (lk sync key), so the server sees only hashes. Without the key, team sync stays off rather than send plain names.",
         ),
       shareIntents: z
         .boolean()

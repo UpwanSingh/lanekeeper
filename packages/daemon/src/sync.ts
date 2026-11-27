@@ -6,7 +6,9 @@ import { randomUUID } from "node:crypto";
 import {
   applyDelta,
   type Claim,
+  type ClaimTarget,
   type ClientMessage,
+  type Hasher,
   hex16,
   type LaneChangeSet,
   MAX_SYNC_MESSAGE_BYTES,
@@ -19,6 +21,7 @@ import {
   type SyncedLane,
   syncClaimId,
   syncLaneId,
+  unhashDeep,
 } from "@lanekeeper/protocol";
 import type { Store } from "@lanekeeper/store";
 import { z } from "zod";
@@ -48,6 +51,11 @@ export interface SyncOptions {
   usageDelayMs?: { debounce: number; retry: number };
   /** How often the organization's policy is fetched again (ms); default 10 minutes. */
   policyRefreshMs?: number;
+  /**
+   * Hashed-metadata sync (`sync.hashedSymbols`): names, paths and branches leave this machine hashed with the team
+   * key, and session intents aren't sent at all.
+   */
+  hasher?: Hasher;
 }
 
 export type SyncState = "connecting" | "online" | "offline" | "stopped";
@@ -60,6 +68,9 @@ type WsCtor = new (url: string, init: { headers: Record<string, string> }) => We
 export class SyncClient {
   state: SyncState = "offline";
   lastError: string | null = null;
+  private helloId: string | null = null;
+  /** Other machines' lanes in the room synced with another key (or none), which can't be compared with ours. */
+  otherKeyLanes = 0;
   private ws: WebSocket | null = null;
   private retry: ReturnType<typeof setTimeout> | null = null;
   private delay: number;
@@ -198,9 +209,9 @@ export class SyncClient {
     }
     this.ws = ws;
     ws.addEventListener("open", () => {
-      this.delay = this.o.backoff?.minMs ?? 1000;
+      this.helloId = randomUUID();
       this.send({
-        id: randomUUID(),
+        id: this.helloId,
         type: "hello",
         protocolVersion: PROTOCOL_VERSION,
         machineId: this.o.machineId,
@@ -285,6 +296,8 @@ export class SyncClient {
         this.room = parsed.state;
         this.state = "online";
         this.lastError = null;
+        // Backoff resets only once the room takes this machine (a refused hello keeps backing off).
+        this.delay = this.o.backoff?.minMs ?? 1000;
         this.published.clear();
         this.flush();
         this.publish();
@@ -319,7 +332,9 @@ export class SyncClient {
           if (seq !== undefined) this.o.store.dropOutbox(seq);
           this.seqById.delete(parsed.id);
         }
-        if (parsed.code === "unsupported_version") this.lastError = parsed.message;
+        // A refused hello keeps this machine out until it's fixed: say why.
+        if (parsed.code === "unsupported_version" || parsed.id === this.helloId)
+          this.lastError = parsed.message;
         return;
       case "pong":
         return;
@@ -328,8 +343,13 @@ export class SyncClient {
 
   /** Hands other machines' lanes, change sets and claims to the engine. */
   private mirror(): Promise<void> {
-    const mine = (id: string) => this.room.lanes.find((l) => l.id === id)?.machineId === this.o.machineId;
-    const lanes = this.room.lanes.filter((l) => l.machineId !== this.o.machineId);
+    // Only lanes synced the way this machine syncs can be compared: the same key, or plain names on both sides.
+    const key = this.o.hasher?.fingerprint ?? null;
+    const others = this.room.lanes.filter((l) => l.machineId !== this.o.machineId);
+    const lanes = others.filter((l) => (l.keyFingerprint ?? null) === key);
+    this.otherKeyLanes = others.filter(
+      (l) => (l.keyFingerprint ?? null) !== key && l.status !== "stale" && l.status !== "merged",
+    ).length;
     const twin = (l: SyncedLane) => lanes.some((o) => o.id !== l.id && o.label === l.label);
     const remote: RemoteLane[] = lanes.map((l) => {
       const cs = this.room.changeSets.find((c) => c.laneId === l.id);
@@ -350,7 +370,7 @@ export class SyncClient {
     return this.o.engine.setRemote({
       lanes: remote,
       changeSets: this.room.changeSets.filter((c) => remoteIds.has(c.laneId)) as LaneChangeSet[],
-      claims: this.room.claims.filter((c) => !mine(c.laneId)),
+      claims: this.room.claims.filter((c) => remoteIds.has(c.laneId)),
     });
   }
 
@@ -358,27 +378,30 @@ export class SyncClient {
     lane: ReturnType<Engine["localLanes"]>[number]["lane"],
     agents: ReturnType<Engine["localLanes"]>[number]["agents"],
   ): SyncedLane {
+    const h = this.o.hasher;
     return {
       id: syncLaneId(this.o.machineId, lane.id),
       machineId: this.o.machineId,
-      label: lane.label,
-      branch: lane.branch,
-      baseRef: lane.baseRef,
+      label: h ? h.token(lane.label) : lane.label,
+      branch: h && lane.branch ? h.token(lane.branch) : lane.branch,
+      baseRef: h ? h.token(lane.baseRef) : lane.baseRef,
       baseCommit: lane.baseCommit,
       headCommit: lane.headCommit,
       owner: {},
       agents: agents.map((a) => ({
         sessionId: a.sessionId,
         kind: a.kind,
-        ...(this.o.shareIntents && a.intent ? { intent: a.intent } : {}),
+        ...(this.o.shareIntents && !this.o.hasher && a.intent ? { intent: a.intent } : {}),
       })),
       lastActivityAt: lane.lastActivityAt,
       status: lane.status,
+      ...(h ? { keyFingerprint: h.fingerprint } : {}),
     };
   }
 
   /** The change set as the room may see it: room lane ids, no signature text or local ranges. */
-  private syncedChangeSet(roomLaneId: string, cs: LaneChangeSet): SyncedChangeSet {
+  private syncedChangeSet(roomLaneId: string, plain: LaneChangeSet): SyncedChangeSet {
+    const cs = this.o.hasher ? this.o.hasher.changeSet(plain) : plain;
     return SyncedChangeSetSchema.parse({
       ...cs,
       laneId: roomLaneId,
@@ -387,15 +410,25 @@ export class SyncClient {
     });
   }
 
+  /** A claim target as the room may see it; null when hashed mode can't express it. */
+  private syncedTarget(target: ClaimTarget): ClaimTarget | null {
+    const h = this.o.hasher;
+    if (!h) return target;
+    if (target.type === "symbol") return { type: "symbol", symbolId: h.symbolId(target.symbolId) };
+    const glob = h.glob(target.glob);
+    return glob ? { type: "path", glob } : null;
+  }
+
   private readonly arbiter: ClaimArbiter = {
     request: (req) => {
+      const target = this.syncedTarget(req.target);
       const msg: ClientMessage = {
         id: randomUUID(),
         type: "claim_create",
         laneId: syncLaneId(this.o.machineId, req.laneId),
         ...(req.sessionId ? { sessionId: req.sessionId } : {}),
-        target: req.target,
-        intent: req.intent,
+        target: target ?? req.target,
+        intent: this.o.hasher ? this.o.hasher.token(req.intent) : req.intent,
         mode: req.mode,
         ttlMinutes: req.ttlMinutes,
       };
@@ -409,6 +442,8 @@ export class SyncClient {
         createdAt: new Date().toISOString(),
         expiresAt: new Date(Date.now() + req.ttlMinutes * 60_000).toISOString(),
       };
+      // A glob that can't be hashed (a wildcard inside a name) stays on this machine, unarbitrated.
+      if (!target) return Promise.resolve({ ok: true, claim: provisional });
       this.enqueue(msg);
       if (this.state !== "online") return Promise.resolve({ ok: true, claim: provisional });
       return new Promise((resolve) => {
@@ -418,8 +453,17 @@ export class SyncClient {
         }, this.o.claimTimeoutMs ?? 3000);
         this.waiting.set(msg.id, (r) => {
           clearTimeout(timer);
-          if (r.ok && r.claim) resolve({ ok: true, claim: { ...r.claim, laneId: req.laneId } });
-          else if (r.conflict) resolve({ ok: false, conflict: r.conflict });
+          // The local copy keeps the plain target and intent; a conflict comes back in names this machine knows.
+          if (r.ok && r.claim)
+            resolve({
+              ok: true,
+              claim: { ...r.claim, laneId: req.laneId, target: req.target, intent: req.intent },
+            });
+          else if (r.conflict)
+            resolve({
+              ok: false,
+              conflict: this.o.hasher ? unhashDeep(r.conflict, this.o.hasher.dictionary) : r.conflict,
+            });
           else resolve({ ok: true, claim: provisional });
         });
       });

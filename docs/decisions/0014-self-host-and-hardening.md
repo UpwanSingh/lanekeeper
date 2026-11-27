@@ -58,7 +58,7 @@ Versions: `@hono/node-server` 2.1.11 (new workspace dep), everything else unchan
 Deferred when this ADR was first written, then built later in the same milestone as generic per-org OpenID
 Connect, tested against a mock IdP (ADR 0015). SAML, WorkOS, SCIM and domain verification stay deferred to v2.1.
 
-### Hashed-metadata mode (PLAN.md §29) — still fail-closed
+### Hashed-metadata mode (PLAN.md §29) — still fail-closed (built later: ADR 0019)
 
 M10 recorded that `sync.hashedSymbols: true` would make the daemon refuse to start team sync rather than
 send plain names. That guard remains. A real implementation hashes every identifier on the way out

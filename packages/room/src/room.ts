@@ -222,8 +222,21 @@ export class Room {
       const held = this.lanes.get(l.id);
       return l.machineId === ctx.machineId && (!held || held.machineId === ctx.machineId);
     });
-    for (const l of lanes) this.lanes.set(l.id, l);
+    // A lane now synced with another key (or none) drops its old change set: plain names must not outlive a
+    // switch to hashing, and old tokens could never match again.
+    const rekeyed: SyncedChangeSet[] = [];
+    for (const l of lanes) {
+      const held = this.lanes.get(l.id);
+      const cs = this.changeSets.get(l.id);
+      if (held && cs && keyOf(held) !== keyOf(l)) {
+        const empty = { ...cs, files: [], symbolChanges: [], referencesAdded: [], special: [] };
+        this.changeSets.set(l.id, empty);
+        rekeyed.push(empty);
+      }
+      this.lanes.set(l.id, l);
+    }
     if (lanes.length) delta.lanes = lanes;
+    if (rekeyed.length) delta.changeSets = rekeyed;
     const out = this.changed(delta, ctx);
     out.reply.unshift(
       { type: "welcome", roomVersion: this.version, serverTime: ctx.now },
@@ -377,16 +390,26 @@ export class Room {
   private changed(delta: Delta, ctx?: Pick<RoomContext, "now" | "config">): RoomOutput {
     const newHighClashes: Clash[] = [];
     if (ctx) {
-      const sets: LaneChangeSet[] = [...this.changeSets.values()].filter((c) => this.lanes.has(c.laneId));
       const previous = [...this.clashes.values()];
-      const next = detectClashes(sets, [...this.claims.values()], ctx.config, {
-        now: ctx.now,
-        lanes: [...this.lanes.values()].map((l) => ({
-          id: l.id,
-          label: this.label(l.id),
-          baseRef: l.baseRef,
-        })),
-        previous,
+      const lanes = [...this.lanes.values()].map((l) => ({
+        id: l.id,
+        label: this.label(l.id),
+        baseRef: l.baseRef,
+      }));
+      // Lanes are compared only with lanes synced the same way (the same key, or plain): names hashed with
+      // different keys never compare equal, and each machine reports the lanes it can't compare (lk sync status).
+      const groups = new Map<string, LaneChangeSet[]>();
+      for (const c of this.changeSets.values()) {
+        const lane = this.lanes.get(c.laneId);
+        if (!lane) continue;
+        const group = groups.get(keyOf(lane)) ?? [];
+        group.push(c);
+        groups.set(keyOf(lane), group);
+      }
+      const next = [...groups.values()].flatMap((sets) => {
+        const ids = new Set(sets.map((c) => c.laneId));
+        const claims = [...this.claims.values()].filter((c) => ids.has(c.laneId));
+        return detectClashes(sets, claims, ctx.config, { now: ctx.now, lanes, previous });
       });
       const before = new Map(previous.map((c) => [c.id, c]));
       const after = new Map(next.map((c) => [c.id, c]));
@@ -401,6 +424,11 @@ export class Room {
     this.version++;
     return { reply: [], broadcast: [{ type: "delta", version: this.version, delta }], newHighClashes };
   }
+}
+
+/** How a lane's names were synced: its key fingerprint, or "plain". */
+function keyOf(lane: SyncedLane): string {
+  return lane.keyFingerprint ?? "plain";
 }
 
 /** Same clash as far as readers are concerned (lastSeenAt moves on every recompute). */

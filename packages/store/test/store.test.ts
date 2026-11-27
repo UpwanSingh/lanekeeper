@@ -169,6 +169,8 @@ describe("Store", () => {
     expect(items.map((i) => i.message)).toEqual([{ type: "ping" }, { type: "lane_update" }]);
     store.ackOutbox(items[0]!.seq);
     expect(store.peekOutbox(10)).toHaveLength(1);
+    store.clearOutbox();
+    expect(store.outboxSize()).toBe(0);
   });
 
   it("records usage", () => {

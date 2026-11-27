@@ -509,4 +509,9 @@ export class Store {
   ackOutbox(uptoSeq: number): void {
     this.db.run("DELETE FROM sync_outbox WHERE seq <= ?", [uptoSeq]);
   }
+
+  /** Drops everything queued (messages written for another sync key must never be sent). */
+  clearOutbox(): void {
+    this.db.run("DELETE FROM sync_outbox");
+  }
 }

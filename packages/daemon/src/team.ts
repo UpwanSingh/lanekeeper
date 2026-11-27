@@ -4,10 +4,11 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { runGit } from "@lanekeeper/analysis/git";
+import { createHasher, type Hasher } from "@lanekeeper/protocol";
 import { sha256Hex } from "@lanekeeper/protocol/hash";
 import { normalizeRemote, repoIdFromRemote } from "@lanekeeper/protocol/ids";
 import { z } from "zod";
-import type { Engine } from "./engine.ts";
+import { type Engine, loadConfig } from "./engine.ts";
 import { daemonPaths } from "./paths.ts";
 import { SyncClient, type SyncLink } from "./sync.ts";
 
@@ -118,6 +119,22 @@ export interface TeamSync {
     queued: number;
   };
   stop(): void;
+  /** The settings it started with (teamSyncMode); the daemon restarts sync when they change. */
+  mode: string;
+}
+
+/**
+ * What team sync depends on in the repository: the `sync` settings and the key. Read fresh, so a teammate who pulls
+ * a new key or setting gets it without restarting the daemon (it checks this every 30 s).
+ */
+export function teamSyncMode(repoRoot: string): string {
+  let key: string | null = null;
+  try {
+    key = readSyncKey(repoRoot);
+  } catch (err) {
+    key = `unreadable: ${String(err)}`;
+  }
+  return JSON.stringify([loadConfig(repoRoot).config.sync, key ? sha256Hex(key) : null]);
 }
 
 /** Starts team sync when this machine is linked, signed in, and the repository's config enables sync. */
@@ -125,9 +142,12 @@ export function startTeamSync(
   engine: Engine,
   opts: { commonDir: string; machineId: string; clientVersion: string; log: (m: string) => void },
 ): TeamSync {
+  const mode = teamSyncMode(engine.repoRoot);
+  const sync = loadConfig(engine.repoRoot).config.sync;
   const off = (message: string): TeamSync => ({
     status: () => ({ enabled: false, state: "off", message, queued: 0 }),
     stop: () => {},
+    mode,
   });
   let link: SyncLink | null;
   let token: string | undefined;
@@ -138,15 +158,33 @@ export function startTeamSync(
     opts.log(`sync: ${err instanceof Error ? err.message : String(err)}`);
     return off(err instanceof Error ? err.message : String(err));
   }
-  if (!engine.config.sync.enabled)
+  if (!sync.enabled)
     return off("Team sync is off for this repository (sync.enabled in .lanekeeper/config.yml).");
   if (!link) return off("This machine isn't linked to a team: run lk sync on --org <org>.");
   if (!token) return off(`Not signed in to ${link.apiUrl}: run lk login.`);
-  // Privacy settings fail closed: sending plain names while hashing was asked for would break a promise.
-  if (engine.config.sync.hashedSymbols)
-    return off(
-      "sync.hashedSymbols isn't supported by this version yet, so sync stays off rather than send plain names.",
-    );
+  // Privacy settings fail closed: without the team key, nothing is sent rather than plain names.
+  let hasher: Hasher | null = null;
+  if (sync.hashedSymbols) {
+    const key = readSyncKey(engine.repoRoot);
+    if (!key)
+      return off(
+        "sync.hashedSymbols is on but .lanekeeper/sync.key is missing: run lk sync key and commit the file, so every teammate hashes names the same way.",
+      );
+    try {
+      hasher = createHasher(key);
+    } catch (err) {
+      return off(`.lanekeeper/sync.key: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  engine.setHashing(hasher);
+  // Messages queued under another mode (plain before hashing was turned on, or an old key) are never sent.
+  const keyMode = hasher?.fingerprint ?? "plain";
+  if ((engine.store.getMeta("sync.mode") ?? "plain") !== keyMode) {
+    if (engine.store.outboxSize())
+      opts.log(`sync: dropping ${engine.store.outboxSize()} changes queued under the old sync key`);
+    engine.store.clearOutbox();
+  }
+  engine.store.setMeta("sync.mode", keyMode);
   const client = new SyncClient({
     link,
     token,
@@ -155,7 +193,8 @@ export function startTeamSync(
     engine,
     store: engine.store,
     log: opts.log,
-    shareIntents: engine.config.sync.shareIntents,
+    shareIntents: sync.shareIntents,
+    ...(hasher ? { hasher } : {}),
   });
   engine.onLocalChange = () => client.publish();
   engine.onUsage = () => client.uploadUsageSoon();
@@ -168,7 +207,9 @@ export function startTeamSync(
       state: client.state,
       message:
         client.lastError ??
-        (client.state === "online" ? `Syncing with ${current.org}.` : `Connecting to ${current.apiUrl}.`),
+        (client.state === "online"
+          ? `Syncing with ${current.org}${hasher ? ", names and paths hashed" : ""}.${mismatchNote(client.otherKeyLanes, hasher)}`
+          : `Connecting to ${current.apiUrl}.`),
       org: current.org,
       repoId: current.repoId,
       queued: engine.store.outboxSize(),
@@ -176,7 +217,27 @@ export function startTeamSync(
     stop: () => {
       engine.onLocalChange = null;
       engine.onUsage = null;
+      engine.setHashing(null);
       client.stop();
     },
+    mode,
   };
+}
+
+/** Says why some teammates' lanes are left out: they sync with another key, or with plain names. */
+function mismatchNote(lanes: number, hasher: Hasher | null): string {
+  if (!lanes) return "";
+  const which = lanes === 1 ? "1 lane on another machine is" : `${lanes} lanes on other machines are`;
+  const how = hasher ? "with another sync key or with plain names" : "with hashed names";
+  return ` ${which} synced ${how}, so clashes with them can't be seen. Everyone needs the committed .lanekeeper/sync.key and sync.hashedSymbols setting; the daemon picks up a change within a minute.`;
+}
+
+/** The team's hashing key (`.lanekeeper/sync.key`, committed): hex on its own line; null when there is none. */
+export function readSyncKey(repoRoot: string): string | null {
+  try {
+    return readFileSync(join(repoRoot, ".lanekeeper", "sync.key"), "utf8").trim() || null;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw err;
+  }
 }

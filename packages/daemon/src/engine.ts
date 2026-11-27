@@ -25,6 +25,7 @@ import {
   type Clash,
   DEFAULT_CONFIG,
   type Decision,
+  type Hasher,
   type LaneChangeSet,
   type LanekeeperConfig,
   LanekeeperConfigSchema,
@@ -39,6 +40,8 @@ import {
   type SyncedAgent,
   type SyncedLane,
   symbolNamed,
+  tokensIn,
+  unhashDeep,
 } from "@lanekeeper/protocol";
 import {
   claimTargetsOverlap,
@@ -283,6 +286,11 @@ export class Engine {
   /** merge-tree conflicts by snapshot pair: commits don't change, so neither does the answer. */
   private readonly mergeCache = new Map<string, string[]>();
   private arbiter: ClaimArbiter | null = null;
+  /** Hashed-metadata sync (`sync.hashedSymbols`): other machines' names arrive hashed with this team key. */
+  private hasher: Hasher | null = null;
+  private learned = new WeakSet<LaneChangeSet>();
+  /** Unhashed remote state by the object it came from and the dictionary size it was unhashed with. */
+  private plainCache = new WeakMap<object, { size: number; value: unknown; tokens: Set<string> }>();
   /** Called when local lanes or their sessions change (team sync publishes then). */
   onLocalChange: (() => void) | null = null;
   /** Called after usage is recorded (team sync uploads the daily totals). */
@@ -468,7 +476,7 @@ export class Engine {
   private laneInfos(): LaneInfo[] {
     return [
       ...[...this.lanes.values()].map((l) => ({ id: l.id, label: l.label, baseRef: l.baseRef })),
-      ...this.remote.lanes.map((l) => ({ id: l.id, label: l.label, baseRef: l.baseRef })),
+      ...this.plain(this.remote.lanes).map((l) => ({ id: l.id, label: l.label, baseRef: l.baseRef })),
     ];
   }
 
@@ -477,13 +485,85 @@ export class Engine {
     const remote = new Set(this.remote.lanes.map((l) => l.id));
     return [
       ...[...this.changeSets.values()].filter((cs) => this.lanes.has(cs.laneId)),
-      ...this.remote.changeSets.filter((cs) => remote.has(cs.laneId)),
+      ...this.plain(this.remote.changeSets).filter((cs) => remote.has(cs.laneId)),
     ];
   }
 
   /** Local claims plus other machines' claims from the room. */
   private allClaims(): Claim[] {
-    return [...this.store.listClaims(this.iso()), ...this.remote.claims];
+    const local = this.store.listClaims(this.iso());
+    // Hashed mode: this machine's claimed names, so other machines' edits and claims on them read back.
+    const h = this.hasher;
+    if (h)
+      for (const c of local) {
+        if (c.target.type === "symbol") h.symbolId(c.target.symbolId);
+        else h.glob(c.target.glob);
+      }
+    return [...local, ...this.plain(this.remote.claims)];
+  }
+
+  /** Turns hashed remote state back into names (hashed mode). */
+  setHashing(hasher: Hasher | null): void {
+    this.hasher = hasher;
+    this.learned = new WeakSet();
+    this.plainCache = new WeakMap();
+    this.generation++;
+  }
+
+  /** Adds every name in these local change sets to the hashing dictionary (hashed mode). */
+  private learn(sets: LaneChangeSet[]): void {
+    if (!this.hasher) return;
+    for (const cs of sets) {
+      if (this.learned.has(cs)) continue;
+      this.hasher.changeSet(cs);
+      this.learned.add(cs);
+    }
+  }
+
+  /** Hashed mode: learns what a projected edit adds to `current` (projectEdit keeps the other entries as they are). */
+  private learnEdit(projected: LaneChangeSet, current: LaneChangeSet): void {
+    if (!this.hasher || projected === current) return;
+    this.learn([current]);
+    const added = <T>(next: T[], old: T[]) => {
+      const kept = new Set(old);
+      return next.filter((x) => !kept.has(x));
+    };
+    this.hasher.changeSet({
+      ...projected,
+      files: added(projected.files, current.files),
+      symbolChanges: added(projected.symbolChanges, current.symbolChanges),
+      referencesAdded: added(projected.referencesAdded, current.referencesAdded),
+      special: added(projected.special, current.special),
+    });
+  }
+
+  /**
+   * Other machines' state as plain names where this machine knows them (hashed mode; otherwise as is). A clash
+   * always needs both sides to mention the same name, and every name in a local change set (a pending edit's
+   * included, via learnEdit()) is in the dictionary, so the remote side of any clash comes back readable. Names
+   * only another machine has stay hashed. The result is cached and only redone when a newly learned name occurs
+   * in the remote state; then clash ids may change, so the generation moves on and cached clashes are recomputed.
+   */
+  private plain<T extends object>(remote: T[]): T[] {
+    const h = this.hasher;
+    if (!h) return remote;
+    this.learn([...this.changeSets.values()]);
+    for (const l of this.lanes.values()) h.token(l.baseRef);
+    const size = h.dictionary.size;
+    // Per item (a lane, change set or claim), so a new name only redoes the items it occurs in.
+    return remote.map((item) => {
+      const hit = this.plainCache.get(item);
+      if (hit) {
+        if (hit.size === size || !h.added(hit.size).some((t) => hit.tokens.has(t))) {
+          hit.size = size;
+          return hit.value as T;
+        }
+        this.generation++;
+      }
+      const value = unhashDeep(item, h.dictionary);
+      this.plainCache.set(item, { size, value, tokens: tokensIn(item) });
+      return value;
+    });
   }
 
   /** Replaces what is known about other machines and recomputes clashes with it. */
@@ -675,7 +755,7 @@ export class Engine {
       claims: this.listClaims(),
       configError: this.configError,
       laneId: cwd ? (this.laneFor(cwd)?.id ?? null) : null,
-      remoteLanes: this.remote.lanes,
+      remoteLanes: this.plain(this.remote.lanes),
     };
   }
 
@@ -754,11 +834,13 @@ export class Engine {
         );
         return emptyChangeSet(lane.id, this.baseCommit);
       })();
-    const others = this.allChangeSets().filter((cs) => cs.laneId !== lane.id);
     const projected = await projectEdit(current, lane.worktreePath, ctx, {
       ...p.edit,
       file: isAbsolute(p.edit.file) ? canonicalPath(p.edit.file) : p.edit.file,
     });
+    // Hashed mode: the edit's names first, so other machines' side of a clash it would open is readable.
+    this.learnEdit(projected, current);
+    const others = this.allChangeSets().filter((cs) => cs.laneId !== lane.id);
     const involves = (c: Clash) => c.lanes.includes(lane.id) && c.state === "open";
     const inputs = { claims: this.allClaims(), previous: this.store.listClashes() };
     const cached = this.beforeCache.get(lane.id);
@@ -1132,6 +1214,11 @@ export class Engine {
       });
       return { ok: false, conflict: { claim, laneLabel } };
     };
+    // Hashed mode: learn the target's names, so other machines' claims on them come back readable.
+    if (this.hasher) {
+      if (p.target.type === "symbol") this.hasher.symbolId(p.target.symbolId);
+      else this.hasher.glob(p.target.glob);
+    }
     const conflict = this.allClaims().find(
       (c) => c.laneId !== lane.id && c.mode === "exclusive" && claimTargetsOverlap(c.target, p.target),
     );
