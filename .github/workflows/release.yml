@@ -5,13 +5,12 @@
 # RELEASE_ENABLED is "true") this workflow publishes it: npm with provenance, signed binaries and SBOMs on a GitHub
 # Release, the multi-arch self-host image on GHCR, the Homebrew formula and the Action repository.
 #
-# Run it by hand (Actions → Release → Run workflow) for a dry run: every artifact is built and each binary is
-# smoke-tested on its own platform; nothing is published.
+# Dry runs build every artifact and smoke-test each binary on its own platform; nothing is published. One runs on
+# every other branch's push that changes the release pipeline, and by hand (Actions → Release → Run workflow).
 name: Release
 
 on:
   push:
-    branches: [master]
   workflow_dispatch:
     inputs:
       dry-run:
@@ -50,7 +49,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Version pull request
         id: changesets
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
         uses: changesets/action@v2.1.2
         with:
           commit-message: Version packages
@@ -60,12 +59,20 @@ jobs:
         env:
           DISPATCH: ${{ github.event_name == 'workflow_dispatch' }}
           DRY_RUN: ${{ inputs.dry-run }}
+          ON_MASTER: ${{ github.ref == 'refs/heads/master' }}
           HAS_CHANGESETS: ${{ steps.changesets.outputs.has-changesets }}
           RELEASE_ENABLED: ${{ vars.RELEASE_ENABLED }}
         run: |
           version="$(node -p "require('./packages/cli/package.json').version")"
+          # What a branch changes compared with master, for the rehearsal below.
+          pipeline_changed() {
+            git diff --name-only origin/master...HEAD | grep -qE \
+              '^(scripts/release/|\.github/workflows/release\.yml|apps/server/Dockerfile|apps/web/public/install|packages/cli/(package\.json|scripts/|tsup)|packages/analysis/src/parse/lang/registry\.ts|packages/daemon/src/client\.ts)'
+          }
           if [ "$DISPATCH" = true ] && [ "$DRY_RUN" = true ]; then
             mode=dry-run
+          elif [ "$ON_MASTER" != true ]; then
+            if [ "$DISPATCH" != true ] && pipeline_changed; then mode=dry-run; else mode=none; fi
           elif [ "$RELEASE_ENABLED" = true ] && [ "$HAS_CHANGESETS" != true ] \
             && ! git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
             mode=publish
