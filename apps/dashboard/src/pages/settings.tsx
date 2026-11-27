@@ -69,8 +69,57 @@ export function SettingsPage({ org }: { org: Org }) {
       <Members org={org} manage={manage} />
       <Tokens org={org} />
       <SsoSettings org={org} manage={manage} />
+      {manage ? <ScimSettings org={org} /> : null}
       <SlackSettings org={org} manage={manage} />
       <BillingSettings org={org} manage={manage} />
+    </>
+  );
+}
+
+/** Owners change anyone's role; admins move people between member and admin (never owners). */
+const canChangeRole = (mine: Org["role"], theirs: string) =>
+  mine === "owner" || (mine === "admin" && theirs !== "owner");
+
+function RoleSelect({
+  org,
+  member,
+  ownerChoice,
+  onChange,
+}: {
+  org: Org;
+  member: { id: string; login: string; role: string };
+  ownerChoice: boolean;
+  onChange: () => void;
+}) {
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <>
+      <select
+        aria-label={`Role for ${member.login}`}
+        value={member.role}
+        onChange={async (e) => {
+          setError(null);
+          try {
+            await api(Ok, `/orgs/${org.slug}/members/${member.id}`, {
+              method: "PATCH",
+              body: { role: e.target.value },
+            });
+            onChange();
+          } catch (err) {
+            setError(errorText(err));
+          }
+        }}
+      >
+        {ownerChoice ? <option value="owner">owner</option> : null}
+        <option value="admin">admin</option>
+        <option value="member">member</option>
+      </select>
+      {error ? (
+        <span className="form-error" role="alert">
+          {" "}
+          {error}
+        </span>
+      ) : null}
     </>
   );
 }
@@ -112,7 +161,18 @@ function Members({ org, manage }: { org: Org; manage: boolean }) {
                 {list.map((m) => (
                   <tr key={m.id}>
                     <td>{m.login}</td>
-                    <td>{m.role}</td>
+                    <td>
+                      {canChangeRole(org.role, m.role) && m.id !== me.user.id ? (
+                        <RoleSelect
+                          org={org}
+                          member={m}
+                          ownerChoice={org.role === "owner"}
+                          onChange={members.reload}
+                        />
+                      ) : (
+                        m.role
+                      )}
+                    </td>
                     <td style={{ textAlign: "right" }}>
                       {manage || m.id === me.user.id ? (
                         <Action
@@ -345,6 +405,88 @@ function Tokens({ org }: { org: Org }) {
           <code className="secret">{created}</code>
         </div>
       ) : null}
+    </section>
+  );
+}
+
+const ScimStatus = z.object({
+  enabled: z.boolean(),
+  baseUrl: z.string(),
+  createdAt: z.string().nullable(),
+  lastUsedAt: z.string().nullable(),
+});
+
+/** SCIM directory sync: the base URL and a token for the IdP's provisioning settings (owners and admins). */
+function ScimSettings({ org }: { org: Org }) {
+  const status = useResource(() => api(ScimStatus, `/orgs/${org.slug}/scim`), [org.slug]);
+  const [token, setToken] = useState<string | null>(null);
+  return (
+    <section className="section" aria-labelledby="scim-h">
+      <h2 id="scim-h">Directory sync (SCIM)</h2>
+      <p>
+        Let your identity provider (Okta, Entra ID, …) add people to {org.name} and remove them when they
+        leave. People it deactivates lose access here and can't sign in with single sign-on.
+      </p>
+      <Load resource={status} skeleton={<SkeletonRows rows={1} cols={2} />}>
+        {(s) => (
+          <>
+            <dl className="facts">
+              <dt>Base URL</dt>
+              <dd>
+                <code>{s.baseUrl}</code>
+              </dd>
+              <dt>Status</dt>
+              <dd>
+                {s.enabled ? (
+                  <>
+                    On since <Ago at={s.createdAt ?? ""} />
+                    {s.lastUsedAt ? (
+                      <>
+                        ; last used <Ago at={s.lastUsedAt} />
+                      </>
+                    ) : (
+                      "; not used yet"
+                    )}
+                  </>
+                ) : (
+                  "Off"
+                )}
+              </dd>
+            </dl>
+            <p className="form-row">
+              <Action
+                label={s.enabled ? "Replace the token" : "Turn on and create a token"}
+                confirm={s.enabled ? "Replace the SCIM token? The old one stops working at once." : undefined}
+                run={async () => {
+                  const r = await api(z.object({ token: z.string() }), `/orgs/${org.slug}/scim/token`, {
+                    method: "POST",
+                  });
+                  setToken(r.token);
+                  status.reload();
+                }}
+              />
+              {s.enabled ? (
+                <Action
+                  label="Turn off"
+                  className="btn btn-small btn-danger"
+                  confirm="Turn off directory sync? Your identity provider's requests start failing; nobody loses access."
+                  run={async () => {
+                    await api(Ok, `/orgs/${org.slug}/scim`, { method: "DELETE" });
+                    setToken(null);
+                    status.reload();
+                  }}
+                />
+              ) : null}
+            </p>
+            {token ? (
+              <div style={{ display: "grid", gap: 8 }} role="status">
+                <p>Paste this into your identity provider as the bearer token. It isn't shown again.</p>
+                <code className="secret">{token}</code>
+              </div>
+            ) : null}
+          </>
+        )}
+      </Load>
     </section>
   );
 }

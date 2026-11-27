@@ -40,6 +40,7 @@ import { decryptSecret, encryptSecret, newSecret, safeEqual, signState, verifySt
 import { d1 } from "./db.ts";
 import { inBackground, reportError } from "./errors.ts";
 import { clientKey, rateLimit, tokenBucket } from "./ratelimit.ts";
+import { createScimToken, scim, scimUserByEmail } from "./scim.ts";
 import { ciBreakMessage, notify, parseSettings, SLACK_SCOPES, slackApi } from "./slack.ts";
 import { DOMAIN_RE, discover, emailAllowed, exchangeCode, pkce, SsoError, verifyIdToken } from "./sso.ts";
 import {
@@ -819,6 +820,43 @@ app.post(
   },
 );
 
+// ---- SCIM directory sync (PLAN.md §26; ADR 0018): the SCIM API itself is scim.ts
+
+app.route("/scim/v2", scim);
+
+app.get("/orgs/:org/scim", requireAuth("read"), async (c) => {
+  const m = await memberOrg(c);
+  if (!m || !canManage(m.role)) return apiError(c, 403, "forbidden", "Only owners and admins manage SCIM.");
+  const row = await d1(c.env.DB).first<{ created_at: string; last_used_at: string | null }>(
+    "SELECT created_at, last_used_at FROM scim_tokens WHERE org_id = ?",
+    m.org.id,
+  );
+  return c.json({
+    enabled: Boolean(row),
+    baseUrl: `${c.env.API_URL}/v1/scim/v2`,
+    createdAt: row?.created_at ?? null,
+    lastUsedAt: row?.last_used_at ?? null,
+  });
+});
+
+app.post("/orgs/:org/scim/token", requireAuth("admin"), requireUnscoped, async (c) => {
+  const m = await memberOrg(c);
+  if (!m || !canManage(m.role)) return apiError(c, 403, "forbidden", "Only owners and admins manage SCIM.");
+  const db = d1(c.env.DB);
+  const token = await createScimToken(db, m.org.id, principal(c).userId);
+  await appendAudit(db, m.org.id, "scim.enable", principal(c).userId);
+  return c.json({ token, baseUrl: `${c.env.API_URL}/v1/scim/v2` }, 201);
+});
+
+app.delete("/orgs/:org/scim", requireAuth("admin"), requireUnscoped, async (c) => {
+  const m = await memberOrg(c);
+  if (!m || !canManage(m.role)) return apiError(c, 403, "forbidden", "Only owners and admins manage SCIM.");
+  const db = d1(c.env.DB);
+  await db.run("DELETE FROM scim_tokens WHERE org_id = ?", m.org.id);
+  await appendAudit(db, m.org.id, "scim.disable", principal(c).userId);
+  return c.json({ ok: true });
+});
+
 // ---- audit log (PLAN.md §24): owners and admins read, verify and export it
 
 app.get(
@@ -1531,7 +1569,11 @@ app.get(
           "sso_domain",
           "Your account's email address isn't one this organization accepts. Ask an owner.",
         );
-      const user = await ssoUser(db, orgId, conn.issuer, claims);
+      // Someone the org's directory provisioned (SCIM) signs in as that user; one it deactivated can't sign in.
+      const provisioned = claims.email ? await scimUserByEmail(db, orgId, claims.email) : null;
+      if (provisioned && !provisioned.active)
+        return apiError(c, 403, "forbidden", "Your organization's directory has deactivated your account.");
+      const user = await ssoUser(db, orgId, conn.issuer, claims, provisioned?.userId);
       // A returning identity whose membership an admin removed stays out, even though the IdP still knows them.
       if (!(await roleIn(db, orgId, user.id)))
         return apiError(c, 403, "forbidden", "Your access to this organization was removed. Ask an owner.");

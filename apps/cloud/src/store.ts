@@ -776,6 +776,8 @@ export async function ssoUser(
   orgId: string,
   issuer: string,
   claims: { sub: string; email?: string | undefined; name?: string | undefined },
+  /** A user already provisioned for this person (SCIM), to attach this identity to instead of a new user. */
+  linkTo?: string,
 ): Promise<User> {
   const find = () =>
     db.first<User>(
@@ -798,6 +800,20 @@ export async function ssoUser(
       known.id,
     );
     return { ...known, login, name: claims.name ?? null, email: claims.email ?? null };
+  }
+  if (linkTo) {
+    const provisioned = await db.first<User>("SELECT * FROM users WHERE id = ?", linkTo);
+    if (provisioned) {
+      await db.run(
+        "INSERT OR IGNORE INTO sso_identities (org_id, issuer, subject, user_id, created_at) VALUES (?, ?, ?, ?, ?)",
+        orgId,
+        issuer,
+        claims.sub,
+        linkTo,
+        iso(),
+      );
+      return (await find()) ?? provisioned;
+    }
   }
   const random = crypto.getRandomValues(new Uint32Array(2));
   const user: User = {

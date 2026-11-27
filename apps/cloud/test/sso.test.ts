@@ -432,6 +432,41 @@ describe("SSO (OpenID Connect)", () => {
     expect((await withToken(await cli(sso))).status).toBe(200);
   });
 
+  it("signs a person the directory provisioned (SCIM) in as that user, and keeps a deprovisioned one out", async () => {
+    const scimToken = (
+      (await (await owner.call("POST", "/v1/orgs/acme/scim/token")).json()) as { token: string }
+    ).token;
+    const scimCall = (method: string, path: string, body: unknown) =>
+      fetch(`${cloud.url}/v1/scim/v2${path}`, {
+        method,
+        headers: { Authorization: `Bearer ${scimToken}`, "Content-Type": "application/scim+json" },
+        body: JSON.stringify(body),
+      });
+    const provisioned = (await (
+      await scimCall("POST", "/Users", {
+        userName: "Sam@Acme.example",
+        name: { givenName: "Sam" },
+        active: true,
+      })
+    ).json()) as { id: string };
+    const membersBefore = (await (await owner.call("GET", "/v1/orgs/acme/members")).json()) as {
+      members: { id: string; login: string }[];
+    };
+    const samId = membersBefore.members.find((m) => m.login === "sam@acme.example")!.id;
+    // The first SSO sign-in reaches the provisioned user, not a new one.
+    const first = await ssoSession({ sub: "u-sam", email: "sam@acme.example" });
+    expect(first.me.user.id).toBe(samId);
+    // Deprovisioned in the directory: no SSO sign-in, even though the IdP still signs them in.
+    await scimCall("PATCH", `/Users/${provisioned.id}`, {
+      schemas: ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+      Operations: [{ op: "replace", value: { active: false } }],
+    });
+    const after = await ssoSignIn({ sub: "u-sam", email: "sam@acme.example" });
+    expect(after.callback.status).toBe(403);
+    expect(await after.callback.text()).toMatch(/directory has deactivated/);
+    await owner.call("DELETE", "/v1/orgs/acme/scim");
+  });
+
   it("keeps a removed member out even though the IdP still signs them in", async () => {
     const first = await ssoSession({ sub: "u-400", email: "rae@acme.example" });
     expect((await owner.call("DELETE", `/v1/orgs/acme/members/${first.me.user.id}`)).status).toBe(200);

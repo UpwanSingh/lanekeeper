@@ -1273,3 +1273,21 @@ dialog h2 {
 .decisions .decision-warn {
   border-left-color: var(--signal-amber);
 }
+
+/* A short list of labelled facts (SCIM base URL and status). */
+.facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+  margin: 0 0 16px;
+  max-width: var(--measure);
+}
+
+.facts dt {
+  font-weight: 600;
+}
+
+.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}

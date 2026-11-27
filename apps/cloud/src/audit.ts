@@ -31,7 +31,13 @@ export type AuditType =
   | "clash.resolve"
   | "audit.retention"
   | "policy.update"
-  | "policy.remove";
+  | "policy.remove"
+  | "scim.enable"
+  | "scim.disable"
+  | "scim.provision"
+  | "scim.activate"
+  | "scim.deactivate"
+  | "scim.delete";
 
 export interface AuditEvent {
   seq: number;
