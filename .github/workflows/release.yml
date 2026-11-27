@@ -140,7 +140,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/site"
           cp dist-release/bin/* dist-release/SHA256SUMS "$RUNNER_TEMP/site/"
           python3 -m http.server 8765 -d "$RUNNER_TEMP/site" >/dev/null 2>&1 &
-          sleep 2
+          for _ in $(seq 60); do curl -fs -o /dev/null http://127.0.0.1:8765/SHA256SUMS && break; sleep 1; done
           LANEKEEPER_DOWNLOAD_URL=http://127.0.0.1:8765 LANEKEEPER_INSTALL_DIR="$RUNNER_TEMP/bin" sh apps/web/public/install
           "$RUNNER_TEMP/bin/lk" --version
 

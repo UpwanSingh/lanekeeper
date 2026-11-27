@@ -205,9 +205,8 @@ describe("socket location", () => {
     const deep = join(base, "d".repeat(90));
     mkdirSync(deep, { recursive: true });
     // Short directories for the sockets themselves (a deep one would hit the same length limit).
-    const [daemonTmp, callerTmp] = [mkdtempSync("/tmp/lk-a-"), mkdtempSync("/tmp/lk-b-")].map((d) =>
-      realpathSync(d),
-    );
+    const daemonTmp = realpathSync(mkdtempSync("/tmp/lk-a-"));
+    const callerTmp = realpathSync(mkdtempSync("/tmp/lk-b-"));
     try {
       delete process.env.XDG_RUNTIME_DIR;
       process.env.TMPDIR = deep;
