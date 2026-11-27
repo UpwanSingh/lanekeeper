@@ -240,3 +240,22 @@ export type Sso = z.infer<typeof Sso>;
 export const SSO_START_URL = `${API_URL}/v1/auth/sso/start`;
 
 export const Ok = z.looseObject({ ok: z.literal(true) });
+
+export const AuditEvent = z.object({
+  seq: z.number(),
+  at: z.string(),
+  type: z.string(),
+  actor: z.string(),
+  data: z.record(z.string(), z.unknown()),
+  hash: z.string(),
+});
+export type AuditEvent = z.infer<typeof AuditEvent>;
+export const AuditList = z.object({ events: z.array(AuditEvent), retentionDays: z.number() });
+export const AuditVerdict = z.object({
+  ok: z.boolean(),
+  count: z.number(),
+  anchorSeq: z.number(),
+  lastSeq: z.number(),
+  brokenAt: z.number().optional(),
+  reason: z.string().optional(),
+});

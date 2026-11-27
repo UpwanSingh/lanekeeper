@@ -35,6 +35,8 @@ export interface AppEnv {
   DB: Database;
   /** Per-repository room namespace (Durable Object in the cloud; stub in the self-hosted server). */
   ROOM: RoomNamespace;
+  /** Daily audit log archives: an R2 bucket on Cloudflare, a directory on the self-host; optional. */
+  AUDIT_ARCHIVE?: { put(key: string, value: string): Promise<unknown> };
   /**
    * The caller's IP, set per request by the self-hosted server from its socket or trusted proxy. Never configure
    * it on Cloudflare (there the trusted source is `cf-connecting-ip`).

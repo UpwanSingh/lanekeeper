@@ -119,3 +119,20 @@ Versions touched: zod 4.6.7 (pulled into `@lanekeeper/rules` for the policy sche
   both. Tested in workerd (`apps/cloud/test/usage.test.ts`), through the self-host with a real sync client, and in
   the dashboard flow (axe in both themes).
 
+## Update (M14): the organization's audit log
+
+- `apps/cloud/src/audit.ts`, migration 0006: a chain per org in D1 (`audit_events`: seq, at, type, actor, data,
+  prev_hash, hash = sha256(prev_hash + canonical_json({seq, at, type, actor, data})), with the same pure-TS SHA-256
+  and canonical JSON as the local log). Appends race safely: two writers that pick the same seq collide on the
+  primary key and the loser retries on the new head. Recording never fails the action (logged instead).
+- Recorded: member invite/join/remove, org-scoped token create/revoke, repo link (first time only), Slack
+  connect/update/disconnect, SSO update/remove (no secret), budgets, Paddle billing changes, CI verdicts, audit
+  retention, and the room's clash open/ack/resolve (only clashes the room newly opened, not re-sent ones).
+- Owners and admins: `GET /v1/orgs/:org/audit` (`after`, `limit`, `type`), `/audit/verify` (walks from the anchor;
+  reports the first missing, unlinked or edited event), `/audit/export?format=jsonl|csv` (SIEM field names).
+  Owners: `PUT /audit/settings {retentionDays: 30..3650}`; default 90 days, 365 on Enterprise.
+- Daily (Worker cron; the self-host's timer): each finished day goes to `AUDIT_ARCHIVE` as
+  `audit/<org>/<day>.jsonl` (R2; on the self-host a directory beside the database), then events past retention are
+  deleted and `audit_state` keeps the last deleted event's seq and hash as the anchor, so the rest still verifies.
+- Dashboard: the Audit log page (events, the verification line, export, retention).
+

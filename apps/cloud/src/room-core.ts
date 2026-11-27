@@ -12,6 +12,7 @@ import {
 } from "@lanekeeper/protocol";
 import { Room, type RoomOutput, type RoomSnapshot } from "@lanekeeper/room";
 import { rulesConfigFrom } from "@lanekeeper/rules";
+import { auditFromEnv } from "./audit.ts";
 import type { AppEnv } from "./auth.ts";
 import { effectivePlan, planAllows } from "./billing/state.ts";
 import { d1 } from "./db.ts";
@@ -278,6 +279,7 @@ export class RoomCore {
     if (msg.type === "lane_update") msg.lane.owner = { login: att.login };
     const now = new Date().toISOString();
     const machineId = msg.type === "hello" ? msg.machineId : (att.machineId ?? "");
+    const known = this.clashIds();
     const out = this.room.apply(msg, { machineId, userId: att.userId, now, config: RULES });
     try {
       this.persist(out, { machineId, messageId: msg.id });
@@ -296,16 +298,22 @@ export class RoomCore {
       att.machineId = msg.machineId;
       ws.attach(att);
     }
-    await this.deliver(out, ws, now);
+    await this.deliver(out, ws, now, known);
     if (msg.type === "hello") await markActiveDev(d1(this.host.env.DB), att.orgId, att.userId, now);
+    if (msg.type === "clash_ack" && !out.reply.some((m) => m.type === "error"))
+      await auditFromEnv(this.host.env, att.orgId, "clash.ack", att.userId, {
+        repoId: att.repoId,
+        clashId: msg.clashId,
+      });
   }
 
   /** Expires claims and lanes on schedule. */
   async alarm(): Promise<void> {
     const now = new Date().toISOString();
+    const known = this.clashIds();
     const out = this.room.tick(now, RULES);
     this.persist(out);
-    await this.deliver(out, null, now, true);
+    await this.deliver(out, null, now, known, true);
   }
 
   /** Live counts for the dashboard's org overview. */
@@ -318,6 +326,10 @@ export class RoomCore {
       openHigh: open.filter((c) => c.severity === "high").length,
       openWarn: open.filter((c) => c.severity === "warn").length,
     };
+  }
+
+  private clashIds(): Set<string> {
+    return new Set(this.room.state().clashes.map((c) => c.id));
   }
 
   private meta(key: "repo" | "org" | "org_slug" | "repo_name"): string | null {
@@ -346,6 +358,7 @@ export class RoomCore {
     out: RoomOutput,
     sender: RoomSocket | null,
     now: string,
+    known: Set<string>,
     reschedule = false,
   ): Promise<void> {
     for (const m of out.reply) sender?.send(JSON.stringify(m));
@@ -367,7 +380,20 @@ export class RoomCore {
       resolved.push(...(m.delta.resolvedClashes ?? []));
     }
     const repoId = this.meta("repo");
+    const orgId = this.meta("org");
     const next = this.room.nextAlarm();
+    // The audit log records clashes the room opened (not ones it re-sent) and those it resolved.
+    if (orgId && repoId) {
+      for (const clash of opened.filter((c) => !known.has(c.id)))
+        await auditFromEnv(this.host.env, orgId, "clash.open", "system", {
+          repoId,
+          clashId: clash.id,
+          rule: clash.rule,
+          severity: clash.severity,
+        });
+      for (const clashId of resolved)
+        await auditFromEnv(this.host.env, orgId, "clash.resolve", "system", { repoId, clashId });
+    }
     await Promise.all([
       repoId && (opened.length || resolved.length)
         ? recordClashes(d1(this.host.env.DB), repoId, opened, resolved, now)

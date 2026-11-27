@@ -1237,3 +1237,20 @@ dialog h2 {
 .budgets li > p {
   margin: 8px 0 0;
 }
+
+/* Audit log: whether the chain verifies, as a marked line rather than a banner. */
+.verdict-line {
+  margin: 0 0 24px;
+  padding: 8px 12px;
+  border-left: 4px solid var(--border);
+  max-width: var(--measure);
+}
+
+.verdict-ok {
+  border-left-color: var(--signal-green);
+}
+
+.verdict-broken {
+  border-left-color: var(--signal-red);
+  font-weight: 600;
+}

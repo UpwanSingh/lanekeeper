@@ -1,7 +1,7 @@
 ---
 title: Audit log
 description: A tamper-evident record of what agents did, checked and were told.
-availability: Local log in the CLI today; the team-wide log is planned
+availability: Local log in the CLI; the organization log on the Team plan
 ---
 
 Every Lanekeeper daemon keeps an append-only log of what happened in the repository on that machine. Each event
@@ -28,7 +28,23 @@ lk audit export --after 1200          # only events after sequence number 1200
 
 The log lives in the repository's Git directory (`.git/lanekeeper/`), next to the rest of the daemon's state.
 
-## Not yet
+## The organization's log
 
-A team-wide log in the cloud (chained per organization, exported daily), retention settings, and a verification
-badge in the dashboard.
+The team service keeps a second chain per organization, built the same way. It records:
+
+- members invited, joining and removed;
+- API tokens created and revoked (tokens scoped to the organization);
+- repositories linked;
+- changes to Slack, single sign-on (never the client secret), budgets, billing and audit retention;
+- pull-request verdicts from the GitHub Action;
+- clashes the team's room opened, acknowledged and resolved.
+
+Owners and admins see it on the dashboard's **Audit log** page, with whether the chain still verifies, and export
+it as JSONL or CSV with field names SIEMs map without setup (`sequence`, `timestamp`, `event_type`, `actor_id`,
+`details`, `prev_hash`, `hash`). The API has the same: `GET /v1/orgs/<org>/audit`, `/audit/verify` and
+`/audit/export?format=jsonl|csv`.
+
+Events are kept for 90 days (365 on Enterprise); an owner can choose 30 to 3,650 days. Once a day, each finished day
+is archived as one JSONL file (an R2 bucket on the hosted service, `audit/` beside the database on a self-hosted
+server), then events past the retention period are removed. The chain then starts from the last removed event's
+hash, so what remains still verifies, and the archived files continue it backwards.

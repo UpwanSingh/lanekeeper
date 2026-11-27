@@ -329,6 +329,17 @@ describe("dashboard", () => {
     await page.getByText("$21.50 of $25.00").waitFor();
     await audit("usage");
 
+    // Audit log: what this flow did is recorded, the chain verifies, retention shows.
+    await page.getByRole("link", { name: "Audit log" }).click();
+    await page.getByText(/The log is intact: \d+ events verified/).waitFor();
+    await page.getByRole("cell", { name: /Changed a budget/ }).waitFor();
+    await page
+      .getByRole("cell", { name: /Clash opened/ })
+      .first()
+      .waitFor();
+    await page.getByRole("heading", { name: "Retention" }).waitFor();
+    await audit("audit");
+
     // Keyboard: "?" lists shortcuts, "g r" goes to repositories.
     await page.keyboard.press("?");
     await page.getByRole("dialog", { name: "Keyboard shortcuts" }).waitFor();

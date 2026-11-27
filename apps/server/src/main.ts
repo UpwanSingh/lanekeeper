@@ -1,10 +1,14 @@
 // The self-hosted Lanekeeper API (PLAN.md §27). Runs the same Hono routes as the Cloudflare host against a
 // node:sqlite-backed `Db`, and team sync on the same room core as the cloud's Durable Object (room.ts).
+
+import { mkdir, writeFile } from "node:fs/promises";
 import type { IncomingMessage, Server } from "node:http";
 import { dirname, join } from "node:path";
 import { serve } from "@hono/node-server";
 import { app } from "@lanekeeper/cloud/app";
+import { auditDaily } from "@lanekeeper/cloud/audit";
 import type { AppEnv } from "@lanekeeper/cloud/auth";
+import { d1 } from "@lanekeeper/cloud/db";
 import { syncSeats } from "@lanekeeper/cloud/seats";
 import { openServerDb } from "./db.ts";
 import { NodeRooms } from "./room.ts";
@@ -43,7 +47,7 @@ export interface ServerOptions {
    * Without it the socket address is used, and `x-forwarded-for` from the request is ignored (clients forge it).
    */
   trustProxy?: boolean;
-  /** How often to run the daily seat sync (milliseconds); default 24h. 0 disables the timer (for tests). */
+  /** How often to run the daily jobs (seat sync, audit archive and retention), in ms; default 24h. 0 disables them. */
   seatSyncIntervalMs?: number;
   /** One JSON line per request on stdout (method, path, status, duration; never the query string). */
   logRequests?: boolean;
@@ -53,6 +57,19 @@ export interface RunningServer {
   url: string;
   env: AppEnv;
   close(): Promise<void>;
+}
+
+/** Audit archives as files: `<dir>/audit/<org>/<day>.jsonl`, written whole (the key names stay inside `dir`). */
+export function fileArchive(dir: string): { put(key: string, value: string): Promise<void> } {
+  return {
+    async put(key, value) {
+      if (!/^audit\/[A-Za-z0-9]+\/\d{4}-\d{2}-\d{2}\.jsonl$/.test(key))
+        throw new Error(`unexpected archive key ${key}`);
+      const file = join(dir, key.slice("audit/".length));
+      await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+      await writeFile(file, value, { mode: 0o600 });
+    },
+  };
 }
 
 /** The caller's IP as this host can vouch for it: the proxy's last `x-forwarded-for` entry, or the socket. */
@@ -90,11 +107,17 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     ROOM: rooms.namespace(),
   };
   rooms.bind(env);
+  // Audit archives go to `audit/` beside the database (none for an in-memory database).
+  const archiveDir = opts.databasePath === ":memory:" ? null : join(dirname(opts.databasePath), "audit");
+  if (archiveDir) env.AUDIT_ARCHIVE = fileArchive(archiveDir);
 
   const seatTimer = opts.seatSyncIntervalMs ?? 24 * 60 * 60 * 1000;
   let timer: ReturnType<typeof setInterval> | null = null;
-  if (seatTimer > 0 && env.PADDLE_API_KEY)
-    timer = setInterval(() => void syncSeats(env).catch((err) => console.error("seat sync", err)), seatTimer);
+  if (seatTimer > 0)
+    timer = setInterval(() => {
+      if (env.PADDLE_API_KEY) void syncSeats(env).catch((err) => console.error("seat sync", err));
+      void auditDaily(d1(db), env.AUDIT_ARCHIVE).catch((err) => console.error("audit daily", err));
+    }, seatTimer);
 
   const trustProxy = opts.trustProxy ?? false;
   const server = serve({

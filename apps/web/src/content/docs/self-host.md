@@ -20,8 +20,8 @@ SECRETS_KEY="$(openssl rand -base64 32)" \
 docker compose up -d
 ```
 
-Data lives in SQLite on the `lanekeeper-data` volume (the API's database, and one file per repository's room
-under `rooms/`), and schema changes apply on start. The image runs as an
+Data lives on the `lanekeeper-data` volume: the API's SQLite database, one file per repository's room under
+`rooms/`, and the daily audit log archives under `audit/`. Schema changes apply on start. The image runs as an
 unprivileged user and has a health check (`/v1/health`).
 
 | Variable | Meaning |

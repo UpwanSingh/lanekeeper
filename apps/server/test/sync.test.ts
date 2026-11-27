@@ -262,4 +262,41 @@ describe("team sync through the self-hosted server", () => {
     expect(again.total.costUsd).toBe(6);
     expect(again.rows.map((r) => r.key)).toEqual(["other"]);
   });
+
+  it("audits the room's clashes, archives finished days, and keeps the chain verifiable after retention", async () => {
+    const { appendAudit, auditDaily } = await import("@lanekeeper/cloud/audit");
+    const { d1 } = await import("@lanekeeper/cloud/db");
+    const { fileArchive } = await import("../src/main.ts");
+    const { readdirSync, readFileSync } = await import("node:fs");
+    const audit = async () =>
+      (await (await call("GET", "/v1/orgs/acme/audit?limit=1000")).json()) as {
+        events: { seq: number; type: string; data: Record<string, unknown> }[];
+      };
+    // The first test's machines opened (and the room recorded) the R2 clash.
+    const before = await audit();
+    expect(before.events.some((e) => e.type === "clash.open" && e.data.rule === "R2")).toBe(true);
+    const verify = async () => (await call("GET", "/v1/orgs/acme/audit/verify")).json();
+    expect(await verify()).toMatchObject({ ok: true, count: before.events.length });
+
+    // A year on: every finished day is archived as JSONL, and events past the 90-day retention are removed. The
+    // chain now starts at an anchor (the last removed event), so what remains still verifies.
+    const archiveDir = join(dataDir, "audit-test");
+    const later = new Date(Date.now() + 366 * 86_400_000);
+    await auditDaily(d1(server.env.DB), fileArchive(archiveDir), later);
+    const orgDir = readdirSync(archiveDir)[0]!;
+    const days = readdirSync(join(archiveDir, orgDir));
+    expect(days.length).toBeGreaterThanOrEqual(1);
+    const archived = days.flatMap((d) =>
+      readFileSync(join(archiveDir, orgDir, d), "utf8")
+        .trim()
+        .split("\n"),
+    );
+    expect(archived).toHaveLength(before.events.length);
+    expect((await audit()).events).toEqual([]);
+    const lastSeq = before.events.at(-1)!.seq;
+    expect(await verify()).toEqual({ ok: true, count: 0, anchorSeq: lastSeq, lastSeq });
+    const orgId = (orgDir as string) ?? "";
+    await appendAudit(d1(server.env.DB), orgId, "budget.update", "system", { monthlyUsd: 5 });
+    expect(await verify()).toEqual({ ok: true, count: 1, anchorSeq: lastSeq, lastSeq: lastSeq + 1 });
+  });
 });

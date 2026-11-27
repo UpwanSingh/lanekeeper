@@ -3,6 +3,7 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { ApiError, api, Me, type Me as MeT, Ok, ReposList, setCsrf } from "./api.ts";
 import { useResource } from "./data.ts";
+import { AuditPage } from "./pages/audit.tsx";
 import { DevicePage } from "./pages/device.tsx";
 import { InvitePage } from "./pages/invite.tsx";
 import { InDevelopment } from "./pages/later.tsx";
@@ -118,12 +119,11 @@ function Routes() {
             ? [<SettingsPage key="settings" org={org} />, "Settings"]
             : rest === "/usage"
               ? [<UsagePage key="usage" org={org} />, "Usage and cost"]
-              : rest === "/policies" || rest === "/audit"
-                ? [
-                    <InDevelopment key="later" what={rest.slice(1) as "policies" | "audit"} />,
-                    "In development",
-                  ]
-                : [<p key="none">This page doesn't exist.</p>, "Not found"];
+              : rest === "/audit"
+                ? [<AuditPage key="audit" org={org} />, "Audit log"]
+                : rest === "/policies"
+                  ? [<InDevelopment key="later" what="policies" />, "In development"]
+                  : [<p key="none">This page doesn't exist.</p>, "Not found"];
 
   return (
     <Shell orgSlug={org.slug} title={title}>
@@ -266,6 +266,9 @@ function Shell({ orgSlug, title, children }: { orgSlug: string; title: string; c
               <A to={`/${orgSlug}/usage`}>Usage and cost</A>
             </li>
             <li>
+              <A to={`/${orgSlug}/audit`}>Audit log</A>
+            </li>
+            <li>
               <A to={`/${orgSlug}/settings`}>Settings</A>
             </li>
           </ul>
@@ -276,11 +279,6 @@ function Shell({ orgSlug, title, children }: { orgSlug: string; title: string; c
             <li>
               <A to={`/${orgSlug}/policies`} className="later">
                 Policies
-              </A>
-            </li>
-            <li>
-              <A to={`/${orgSlug}/audit`} className="later">
-                Audit log
               </A>
             </li>
           </ul>

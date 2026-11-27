@@ -6,7 +6,12 @@ import { createTestHarness, unstable_splitSqlQuery } from "wrangler";
 
 /** The bindings tests use (the Worker's own types are for the Workers runtime). */
 interface TestEnv {
-  DB: { prepare(sql: string): { run(): Promise<unknown> } };
+  DB: {
+    prepare(sql: string): {
+      run(): Promise<unknown>;
+      bind(...params: unknown[]): { run(): Promise<unknown> };
+    };
+  };
 }
 
 const root = `${join(import.meta.dirname, "..")}/`;

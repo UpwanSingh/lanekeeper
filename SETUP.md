@@ -52,12 +52,16 @@ The sections below are filled in as each milestone lands (cloud, billing, SSO, r
 1. Cloudflare account on the **Workers Paid** plan (Durable Objects with SQLite storage and D1 in production).
 2. Create the D1 databases and put their ids in `apps/cloud/wrangler.jsonc` (`env.staging` and `env.production`):
    `pnpm --filter @lanekeeper/cloud exec wrangler d1 create lanekeeper-staging` (and `lanekeeper-production`).
-3. Apply the schema: `pnpm --filter @lanekeeper/cloud exec wrangler d1 migrations apply lanekeeper-production --remote --env production`.
-4. GitHub OAuth app (github.com/settings/developers): callback URL `https://api.lanekeeper.dev/v1/auth/github/callback`.
+3. Create the audit archive buckets the Worker writes daily JSONL to:
+   `pnpm --filter @lanekeeper/cloud exec wrangler r2 bucket create lanekeeper-audit-staging` (and
+   `lanekeeper-audit-production`; the names are in `wrangler.jsonc`). Lifecycle rules on the bucket decide how long
+   archives outlive the 90-day log.
+4. Apply the schema: `pnpm --filter @lanekeeper/cloud exec wrangler d1 migrations apply lanekeeper-production --remote --env production`.
+5. GitHub OAuth app (github.com/settings/developers): callback URL `https://api.lanekeeper.dev/v1/auth/github/callback`.
    Store its credentials as Worker secrets: `wrangler secret put GITHUB_CLIENT_ID --env production` and
    `GITHUB_CLIENT_SECRET`. Never set `DEV_LOGIN` outside local development.
-5. Routes/custom domains: `api.lanekeeper.dev` → the Worker (`wrangler deploy --env production`).
-6. Local development needs none of this: `pnpm --filter @lanekeeper/cloud dev` runs the Worker, D1 and the room in
+6. Routes/custom domains: `api.lanekeeper.dev` → the Worker (`wrangler deploy --env production`).
+7. Local development needs none of this: `pnpm --filter @lanekeeper/cloud dev` runs the Worker, D1 and the room in
    workerd; `apps/cloud/test/harness.ts` shows the local setup the tests use (`DEV_LOGIN=1` for sign-in without GitHub).
 
 ### Dashboard (apps/dashboard, Cloudflare Pages)

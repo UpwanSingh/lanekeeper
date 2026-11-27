@@ -18,6 +18,8 @@
       "migrations_dir": "migrations"
     }
   ],
+  // Daily audit log archives (JSONL per org and day); local development uses a simulated bucket.
+  "r2_buckets": [{ "binding": "AUDIT_ARCHIVE", "bucket_name": "lanekeeper-audit-dev" }],
   "vars": {
     "APP_URL": "http://localhost:4321",
     "API_URL": "http://localhost:8787"
@@ -35,6 +37,7 @@
           "migrations_dir": "migrations"
         }
       ],
+      "r2_buckets": [{ "binding": "AUDIT_ARCHIVE", "bucket_name": "lanekeeper-audit-staging" }],
       "vars": {
         "APP_URL": "https://app.staging.lanekeeper.dev",
         "API_URL": "https://api.staging.lanekeeper.dev"
@@ -52,6 +55,7 @@
           "migrations_dir": "migrations"
         }
       ],
+      "r2_buckets": [{ "binding": "AUDIT_ARCHIVE", "bucket_name": "lanekeeper-audit-production" }],
       "vars": { "APP_URL": "https://app.lanekeeper.dev", "API_URL": "https://api.lanekeeper.dev" }
     }
   }

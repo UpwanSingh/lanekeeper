@@ -8,6 +8,15 @@ import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import {
+  appendAudit,
+  auditCsv,
+  auditJsonl,
+  listAudit,
+  retentionDays,
+  setRetention,
+  verifyAudit,
+} from "./audit.ts";
+import {
   type App,
   apiError,
   identify,
@@ -365,12 +374,22 @@ app.post(
       orgId = o.id;
     }
     const t = await createApiToken(db, { userId: p.userId, orgId, name, scopes, ssoOrgId: p.ssoOrgId });
+    if (orgId) await appendAudit(db, orgId, "token.create", p.userId, { tokenId: t.id, name, scopes });
     return c.json({ id: t.id, token: t.token }, 201);
   },
 );
 
 app.delete("/tokens/:id", requireAuth("admin"), requireUnscoped, async (c) => {
-  const ok = await revokeToken(d1(c.env.DB), principal(c).userId, c.req.param("id"));
+  const db = d1(c.env.DB);
+  const userId = principal(c).userId;
+  const id = c.req.param("id");
+  const scoped = await db.first<{ org_id: string | null }>(
+    "SELECT org_id FROM api_tokens WHERE id = ? AND user_id = ?",
+    id,
+    userId,
+  );
+  const ok = await revokeToken(db, userId, id);
+  if (ok && scoped?.org_id) await appendAudit(db, scoped.org_id, "token.revoke", userId, { tokenId: id });
   return ok ? c.json({ ok: true }) : apiError(c, 404, "not_found", "No such token.");
 });
 
@@ -454,7 +473,16 @@ app.post(
     const m = await memberOrg(c);
     if (!m) return apiError(c, 404, "not_found", "No such org.");
     const { repoKey, displayName } = c.req.valid("json");
-    return c.json({ repo: await linkRepo(d1(c.env.DB), m.org.id, repoKey, displayName) }, 201);
+    const db = d1(c.env.DB);
+    const existed = await db.first(
+      "SELECT 1 FROM repos WHERE org_id = ? AND repo_key = ?",
+      m.org.id,
+      repoKey,
+    );
+    const repo = await linkRepo(db, m.org.id, repoKey, displayName);
+    if (!existed)
+      await appendAudit(db, m.org.id, "repo.link", principal(c).userId, { repoId: repo.id, displayName });
+    return c.json({ repo }, 201);
   },
 );
 
@@ -631,7 +659,86 @@ app.put(
       if (!repo || repo.org_id !== m.org.id) return apiError(c, 404, "not_found", "No such repository.");
     }
     await setBudget(db, m.org.id, repoId, monthlyUsd, principal(c).userId);
+    await appendAudit(db, m.org.id, "budget.update", principal(c).userId, { repoId, monthlyUsd });
     return c.json({ budgets: await budgetStatus(db, m.org.id, new Date().toISOString().slice(0, 7)) });
+  },
+);
+
+// ---- audit log (PLAN.md §24): owners and admins read, verify and export it
+
+app.get(
+  "/orgs/:org/audit",
+  requireAuth("read"),
+  zValidator(
+    "query",
+    z.object({
+      after: z.coerce.number().int().min(0).optional(),
+      limit: z.coerce.number().int().min(1).max(1000).default(200),
+      type: z.string().max(40).optional(),
+    }),
+  ),
+  async (c) => {
+    const m = await memberOrg(c);
+    if (!m || !canManage(m.role))
+      return apiError(c, 403, "forbidden", "Only owners and admins see the audit log.");
+    const q = c.req.valid("query");
+    const db = d1(c.env.DB);
+    return c.json({
+      events: await listAudit(db, m.org.id, {
+        limit: q.limit,
+        ...(q.after !== undefined ? { afterSeq: q.after } : {}),
+        ...(q.type ? { type: q.type } : {}),
+      }),
+      retentionDays: await retentionDays(db, m.org.id),
+    });
+  },
+);
+
+app.get("/orgs/:org/audit/verify", requireAuth("read"), async (c) => {
+  const m = await memberOrg(c);
+  if (!m || !canManage(m.role))
+    return apiError(c, 403, "forbidden", "Only owners and admins see the audit log.");
+  return c.json(await verifyAudit(d1(c.env.DB), m.org.id));
+});
+
+app.get(
+  "/orgs/:org/audit/export",
+  requireAuth("read"),
+  zValidator("query", z.object({ format: z.enum(["jsonl", "csv"]).default("jsonl") })),
+  async (c) => {
+    const m = await memberOrg(c);
+    if (!m || !canManage(m.role))
+      return apiError(c, 403, "forbidden", "Only owners and admins see the audit log.");
+    const { format } = c.req.valid("query");
+    const db = d1(c.env.DB);
+    const events = [];
+    for (let after = 0; ; ) {
+      const page = await listAudit(db, m.org.id, { afterSeq: after, limit: 5000 });
+      if (page.length === 0) break;
+      events.push(...page);
+      after = page.at(-1)!.seq;
+    }
+    const day = new Date().toISOString().slice(0, 10);
+    return c.body(format === "csv" ? auditCsv(events) : auditJsonl(events), 200, {
+      "Content-Type": format === "csv" ? "text/csv; charset=utf-8" : "application/x-ndjson",
+      "Content-Disposition": `attachment; filename="lanekeeper-audit-${m.org.slug}-${day}.${format}"`,
+    });
+  },
+);
+
+app.put(
+  "/orgs/:org/audit/settings",
+  requireAuth("admin"),
+  requireUnscoped,
+  json(z.strictObject({ retentionDays: z.number().int().min(30).max(3650) })),
+  async (c) => {
+    const m = await memberOrg(c);
+    if (!m || m.role !== "owner") return apiError(c, 403, "forbidden", "Only owners change audit retention.");
+    const db = d1(c.env.DB);
+    const { retentionDays: days } = c.req.valid("json");
+    await setRetention(db, m.org.id, days);
+    await appendAudit(db, m.org.id, "audit.retention", principal(c).userId, { retentionDays: days });
+    return c.json({ retentionDays: days });
   },
 );
 
@@ -669,7 +776,9 @@ app.post(
     const m = await memberOrg(c);
     if (!m || !canManage(m.role)) return apiError(c, 403, "forbidden", "Only owners and admins can invite.");
     const { githubLogin, role } = c.req.valid("json");
-    const inv = await createInvite(d1(c.env.DB), m.org.id, githubLogin, role, principal(c).userId);
+    const db = d1(c.env.DB);
+    const inv = await createInvite(db, m.org.id, githubLogin, role, principal(c).userId);
+    await appendAudit(db, m.org.id, "member.invite", principal(c).userId, { githubLogin, role });
     return c.json({ id: inv.id, url: `${c.env.APP_URL}/invite/${inv.token}` }, 201);
   },
 );
@@ -685,6 +794,7 @@ app.post(
     const db = d1(c.env.DB);
     const user = await getUser(db, p.userId);
     const orgId = user ? await acceptInvite(db, c.req.valid("json").token, user) : null;
+    if (orgId && user) await appendAudit(db, orgId, "member.join", user.id, { login: user.login });
     return orgId
       ? c.json({ ok: true })
       : apiError(c, 404, "not_found", "This invite is unknown, expired, or for a different GitHub account.");
@@ -698,6 +808,8 @@ app.delete("/orgs/:org/members/:userId", requireAuth("admin"), requireUnscoped, 
     return apiError(c, 403, "forbidden", "Only owners and admins can remove other members.");
   const r = await removeMember(d1(c.env.DB), m.org.id, target);
   if (r === "last_owner") return apiError(c, 409, "last_owner", "An org needs at least one owner.");
+  if (r === "removed")
+    await appendAudit(d1(c.env.DB), m.org.id, "member.remove", principal(c).userId, { userId: target });
   return r === "removed" ? c.json({ ok: true }) : apiError(c, 404, "not_found", "No such member.");
 });
 
@@ -728,6 +840,12 @@ app.post(
       headSha: body.headSha,
       verdict: body.verdict,
       json,
+    });
+    await appendAudit(db, repo.org_id, "ci.verdict", principal(c).userId, {
+      repoId: repo.id,
+      prNumber: body.prNumber,
+      headSha: body.headSha,
+      verdict: body.verdict,
     });
     if (body.verdict === "breaks" && before?.verdict !== "breaks") {
       const org = await db.first<{ slug: string }>("SELECT slug FROM orgs WHERE id = ?", repo.org_id);
@@ -855,6 +973,12 @@ app.post("/webhooks/paddle", async (c) => {
     subscriptionId: t.subscriptionId,
     priceId: t.priceId,
   });
+  await appendAudit(db, t.orgId, "billing.update", "system", {
+    event: t.eventId,
+    status: next.status,
+    plan: next.plan,
+    seats: next.seats,
+  });
   return c.json({ ok: true });
 });
 
@@ -954,6 +1078,7 @@ app.get(
       userId,
       new Date().toISOString(),
     );
+    await appendAudit(db, orgId, "slack.connect", userId, { team: access.team.name });
     return c.redirect(`${e.APP_URL}/${org.slug}/settings?slack=connected`);
   },
 );
@@ -1008,6 +1133,10 @@ app.patch(
         JSON.stringify(settings),
         m.org.id,
       );
+    await appendAudit(db, m.org.id, "slack.update", principal(c).userId, {
+      ...(channel ? { channel: channel.name } : {}),
+      ...(settings ? { settings } : {}),
+    });
     return c.json({ ok: true });
   },
 );
@@ -1017,6 +1146,7 @@ app.delete("/orgs/:org/slack", requireAuth("admin"), requireUnscoped, async (c) 
   if (!m || !canManage(m.role))
     return apiError(c, 403, "forbidden", "Only owners and admins disconnect Slack.");
   await d1(c.env.DB).run("DELETE FROM slack_installs WHERE org_id = ?", m.org.id);
+  await appendAudit(d1(c.env.DB), m.org.id, "slack.disconnect", principal(c).userId);
   return c.json({ ok: true });
 });
 
@@ -1083,6 +1213,13 @@ app.put(
       enforced: body.enforced,
       by: principal(c).userId,
     });
+    // The secret is never recorded.
+    await appendAudit(d1(c.env.DB), m.org.id, "sso.update", principal(c).userId, {
+      issuer: body.issuer,
+      clientId: body.clientId,
+      allowedDomains: [...new Set(body.allowedDomains)],
+      enforced: body.enforced,
+    });
     return c.json({ ok: true });
   },
 );
@@ -1091,6 +1228,7 @@ app.delete("/orgs/:org/sso", requireAuth("admin"), requireUnscoped, async (c) =>
   const m = await memberOrg(c);
   if (!m || !canManage(m.role)) return apiError(c, 403, "forbidden", "Only owners and admins configure SSO.");
   await d1(c.env.DB).run("DELETE FROM sso_connections WHERE org_id = ?", m.org.id);
+  await appendAudit(d1(c.env.DB), m.org.id, "sso.remove", principal(c).userId);
   return c.json({ ok: true });
 });
 

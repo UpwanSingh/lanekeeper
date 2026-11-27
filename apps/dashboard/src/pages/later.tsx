@@ -4,10 +4,6 @@ const WHAT = {
     title: "Policies",
     text: "Write rules for your organization in YAML (for example, which paths need a claim or who reviews migrations), test them against the current lanes, and keep their history.",
   },
-  audit: {
-    title: "Audit log",
-    text: "A filterable, exportable record of claims, acknowledgements, policy decisions and membership changes, with a check that the log hasn't been altered.",
-  },
 } as const;
 
 export function InDevelopment({ what }: { what: keyof typeof WHAT }) {
