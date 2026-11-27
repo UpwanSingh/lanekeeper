@@ -16,6 +16,7 @@ import { auditFromEnv } from "./audit.ts";
 import type { AppEnv } from "./auth.ts";
 import { effectivePlan, planAllows } from "./billing/state.ts";
 import { d1 } from "./db.ts";
+import { reportError } from "./errors.ts";
 import { clashMessage, notify } from "./slack.ts";
 import { getBilling, markActiveDev, recordClashes } from "./store.ts";
 
@@ -286,6 +287,7 @@ export class RoomCore {
     } catch (err) {
       // Nothing is acknowledged or broadcast unless it is stored: drop the in-memory change and say so.
       console.error(`room: could not store ${msg.type} ${msg.id}: ${String(err)}`);
+      await reportError(this.host.env, err, { where: "room.persist", message_type: msg.type });
       this.room = this.load();
       return send({
         type: "error",

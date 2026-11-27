@@ -1,7 +1,8 @@
 // A small history-API router: the dashboard has a dozen routes and needs nothing more.
 import { useSyncExternalStore } from "react";
 
-const NAVIGATE = "lk:navigate";
+/** Fired after every in-app navigation (also used for pageviews, observe.ts). */
+export const NAVIGATE = "lk:navigate";
 
 function subscribe(cb: () => void) {
   window.addEventListener("popstate", cb);

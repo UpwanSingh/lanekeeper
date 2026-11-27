@@ -7,6 +7,7 @@ import { type Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
+import { routePath } from "hono/route";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import {
@@ -37,6 +38,7 @@ import {
 import { applyBillingEvent, effectivePlan, type Plan, planAllows } from "./billing/state.ts";
 import { decryptSecret, encryptSecret, newSecret, safeEqual, signState, verifyState } from "./crypto.ts";
 import { d1 } from "./db.ts";
+import { inBackground, reportError } from "./errors.ts";
 import { clientKey, rateLimit, tokenBucket } from "./ratelimit.ts";
 import { ciBreakMessage, notify, parseSettings, SLACK_SCOPES, slackApi } from "./slack.ts";
 import { DOMAIN_RE, discover, emailAllowed, exchangeCode, pkce, SsoError, verifyIdToken } from "./sso.ts";
@@ -121,10 +123,57 @@ const json = <S extends z.ZodType>(schema: S) =>
 
 app.onError((err, c) => {
   if (err instanceof HTTPException) return err.getResponse();
+  const route = routePath(c, -1);
   console.error(
-    `${c.req.method} ${c.req.path}: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`,
+    JSON.stringify({
+      type: "error",
+      id: c.get("requestId"),
+      method: c.req.method,
+      route,
+      error: err instanceof Error ? (err.stack ?? err.message) : String(err),
+    }),
+  );
+  inBackground(
+    executionContext(c),
+    reportError(c.env, err, { route: `${c.req.method} ${route}`, request_id: c.get("requestId") ?? "" }),
   );
   return apiError(c, 500, "internal", "Something went wrong on our side.");
+});
+
+/** The Worker's execution context; Node hosts have none (Hono throws when it's asked for one that isn't there). */
+function executionContext(c: Context<App>): { waitUntil(p: Promise<unknown>): void } | undefined {
+  try {
+    return c.executionCtx;
+  } catch (err) {
+    if (err instanceof Error && /This context has no ExecutionContext/i.test(err.message)) return undefined;
+    throw err;
+  }
+}
+
+/**
+ * One JSON line per request (PLAN.md §31) on both hosts: id, method, route pattern (never the path's ids or the query
+ * string, which can carry OAuth codes), the org it acted on, status and latency. The id is Cloudflare's ray id when
+ * there is one and is returned as X-Request-Id, so a user's report can be matched to the log.
+ */
+app.use("*", async (c, next) => {
+  const started = Date.now();
+  const requestId = c.req.header("cf-ray") ?? crypto.randomUUID();
+  c.set("requestId", requestId);
+  await next();
+  c.header("X-Request-Id", requestId);
+  if (c.env.LOG_REQUESTS === "0") return;
+  const orgId = c.get("orgId");
+  console.log(
+    JSON.stringify({
+      type: "request",
+      id: requestId,
+      method: c.req.method,
+      route: routePath(c, -1),
+      status: c.res.status,
+      ms: Date.now() - started,
+      ...(orgId ? { org: orgId } : {}),
+    }),
+  );
 });
 app.notFound((c) => apiError(c, 404, "not_found", `No route for ${c.req.method} ${c.req.path}.`));
 
@@ -408,6 +457,7 @@ async function memberOrg(c: Context<App>) {
   const org = await orgBySlug(db, c.req.param("org") ?? "");
   const role = org ? await roleIn(db, org.id, p.userId) : null;
   if (!org || !role || !tokenAllowsOrg(p, org.id)) return null;
+  c.set("orgId", org.id);
   await requireSsoIfEnforced(c, org.id, role);
   return { org, role };
 }
@@ -495,6 +545,7 @@ async function memberRepo(c: Context<App>) {
   const repo = await repoById(db, c.req.param("repoId") ?? "");
   const role = repo && tokenAllowsOrg(p, repo.org_id) ? await roleIn(db, repo.org_id, p.userId) : null;
   if (!repo || !role) return null;
+  c.set("orgId", repo.org_id);
   await requireSsoIfEnforced(c, repo.org_id, role);
   return repo;
 }
@@ -954,7 +1005,8 @@ app.post(
       const org = await db.first<{ slug: string }>("SELECT slug FROM orgs WHERE id = ?", repo.org_id);
       const summary =
         typeof body.report.summary === "string" ? body.report.summary : "See the checks for the clash.";
-      c.executionCtx.waitUntil(
+      inBackground(
+        executionContext(c),
         notify(
           c.env,
           repo.org_id,

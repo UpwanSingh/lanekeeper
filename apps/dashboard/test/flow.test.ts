@@ -2,6 +2,7 @@
 // from a simulated daemon (two machines whose lanes clash), then acknowledge the clash from the panel. Every page
 // is checked with axe in light and dark. LK_SCREENSHOTS=1 also saves screenshots for the DESIGN.md §11 review.
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { createServer as createHttpServer, type Server } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,6 +24,9 @@ let page: Page;
 let app: string;
 let outDir: string;
 const violations: string[] = [];
+/** Stands in for Sentry and PostHog: records what the dashboard sends (and answers CORS like they do). */
+let collector: Server;
+const collected: { path: string; body: string }[] = [];
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -44,6 +48,22 @@ beforeAll(async () => {
   const apiUrl = cloud.url.replace("127.0.0.1", "localhost");
   outDir = mkdtempSync(join(tmpdir(), "lk-dashboard-"));
   process.env.VITE_API_URL = apiUrl;
+  collector = createHttpServer((req, res) => {
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Access-Control-Allow-Headers", "content-type");
+    if (req.method === "OPTIONS") return void res.writeHead(204).end();
+    let body = "";
+    req.on("data", (d: Buffer) => (body += d.toString()));
+    req.on("end", () => {
+      collected.push({ path: req.url ?? "/", body });
+      res.writeHead(200, { "Content-Type": "application/json" }).end("{}");
+    });
+  });
+  await new Promise<void>((r) => collector.listen(0, "127.0.0.1", () => r()));
+  const collectorUrl = `http://127.0.0.1:${(collector.address() as { port: number }).port}`;
+  process.env.VITE_SENTRY_DSN = `${collectorUrl.replace("://", "://pubkey@")}/9`;
+  process.env.VITE_POSTHOG_KEY = "phc_test";
+  process.env.VITE_POSTHOG_HOST = collectorUrl;
   // The production bundle (vitest sets NODE_ENV=test, which would give React's development build).
   const nodeEnv = process.env.NODE_ENV;
   process.env.NODE_ENV = "production";
@@ -69,6 +89,7 @@ afterAll(async () => {
   await browser?.close();
   await new Promise<void>((r) => (server ? server.httpServer.close(() => r()) : r()));
   await cloud?.close();
+  await new Promise<void>((r) => (collector ? collector.close(() => r()) : r()));
   if (outDir) rmSync(outDir, { recursive: true, force: true });
 });
 
@@ -361,5 +382,57 @@ describe("dashboard", () => {
     a.ws.close();
     b.ws.close();
     expect(violations).toEqual([]);
+  });
+
+  it("sends anonymous pageviews without queries or ids, none under Global Privacy Control, and error reports", async () => {
+    const pageviews = () =>
+      collected
+        .filter((r) => r.path === "/i/v0/e/")
+        .map(
+          (r) =>
+            JSON.parse(r.body) as { event: string; distinct_id: string; properties: Record<string, unknown> },
+        );
+    // The flow above browsed many pages: each was a pageview, no person profile, no ids in the URL. The id is random
+    // and lives in memory, so in-app navigation keeps it and only a full page load starts a new one.
+    const seen = pageviews();
+    expect(seen.length).toBeGreaterThan(5);
+    const ids = new Set(seen.map((p) => p.distinct_id));
+    expect(ids.size).toBeLessThan(seen.length / 2);
+    for (const id of ids) expect(id).toMatch(/^[0-9a-f-]{36}$/);
+    for (const p of seen) {
+      expect(p.event).toBe("$pageview");
+      expect(p.properties.$process_person_profile).toBe(false);
+      expect(String(p.properties.$current_url)).not.toMatch(/[?#]|[A-Za-z0-9]{20,}/);
+    }
+    expect(seen.map((p) => p.properties.$current_url)).toContain(`${app}/acme/repos/:id`);
+
+    // A browser with Global Privacy Control sends no pageviews; an error is still reported (it names no one).
+    const quiet = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    await quiet.addInitScript(() =>
+      Object.defineProperty(navigator, "globalPrivacyControl", { get: () => true }),
+    );
+    const p2 = await quiet.newPage();
+    const before = pageviews().length;
+    // (Signed out, so the dashboard shows the sign-in page.)
+    await p2.goto(`${app}/acme/usage?from=email`);
+    await p2.waitForLoadState("networkidle");
+    await p2.evaluate(() => {
+      setTimeout(() => {
+        throw new Error("dashboard boom");
+      });
+    });
+    await expect.poll(() => collected.filter((r) => r.path.startsWith("/api/9/envelope/")).length).toBe(1);
+    expect(pageviews().length).toBe(before);
+    const report = collected.find((r) => r.path.startsWith("/api/9/envelope/"))!;
+    expect(report.path).toBe("/api/9/envelope/?sentry_version=7&sentry_key=pubkey");
+    const event = JSON.parse(report.body.split("\n")[2]!) as {
+      tags: Record<string, string>;
+      exception: { values: { value: string }[] };
+    };
+    expect(event.exception.values[0]!.value).toBe("dashboard boom");
+    expect(event.tags.source).toBe("window.error");
+    expect(event.tags.page).toMatch(/^\/[a-z/]*$/);
+    expect(report.body).not.toContain("from=email");
+    await quiet.close();
   });
 });

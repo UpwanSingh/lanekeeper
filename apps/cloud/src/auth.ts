@@ -35,6 +35,11 @@ export interface AppEnv {
   DB: Database;
   /** Per-repository room namespace (Durable Object in the cloud; stub in the self-hosted server). */
   ROOM: RoomNamespace;
+  /** Where unexpected errors are reported (Sentry DSN); unset sends nothing. */
+  SENTRY_DSN?: string;
+  SENTRY_ENVIRONMENT?: string;
+  /** "0" turns off the one-JSON-line-per-request log. */
+  LOG_REQUESTS?: string;
   /** Daily audit log archives: an R2 bucket on Cloudflare, a directory on the self-host; optional. */
   AUDIT_ARCHIVE?: { put(key: string, value: string): Promise<unknown> };
   /**
@@ -71,7 +76,13 @@ export type Principal =
     }
   | { kind: "session"; userId: string; csrf: string; ssoOrgId: string | null };
 
-export type Vars = { principal: Principal | null };
+export type Vars = {
+  principal: Principal | null;
+  /** This request's id for logs and the X-Request-Id header (Cloudflare's ray id when there is one). */
+  requestId: string;
+  /** The org the route acted on, once a handler resolved it (for the request log). */
+  orgId?: string;
+};
 export type App = { Bindings: AppEnv; Variables: Vars };
 
 /** `__Host-` cookies must be Secure, so plain-HTTP local development uses an unprefixed name. */

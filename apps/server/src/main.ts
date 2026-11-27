@@ -27,6 +27,8 @@ const OPTIONAL_KEYS = [
   "SLACK_CLIENT_ID",
   "SLACK_CLIENT_SECRET",
   "SLACK_API_URL",
+  "SENTRY_DSN",
+  "SENTRY_ENVIRONMENT",
 ] as const satisfies readonly (keyof AppEnv)[];
 
 export interface ServerOptions {
@@ -105,6 +107,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     API_URL: opts.apiUrl,
     DB: db,
     ROOM: rooms.namespace(),
+    // The shared app writes the request log (one JSON line per request, room upgrades included).
+    LOG_REQUESTS: opts.logRequests ? "1" : "0",
   };
   rooms.bind(env);
   // Audit archives go to `audit/` beside the database (none for an in-memory database).
@@ -122,24 +126,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const trustProxy = opts.trustProxy ?? false;
   const server = serve({
     // Per request: the client IP this host vouches for, for the rate limiter (see clientKey in the cloud routes).
-    fetch: async (req, bindings) => {
-      const started = performance.now();
-      const res = await app.fetch(req, {
-        ...env,
-        CLIENT_IP: clientAddress(bindings.incoming as IncomingMessage, trustProxy),
-      });
-      if (opts.logRequests)
-        console.log(
-          JSON.stringify({
-            type: "request",
-            method: req.method,
-            path: new URL(req.url).pathname,
-            status: res.status,
-            ms: Math.round(performance.now() - started),
-          }),
-        );
-      return res;
-    },
+    fetch: (req, bindings) =>
+      app.fetch(req, { ...env, CLIENT_IP: clientAddress(bindings.incoming as IncomingMessage, trustProxy) }),
     port,
     hostname,
   }) as Server;
@@ -147,30 +135,15 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   server.on("upgrade", (incoming: IncomingMessage, socket, head) => {
     // A client that resets mid-handshake must not take the server down with an unhandled socket error.
     socket.on("error", (err) => console.warn(`room upgrade socket: ${err.message}`));
-    const started = performance.now();
     const request = new Request(new URL(incoming.url ?? "/", `http://${incoming.headers.host ?? hostname}`), {
       headers: Object.entries(incoming.headers).flatMap(([k, v]) =>
         v === undefined ? [] : [[k, Array.isArray(v) ? v.join(", ") : v] as [string, string]],
       ),
     });
     rooms
-      .upgrade(incoming, socket, head, async (ROOM) => {
-        const res = await app.fetch(request, {
-          ...env,
-          ROOM,
-          CLIENT_IP: clientAddress(incoming, trustProxy),
-        });
-        if (opts.logRequests)
-          console.log(
-            JSON.stringify({
-              type: "upgrade",
-              path: new URL(request.url).pathname,
-              status: res.ok ? 101 : res.status,
-              ms: Math.round(performance.now() - started),
-            }),
-          );
-        return res;
-      })
+      .upgrade(incoming, socket, head, async (ROOM) =>
+        app.fetch(request, { ...env, ROOM, CLIENT_IP: clientAddress(incoming, trustProxy) }),
+      )
       .catch((err) => {
         console.error(`room upgrade: ${String(err)}`);
         socket.destroy();

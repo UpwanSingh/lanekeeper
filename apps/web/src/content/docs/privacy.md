@@ -19,7 +19,8 @@ Team sync (Team plan, off unless you turn it on) shares lanes between machines b
 - lane names, branch names and the base commit;
 - symbol names and file paths, with content hashes and argument counts;
 - clash records: rule, severity, confidence, lanes, files and line numbers;
-- claims and their intent text.
+- claims and their intent text;
+- each machine's daily agent usage per model and agent: token counts and the estimated cost.
 
 It never sends source code, diffs, file contents, signature text or your prompts. The one-line session intent is
 shared only if you set `sync.shareIntents: true`.
@@ -41,6 +42,18 @@ Off by default. After `lk telemetry on`, each command you run sends one anonymou
 The event has no id, so it can't be tied to you, your machine or a repository. It never includes paths, symbol names
 or code. Agent hooks never send events. `DO_NOT_TRACK=1` stops events even when telemetry is on. Events go to
 `https://api.lanekeeper.dev/v1/telemetry`, which logs them and stores nothing else.
+
+## The dashboard and the team service
+
+The hosted dashboard sends an anonymous pageview to PostHog for each page you open: the page's address without its
+query string, with ids and tokens in the path replaced by `:id`, and a random id that lives in that browser tab's
+memory only. No cookie, no local storage, no person profile, and nothing at all when your browser sends Do Not Track
+or Global Privacy Control.
+
+When something breaks, the dashboard and the API send an error report to Sentry: the error's type, message and stack
+frames, the page or API route pattern (`GET /v1/orgs/:org`), and a request id. Not your name, email, IP address,
+cookies, request bodies or query strings. Each request's log line on the server has the same fields plus the status
+and how long it took. A self-hosted server sends none of this unless its operator sets `SENTRY_DSN`.
 
 ## Contact
 

@@ -195,6 +195,12 @@ workflow with "dry-run" checked does the same in CI and smoke-tests each binary 
    macOS notarization and Windows Authenticode need an Apple Developer ID and a Windows code-signing certificate.
    Neither is wired up; until then macOS Gatekeeper may quarantine a binary downloaded in a browser (the install
    script and Homebrew aren't affected).
-10. **Error and product analytics (optional, not wired up).** PLAN.md §31 lists Sentry for the API and dashboard
-    and PostHog for the dashboard. Neither is integrated in this release. CLI telemetry is Lanekeeper's own:
-    opt-in, anonymous, `POST /v1/telemetry`.
+10. **Error reports and product analytics (optional).** Both stay off until configured (ADR 0017):
+    - Sentry: create projects for the API and the dashboard. Store the API's DSN as a Worker secret
+      (`wrangler secret put SENTRY_DSN --env production`, and `SENTRY_ENVIRONMENT` as a var), and set
+      `VITE_SENTRY_DSN` (and optionally `VITE_SENTRY_ENVIRONMENT`) in the dashboard's Pages build environment. A
+      self-hosted server takes `SENTRY_DSN` from its environment.
+    - PostHog: create a project and set `VITE_POSTHOG_KEY` (its project token) and, for EU Cloud,
+      `VITE_POSTHOG_HOST=https://eu.i.posthog.com` in the Pages build environment.
+    - Uptime: point a monitor (Cloudflare Health Checks, Better Stack, …) at `https://api.lanekeeper.dev/v1/health`.
+    CLI telemetry is Lanekeeper's own: opt-in, anonymous, `POST /v1/telemetry`.

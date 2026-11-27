@@ -180,6 +180,40 @@ describe("self-hosted Lanekeeper server", () => {
     expect((await fetch(`${server.url}/v1/health`)).status).toBe(200);
   });
 
+  it("takes a breaking CI report (whose Slack alert runs after the response) and returns a request id", async () => {
+    const owner = await signIn("op3");
+    await owner.call("POST", "/v1/orgs", { slug: "delta", name: "Delta" });
+    const token = (
+      (await (
+        await owner.call("POST", "/v1/tokens", { name: "ci", scopes: ["ci", "sync"], org: "delta" })
+      ).json()) as {
+        token: string;
+      }
+    ).token;
+    const auth = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+    const repo = (
+      (await (
+        await fetch(`${server.url}/v1/orgs/delta/repos`, {
+          method: "POST",
+          headers: auth,
+          body: JSON.stringify({ repoKey: "dd".repeat(16), displayName: "delta/app" }),
+        })
+      ).json()) as { repo: { id: string } }
+    ).repo;
+    const res = await fetch(`${server.url}/v1/repos/${repo.id}/ci-report`, {
+      method: "POST",
+      headers: auth,
+      body: JSON.stringify({
+        prNumber: 3,
+        headSha: "b".repeat(40),
+        verdict: "breaks",
+        report: { summary: "R2" },
+      }),
+    });
+    expect(res.status).toBe(201);
+    expect(res.headers.get("x-request-id")).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
   it("rate-limits by the socket address, ignoring client-sent IP headers", async () => {
     // Without trustProxy, cf-connecting-ip and x-forwarded-for come from the client, so a fresh value per request
     // must not buy a fresh bucket: the sixth device-flow start in a burst is refused.
@@ -265,6 +299,57 @@ describe("self-hosted Lanekeeper server", () => {
       await s.close();
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("reports an unexpected error to Sentry with the route pattern and request id, and nothing else", async () => {
+    const { mockServer } = await import("../../cloud/test/mock-server.ts");
+    const sentry = await mockServer(() => ({ body: { id: "e1" } }));
+    const port = await freePort();
+    const s = await startServer({
+      port,
+      databasePath: ":memory:",
+      apiUrl: `http://127.0.0.1:${port}`,
+      appUrl: "http://localhost:4321",
+      env: {
+        DEV_LOGIN: "1",
+        SENTRY_DSN: `${sentry.url.replace("://", "://pubkey@")}/42`,
+        SENTRY_ENVIRONMENT: "test",
+      },
+      seatSyncIntervalMs: 0,
+    });
+    try {
+      const login = await fetch(`${s.url}/v1/auth/dev-login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ githubId: 77, login: "erin" }),
+      });
+      const cookie = (login.headers.get("set-cookie") ?? "").split(";")[0]!;
+      // Break the database under the API, then ask for something that needs it.
+      const db = s.env.DB as unknown as { prepare(q: string): { bind(): { run(): Promise<unknown> } } };
+      await db.prepare("DROP TABLE memberships").bind().run();
+      const res = await fetch(`${s.url}/v1/orgs?secret=hunter2`, { headers: { Cookie: cookie } });
+      expect(res.status).toBe(500);
+      const requestId = res.headers.get("x-request-id");
+      for (let i = 0; i < 50 && sentry.requests.length === 0; i++)
+        await new Promise((r) => setTimeout(r, 20));
+      const [report] = sentry.requests;
+      expect(report?.path).toBe("/api/42/envelope/?sentry_version=7&sentry_key=pubkey");
+      const event = JSON.parse(report!.body.split("\n")[2]!) as {
+        environment: string;
+        tags: Record<string, string>;
+        exception: { values: { value: string }[] };
+      };
+      expect(event.environment).toBe("test");
+      expect(event.tags).toEqual({ route: "GET /v1/orgs", request_id: requestId });
+      expect(event.exception.values[0]!.value).toMatch(/memberships/);
+      // No query string, cookie or user in the report.
+      expect(report!.body).not.toContain("hunter2");
+      expect(report!.body).not.toContain(cookie.split("=")[1]!);
+      expect(report!.body).not.toContain("erin");
+    } finally {
+      await s.close();
+      await sentry.close();
     }
   });
 });

@@ -30,6 +30,7 @@ Running log for the build. Read this first every session. Plan: `docs/plan/PLAN.
 
 ## Decisions
 
+- (D15) Error reports and analytics are sent with Lanekeeper's own small wire-format builders (`@lanekeeper/protocol/report`) instead of the Sentry and PostHog SDKs, whose v11 defaults collect identity, IPs, headers, bodies and query strings: only the exception, a route pattern and a request id go to Sentry; only anonymous pageviews (no query, no ids, no cookies, skipped under DNT/GPC) go to PostHog. ADR 0017.
 - (D14) Organization policies are pulled by each machine's sync client (on start and every 10 minutes) instead of
   pushed through the room as `policy_update` (PLAN.md §23): it works the same on the Worker and the self-host and
   needs no room protocol change. Org rules come first and win over a repository rule with the same id. ADR 0013.
@@ -60,7 +61,7 @@ Running log for the build. Read this first every session. Plan: `docs/plan/PLAN.
 
 ## Unverified in this environment
 
-- M14: nothing was published (no npm account, GHCR push, GitHub Release, tap or Action repository) and neither workflow has run on GitHub. The release signature in the dry run uses an ephemeral key; keyless Sigstore signing happens only in CI. The darwin-x64 and windows-x64 binaries were compiled but never run (no Rosetta, no Windows here). linux-x64 doesn't run under Docker's qemu emulation on this arm64 Mac: the default build aborts and the baseline build hangs. The release workflow's native smoke jobs are their first real run. Binaries are 114–140 MB. Sentry and PostHog (PLAN.md §31) aren't integrated. Advisory GHSA-px8p-9vwx-vf98 (moderate) affects fflate, a build-time dependency of the website's OG-image renderer (satori); it isn't shipped in the CLI.
+- M14: nothing was published (no npm account, GHCR push, GitHub Release, tap or Action repository) and neither workflow has run on GitHub. The release signature in the dry run uses an ephemeral key; keyless Sigstore signing happens only in CI. The darwin-x64 and windows-x64 binaries were compiled but never run (no Rosetta, no Windows here). linux-x64 doesn't run under Docker's qemu emulation on this arm64 Mac: the default build aborts and the baseline build hangs. The release workflow's native smoke jobs are their first real run. Binaries are 114–140 MB. Advisory GHSA-px8p-9vwx-vf98 (moderate) affects fflate, a build-time dependency of the website's OG-image renderer (satori); it isn't shipped in the CLI.
 
 - Synthetic bench scenarios were written by agents that could run the tool; their perfect score is weaker evidence than it looks. Realistic upstream-derived scenarios are the less biased check.
 - Realistic scenarios are not a blind holdout either. The first 21 (Python) initially scored high P 0.83 / R 0.63; the engine was then fixed for what they exposed: Python packages below the repo root, re-exported moves, and constructor keyword breaks. Of the 12 TS/JS ones, 8 passed on first run. Then CommonJS `require('./m').name` was added and one authoring error was corrected (zod-typescript-bump omitted the R4 conflict both same-line edits cause). Expectations were otherwise not changed to fit results.
