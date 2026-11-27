@@ -47,7 +47,7 @@ async function setup(opts: { denyChecks?: boolean } = {}) {
   branch("raise-min", { "limits.txt": LIMITS.replace("min=1", "min=6") });
   branch("fork-limits", { "limits.txt": LIMITS.replace("max=10", "max=0") });
   branch("docs", { "README.md": "# app\n\nHow to run it.\n" });
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "lk-action-")));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "lk-action-")));
   cleanups.push(() => rmSync(root, { recursive: true, force: true }));
   const gh = await githubFixture(
     repo,

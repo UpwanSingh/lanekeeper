@@ -18,7 +18,7 @@ beforeAll(async () => {
   cloud = await startCloud();
   session = await cloud.signIn(4001, "dee");
   await session.call("POST", "/v1/orgs", { slug: "acme", name: "Acme" });
-  home = realpathSync(mkdtempSync(join(tmpdir(), "lk-home-")));
+  home = realpathSync.native(mkdtempSync(join(tmpdir(), "lk-home-")));
 }, 120_000);
 afterAll(async () => {
   for (const c of cleanups.reverse()) await c();
@@ -52,7 +52,7 @@ describe("lk login and lk sync", () => {
     expect(exit, out).toBe(0);
     expect(out).toContain("Signed in");
     const creds = join(home, "credentials.json");
-    expect(statSync(creds).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(statSync(creds).mode & 0o777).toBe(0o600);
     expect(readFileSync(creds, "utf8")).toMatch(/lk_live_/);
     expect(lk(home, "whoami")).toMatch(/^dee on /);
 

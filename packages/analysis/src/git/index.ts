@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { realpathSync } from "node:fs";
 import { copyFile, mkdir, readFile, stat, utimes, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { FileChange, Hunk } from "@lanekeeper/protocol";
@@ -14,6 +15,24 @@ import {
 } from "./run.ts";
 
 export { assertRef, GitError, git, gitLine, runGit } from "./run.ts";
+
+const WINDOWS = process.platform === "win32";
+
+/**
+ * A path as git prints it, in this platform's form. Git for Windows writes `C:/Users/...`; Node's paths are
+ * `C:\Users\...`, and comparing the two would find no lane for any file.
+ */
+export function fromGitPath(path: string): string {
+  return WINDOWS && path ? resolve(path) : path;
+}
+
+/**
+ * The real path of an existing file. On Windows this is the native call, which also expands 8.3 short names
+ * (`RUNNER~1` → `runneradmin`), so it matches what git reports.
+ */
+export function realPath(path: string): string {
+  return WINDOWS ? realpathSync.native(path) : realpathSync(path);
+}
 
 /** Pathspec matching exactly one repo-relative path, whatever directory git runs in. */
 function literalPathspec(path: string): string {
@@ -46,7 +65,7 @@ export async function gitVersion(cwd = process.cwd()): Promise<GitVersion> {
 }
 
 export async function repoRoot(cwd: string): Promise<string> {
-  return await gitLine(["rev-parse", "--show-toplevel"], { cwd });
+  return fromGitPath(await gitLine(["rev-parse", "--show-toplevel"], { cwd }));
 }
 
 /** Worktree root and shared git dir in one call (hot path for hook clients). */
@@ -55,12 +74,12 @@ export async function repoLocation(cwd: string): Promise<{ root: string; commonD
     cwd,
   });
   const [root = "", commonDir = ""] = out.trim().split("\n");
-  return { root, commonDir };
+  return { root: fromGitPath(root), commonDir: fromGitPath(commonDir) };
 }
 
 /** The `.git` directory shared by every worktree of the repository (absolute path). */
 export async function gitCommonDir(cwd: string): Promise<string> {
-  return await gitLine(["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd });
+  return fromGitPath(await gitLine(["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd }));
 }
 
 export interface Worktree {
@@ -89,7 +108,7 @@ export async function listWorktrees(cwd: string): Promise<Worktree[]> {
     const value = sp < 0 ? "" : field.slice(sp + 1);
     if (key === "worktree") {
       cur = {
-        path: value,
+        path: fromGitPath(value),
         head: null,
         branch: null,
         detached: false,
@@ -402,7 +421,7 @@ export function snapshotWorktree(worktree: string): Promise<Snapshot> {
 }
 
 async function takeSnapshot(worktree: string): Promise<Snapshot> {
-  const [head = "", headTree = "", indexPath = "", commonDir = ""] = (
+  const [head = "", headTree = "", rawIndexPath = "", rawCommonDir = ""] = (
     await git(
       [
         "rev-parse",
@@ -420,6 +439,8 @@ async function takeSnapshot(worktree: string): Promise<Snapshot> {
   )
     .trim()
     .split("\n");
+  const indexPath = fromGitPath(rawIndexPath);
+  const commonDir = fromGitPath(rawCommonDir);
   // The private index persists between snapshots so its stat cache stays warm: `add -A` then only stats files.
   // It is re-seeded from the user's index whenever HEAD moves.
   const dir = join(commonDir, "lanekeeper", "index");

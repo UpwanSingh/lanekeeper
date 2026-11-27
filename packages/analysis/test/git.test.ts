@@ -295,11 +295,13 @@ describe("robustness against user config and odd input", () => {
   });
 
   it("treats glob characters and leading colons in paths literally", async () => {
-    const r = repo({ "src/[id].tsx": "a\n", "src/i.tsx": "i\n", ":odd.ts": "o\n" });
+    // A leading colon is pathspec magic; Windows file names can't contain one, so there the case is a no-op.
+    const odd = process.platform === "win32" ? "(odd).ts" : ":odd.ts";
+    const r = repo({ "src/[id].tsx": "a\n", "src/i.tsx": "i\n", [odd]: "o\n" });
     const wt = r.addWorktree("lane");
-    wt.write({ "src/[id].tsx": "A\n", ":odd.ts": "O\n", "src/[new].tsx": "n\n" });
-    const hunks = await diffHunks(wt.dir, "main", ["src/[id].tsx", ":odd.ts", "src/[new].tsx"]);
-    expect([...hunks.keys()].sort()).toEqual([":odd.ts", "src/[id].tsx", "src/[new].tsx"]);
+    wt.write({ "src/[id].tsx": "A\n", [odd]: "O\n", "src/[new].tsx": "n\n" });
+    const hunks = await diffHunks(wt.dir, "main", ["src/[id].tsx", odd, "src/[new].tsx"]);
+    expect([...hunks.keys()].sort()).toEqual([odd, "src/[id].tsx", "src/[new].tsx"].sort());
   });
 
   it("returns repo-relative paths when called from a subdirectory", async () => {

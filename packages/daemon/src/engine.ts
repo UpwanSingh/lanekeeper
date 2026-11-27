@@ -1,6 +1,6 @@
 // The daemon's brain, independent of sockets and watchers: lanes, change sets, clashes, claims, sessions.
 import { randomUUID } from "node:crypto";
-import { readFileSync, realpathSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   type ChangeContext,
@@ -16,6 +16,7 @@ import {
   revParse,
   runGit,
 } from "@lanekeeper/analysis";
+import { realPath } from "@lanekeeper/analysis/git";
 import {
   type AgentKind,
   type Claim,
@@ -231,7 +232,7 @@ function canonicalPath(path: string): string {
   const tail: string[] = [];
   for (;;) {
     try {
-      return join(realpathSync(head), ...tail.reverse());
+      return join(realPath(head), ...tail.reverse());
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code;
       if (code !== "ENOENT" && code !== "ENOTDIR") throw err;
@@ -809,7 +810,10 @@ export class Engine {
     agentKind?: AgentKind,
   ): PolicyDecision[] {
     if (this.policy.rules.length === 0) return [];
-    const rel = isAbsolute(file) ? relative(lane.worktreePath, canonicalPath(file)) : file;
+    // Repo paths use "/" on every platform (as git does); Windows' relative() returns backslashes.
+    const rel = (isAbsolute(file) ? relative(lane.worktreePath, canonicalPath(file)) : file)
+      .split(sep)
+      .join("/");
     const session = sessionId ? this.store.getSession(sessionId) : null;
     const claims = this.store.listClaims(this.iso());
     const lanes = [...this.lanes.values()].map((l) => ({

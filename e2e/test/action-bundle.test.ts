@@ -37,7 +37,7 @@ describe("bundled Action", () => {
     const b = repo.addWorktree("report");
     b.write({ "src/report.ts": 'import { login } from "./auth";\nexport const r = () => login("x");\n' });
     b.commit("report");
-    const root = realpathSync(mkdtempSync(join(tmpdir(), "lk-bundle-")));
+    const root = realpathSync.native(mkdtempSync(join(tmpdir(), "lk-bundle-")));
     cleanups.push(() => rmSync(root, { recursive: true, force: true }));
     const gh = await githubFixture(
       repo,

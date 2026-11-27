@@ -133,7 +133,12 @@ export class Store {
     return this.db.get<{ version: number }>("SELECT version FROM schema_version")?.version ?? 0;
   }
 
+  private closed = false;
+
+  /** Closes the database; closing again does nothing. */
   close(): void {
+    if (this.closed) return;
+    this.closed = true;
     this.db.close();
   }
 

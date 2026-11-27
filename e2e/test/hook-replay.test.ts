@@ -137,7 +137,7 @@ describe("recorded Claude Code hook payloads", () => {
     lk("daemon", "stop");
     const { daemonPaths } = await import("@lanekeeper/daemon");
     const { realpathSync } = await import("node:fs");
-    const { socket } = daemonPaths(realpathSync(join(repo.dir, ".git")));
+    const { socket } = daemonPaths(realpathSync.native(join(repo.dir, ".git")));
     // A separate process that accepts connections on the daemon socket and never answers.
     const hung = spawn(process.execPath, [
       "-e",

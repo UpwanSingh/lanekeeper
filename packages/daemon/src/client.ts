@@ -1,8 +1,8 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { connect } from "node:net";
 import { dirname, join, resolve } from "node:path";
-import { repoLocation } from "@lanekeeper/analysis/git";
+import { realPath, repoLocation } from "@lanekeeper/analysis/git";
 import type { IpcMethod, IpcParamsOf } from "@lanekeeper/protocol";
 import { JSONRPC_VERSION, type RpcResponse } from "@lanekeeper/protocol/rpc";
 import { daemonPaths, daemonSocket } from "./paths.ts";
@@ -97,7 +97,7 @@ export function findRepoFast(cwd: string): { root: string; commonDir: string } |
   for (;;) {
     const dotGit = join(dir, ".git");
     const st = statOrNull(dotGit);
-    if (st?.isDirectory()) return { root: realpathSync(dir), commonDir: realpathSync(dotGit) };
+    if (st?.isDirectory()) return { root: realPath(dir), commonDir: realPath(dotGit) };
     if (st?.isFile()) {
       const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(dotGit, "utf8"));
       if (!m) return null;
@@ -105,7 +105,7 @@ export function findRepoFast(cwd: string): { root: string; commonDir: string } |
       const commondir = statOrNull(join(gitdir, "commondir"))
         ? readFileSync(join(gitdir, "commondir"), "utf8").trim()
         : ".";
-      return { root: realpathSync(dir), commonDir: realpathSync(resolve(gitdir, commondir)) };
+      return { root: realPath(dir), commonDir: realPath(resolve(gitdir, commondir)) };
     }
     const parent = dirname(dir);
     if (parent === dir) return null;

@@ -1,6 +1,7 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { realPath } from "@lanekeeper/analysis/git";
 import { hex16 } from "@lanekeeper/protocol/hash";
 
 export interface DaemonPaths {
@@ -36,7 +37,7 @@ function privateSocketDir(): string {
 /** One daemon per repository, keyed by the git common dir shared by all its worktrees. */
 export function daemonPaths(gitCommonDir: string): DaemonPaths {
   // Canonical path, so every caller (CLI, hooks, server) derives the same socket however it found the repo.
-  const commonDir = existsSync(gitCommonDir) ? realpathSync(gitCommonDir) : gitCommonDir;
+  const commonDir = existsSync(gitCommonDir) ? realPath(gitCommonDir) : gitCommonDir;
   const stateDir = join(commonDir, "lanekeeper");
   const key = hex16(commonDir);
   let socket = join(stateDir, "daemon.sock");

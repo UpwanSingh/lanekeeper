@@ -64,7 +64,7 @@ function checkout(dir: string): Checkout {
 
 /** Creates a repo on branch `main` with `files` committed as the initial commit. */
 export function makeRepo(files: Files = { "README.md": "# fixture\n" }): FixtureRepo {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "lk-fixture-")));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "lk-fixture-")));
   const dir = join(root, "main");
   mkdirSync(dir);
   const main = checkout(dir);
@@ -83,7 +83,8 @@ export function makeRepo(files: Files = { "README.md": "# fixture\n" }): Fixture
       return checkout(path);
     },
     cleanup() {
-      rmSync(root, { recursive: true, force: true });
+      // On Windows a daemon that was just told to stop may still hold its database for a moment.
+      rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
     },
   };
 }

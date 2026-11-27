@@ -6,13 +6,19 @@ import { afterEach, describe, expect, it } from "vitest";
 import { Store } from "../src/index.ts";
 
 let dirs: string[] = [];
+let stores: Store[] = [];
 function open() {
   const dir = mkdtempSync(join(tmpdir(), "lk-store-"));
   dirs.push(dir);
-  return { dir, store: Store.open(join(dir, "lanekeeper")) };
+  const store = Store.open(join(dir, "lanekeeper"));
+  stores.push(store);
+  return { dir, store };
 }
 afterEach(() => {
+  // Close first: Windows can't delete a database file that is still open.
+  for (const s of stores) s.close();
   for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  stores = [];
   dirs = [];
 });
 
@@ -51,7 +57,8 @@ describe("Store", () => {
   it("creates a private state dir, runs migrations once and reopens", () => {
     const { dir, store } = open();
     expect(store.schemaVersion()).toBeGreaterThan(0);
-    expect(statSync(join(dir, "lanekeeper")).mode & 0o777).toBe(0o700);
+    // POSIX permissions; Windows has ACLs instead.
+    if (process.platform !== "win32") expect(statSync(join(dir, "lanekeeper")).mode & 0o777).toBe(0o700);
     store.setMeta("k", "v");
     store.close();
     const again = Store.open(join(dir, "lanekeeper"));
