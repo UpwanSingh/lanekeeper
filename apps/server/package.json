@@ -15,9 +15,12 @@
     "@lanekeeper/rules": "workspace:*",
     "@lanekeeper/store": "workspace:*",
     "hono": "4.13.22",
+    "ws": "^8.23.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^26.6.6"
+    "@lanekeeper/daemon": "workspace:*",
+    "@types/node": "^26.6.6",
+    "@types/ws": "^8.18.2"
   }
 }

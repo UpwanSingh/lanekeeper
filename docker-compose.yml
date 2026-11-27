@@ -1,5 +1,5 @@
-# Self-hosted Lanekeeper API (SETUP.md, "Self-hosted server"; ADR 0014). Team sync (the room WebSocket) is
-# hosted-only in this release. Data lives in the `lanekeeper-data` volume.
+# Self-hosted Lanekeeper API and team sync (SETUP.md, "Self-hosted server"; ADR 0014). Data, including each
+# repository's room, lives in the `lanekeeper-data` volume.
 #   API_URL=https://lanekeeper.internal APP_URL=https://app.lanekeeper.internal SECRETS_KEY=... docker compose up -d
 services:
   server:
@@ -17,6 +17,8 @@ services:
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
       GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
       SECRETS_KEY: ${SECRETS_KEY:-}
+      # Local testing only: honored only while API_URL is http://localhost or 127.0.0.1.
+      DEV_LOGIN: ${DEV_LOGIN:-}
     volumes:
       - lanekeeper-data:/data
     restart: unless-stopped

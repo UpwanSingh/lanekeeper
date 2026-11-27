@@ -1,12 +1,13 @@
 // The self-hosted Lanekeeper API (PLAN.md §27). Runs the same Hono routes as the Cloudflare host against a
-// node:sqlite-backed `Db`. Team sync (the room WebSocket) is Cloudflare-only in this release — see room-stub.
-import type { IncomingMessage } from "node:http";
+// node:sqlite-backed `Db`, and team sync on the same room core as the cloud's Durable Object (room.ts).
+import type { IncomingMessage, Server } from "node:http";
+import { dirname, join } from "node:path";
 import { serve } from "@hono/node-server";
 import { app } from "@lanekeeper/cloud/app";
 import type { AppEnv } from "@lanekeeper/cloud/auth";
 import { syncSeats } from "@lanekeeper/cloud/seats";
 import { openServerDb } from "./db.ts";
-import { ROOM_STUB } from "./room-stub.ts";
+import { NodeRooms } from "./room.ts";
 
 /** The optional settings the routes read; nothing else from the environment reaches `c.env`. */
 const OPTIONAL_KEYS = [
@@ -29,7 +30,7 @@ export interface ServerOptions {
   port?: number;
   /** Hostname to bind (default 127.0.0.1 unless HOST is set). */
   hostname?: string;
-  /** Path to the sqlite file; `:memory:` for an ephemeral database. */
+  /** Path to the sqlite file; `:memory:` for an ephemeral database. Rooms are stored beside it, in `rooms/`. */
   databasePath: string;
   /** API's own public URL (also used to detect dev-login eligibility). */
   apiUrl: string;
@@ -78,7 +79,17 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const optional = Object.fromEntries(
     OPTIONAL_KEYS.flatMap((k) => (opts.env?.[k] ? [[k, opts.env[k]]] : [])),
   ) as Partial<AppEnv>;
-  const env: AppEnv = { ...optional, APP_URL: opts.appUrl, API_URL: opts.apiUrl, DB: db, ROOM: ROOM_STUB };
+  const rooms = new NodeRooms(
+    opts.databasePath === ":memory:" ? null : join(dirname(opts.databasePath), "rooms"),
+  );
+  const env: AppEnv = {
+    ...optional,
+    APP_URL: opts.appUrl,
+    API_URL: opts.apiUrl,
+    DB: db,
+    ROOM: rooms.namespace(),
+  };
+  rooms.bind(env);
 
   const seatTimer = opts.seatSyncIntervalMs ?? 24 * 60 * 60 * 1000;
   let timer: ReturnType<typeof setInterval> | null = null;
@@ -108,6 +119,39 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     },
     port,
     hostname,
+  }) as Server;
+  // Room WebSockets: the same API route authenticates the upgrade, then the room takes the socket.
+  server.on("upgrade", (incoming: IncomingMessage, socket, head) => {
+    // A client that resets mid-handshake must not take the server down with an unhandled socket error.
+    socket.on("error", (err) => console.warn(`room upgrade socket: ${err.message}`));
+    const started = performance.now();
+    const request = new Request(new URL(incoming.url ?? "/", `http://${incoming.headers.host ?? hostname}`), {
+      headers: Object.entries(incoming.headers).flatMap(([k, v]) =>
+        v === undefined ? [] : [[k, Array.isArray(v) ? v.join(", ") : v] as [string, string]],
+      ),
+    });
+    rooms
+      .upgrade(incoming, socket, head, async (ROOM) => {
+        const res = await app.fetch(request, {
+          ...env,
+          ROOM,
+          CLIENT_IP: clientAddress(incoming, trustProxy),
+        });
+        if (opts.logRequests)
+          console.log(
+            JSON.stringify({
+              type: "upgrade",
+              path: new URL(request.url).pathname,
+              status: res.ok ? 101 : res.status,
+              ms: Math.round(performance.now() - started),
+            }),
+          );
+        return res;
+      })
+      .catch((err) => {
+        console.error(`room upgrade: ${String(err)}`);
+        socket.destroy();
+      });
   });
   const url = `http://${hostname}:${port}`;
 
@@ -116,6 +160,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     env,
     async close() {
       if (timer) clearInterval(timer);
+      rooms.close();
       await new Promise<void>((resolve) => server.close(() => resolve()));
       closeDb();
     },

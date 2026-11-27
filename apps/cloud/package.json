@@ -26,6 +26,7 @@
     "./store": "./src/store.ts",
     "./db": "./src/db.ts",
     "./crypto": "./src/crypto.ts",
-    "./seats": "./src/seats.ts"
+    "./seats": "./src/seats.ts",
+    "./room-core": "./src/room-core.ts"
   }
 }

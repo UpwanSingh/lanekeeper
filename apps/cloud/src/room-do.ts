@@ -1,270 +1,49 @@
-// The RepoRoom Durable Object: one per repository, hosting @lanekeeper/room behind hibernatable WebSockets.
-// Identity comes only from the X-LK-* headers the Worker sets after authenticating the caller. Every change is
-// written to the object's SQLite storage, one row per lane, change set, claim and clash, before anyone hears about
-// it; clash history and billing seats go to D1.
+// The RepoRoom Durable Object: one per repository, hosting the shared room core (room-core.ts) behind hibernatable
+// WebSockets, the object's SQLite storage and its alarm. Clash history and billing seats go to D1.
 import { DurableObject } from "cloudflare:workers";
-import {
-  type Clash,
-  ClientMessageSchema,
-  DEFAULT_CONFIG,
-  MAX_SYNC_MESSAGE_BYTES,
-  type ServerMessage,
-} from "@lanekeeper/protocol";
-import { Room, type RoomOutput, type RoomSnapshot } from "@lanekeeper/room";
-import { rulesConfigFrom } from "@lanekeeper/rules";
 import type { AppEnv } from "./auth.ts";
-import { d1 } from "./db.ts";
-import { clashMessage, notify } from "./slack.ts";
-import { markActiveDev, recordClashes } from "./store.ts";
+import { type Attachment, RoomCore, type RoomSocket, type RoomSummary } from "./room-core.ts";
 
-/** Per-socket identity, kept across hibernation (≤ 16 KiB). */
-interface Attachment {
-  userId: string;
-  login: string;
-  repoId: string;
-  orgId: string;
-  /** API token behind the socket (null for a dashboard session); re-checked while the socket lives. */
-  tokenId: string | null;
-  checkedAt: number;
-  /** Set by the socket's hello; a socket speaks for one machine. */
-  machineId: string | null;
+/** A hibernatable WebSocket as the core sees it; the attachment survives hibernation. */
+function roomSocket(ws: WebSocket): RoomSocket {
+  return {
+    send: (text) => ws.send(text),
+    close: (code, reason) => ws.close(code, reason),
+    attachment: () => ws.deserializeAttachment() as Attachment,
+    attach: (att) => ws.serializeAttachment(att),
+  };
 }
 
-/** Rooms use the default rules: a repository's own config file lives on its developers' machines. */
-const RULES = rulesConfigFrom(DEFAULT_CONFIG);
-/** How often a socket's token and membership are re-checked (revocation reaches live sockets within this). */
-const RECHECK_MS = 60_000;
-
-const TABLES = `
-  CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-  CREATE TABLE IF NOT EXISTS lanes (id TEXT PRIMARY KEY, json TEXT NOT NULL);
-  CREATE TABLE IF NOT EXISTS change_sets (lane_id TEXT PRIMARY KEY, json TEXT NOT NULL);
-  CREATE TABLE IF NOT EXISTS claims (id TEXT PRIMARY KEY, lane_id TEXT NOT NULL, json TEXT NOT NULL);
-  CREATE TABLE IF NOT EXISTS clashes (id TEXT PRIMARY KEY, json TEXT NOT NULL);
-  CREATE TABLE IF NOT EXISTS machines (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, seen TEXT NOT NULL);
-  CREATE TABLE IF NOT EXISTS claim_results (id TEXT PRIMARY KEY, json TEXT NOT NULL, at INTEGER NOT NULL);
-`;
-
 export class RepoRoom extends DurableObject<AppEnv> {
-  private room = new Room();
+  private core!: RoomCore;
 
   constructor(ctx: DurableObjectState, env: AppEnv) {
     super(ctx, env);
     ctx.blockConcurrencyWhile(async () => {
-      ctx.storage.sql.exec(TABLES);
-      this.room = this.load();
-    });
-  }
-
-  /** The room as stored. */
-  private load(): Room {
-    const sql = this.ctx.storage.sql;
-    const rows = <T>(q: string) => sql.exec(q).toArray() as T[];
-    const json = <T>(table: string) =>
-      rows<{ json: string }>(`SELECT json FROM ${table}`).map((r) => JSON.parse(r.json) as T);
-    const meta = Object.fromEntries(
-      rows<{ key: string; value: string }>("SELECT key, value FROM meta").map((r) => [r.key, r.value]),
-    );
-    const machines = rows<{ id: string; user_id: string; seen: string }>(
-      "SELECT id, user_id, seen FROM machines",
-    );
-    const snapshot: RoomSnapshot = {
-      version: Number(meta.version ?? 0),
-      lanes: json("lanes"),
-      changeSets: json("change_sets"),
-      claims: json("claims"),
-      clashes: json("clashes"),
-      seen: Object.fromEntries(machines.map((m) => [m.id, JSON.parse(m.seen) as string[]])),
-      machines: Object.fromEntries(machines.map((m) => [m.id, m.user_id])),
-      claimResults: Object.fromEntries(
-        rows<{ id: string; json: string }>("SELECT id, json FROM claim_results").map((r) => [
-          r.id,
-          JSON.parse(r.json) as ServerMessage,
-        ]),
-      ),
-    };
-    return new Room(snapshot);
-  }
-
-  /** Writes what a message or alarm changed, in one transaction. */
-  private persist(out: RoomOutput, from?: { machineId: string; messageId: string }): void {
-    const sql = this.ctx.storage.sql;
-    const put = (q: string, ...params: unknown[]) => void sql.exec(q, ...params);
-    this.ctx.storage.transactionSync(() => {
-      for (const m of out.broadcast) {
-        if (m.type !== "delta") continue;
-        const d = m.delta;
-        for (const l of d.lanes ?? [])
-          put("INSERT OR REPLACE INTO lanes (id, json) VALUES (?, ?)", l.id, JSON.stringify(l));
-        for (const c of d.changeSets ?? [])
-          put(
-            "INSERT OR REPLACE INTO change_sets (lane_id, json) VALUES (?, ?)",
-            c.laneId,
-            JSON.stringify(c),
-          );
-        for (const c of d.claims ?? [])
-          put(
-            "INSERT OR REPLACE INTO claims (id, lane_id, json) VALUES (?, ?, ?)",
-            c.id,
-            c.laneId,
-            JSON.stringify(c),
-          );
-        for (const c of d.clashes ?? [])
-          put("INSERT OR REPLACE INTO clashes (id, json) VALUES (?, ?)", c.id, JSON.stringify(c));
-        for (const id of d.removedLanes ?? []) {
-          put("DELETE FROM lanes WHERE id = ?", id);
-          put("DELETE FROM change_sets WHERE lane_id = ?", id);
-          put("DELETE FROM claims WHERE lane_id = ?", id);
-        }
-        for (const id of d.removedClaims ?? []) put("DELETE FROM claims WHERE id = ?", id);
-        for (const id of d.resolvedClashes ?? []) put("DELETE FROM clashes WHERE id = ?", id);
-        put("INSERT OR REPLACE INTO meta (key, value) VALUES ('version', ?)", String(m.version));
-      }
-      if (from) {
-        const rec = this.room.machineRecord(from.machineId);
-        if (rec.userId)
-          put(
-            "INSERT OR REPLACE INTO machines (id, user_id, seen) VALUES (?, ?, ?)",
-            from.machineId,
-            rec.userId,
-            JSON.stringify(rec.seen),
-          );
-        const result = this.room.claimResult(from.messageId);
-        if (result) {
-          put(
-            "INSERT OR REPLACE INTO claim_results (id, json, at) VALUES (?, ?, ?)",
-            from.messageId,
-            JSON.stringify(result),
-            Date.now(),
-          );
-          put(
-            "DELETE FROM claim_results WHERE id NOT IN (SELECT id FROM claim_results ORDER BY at DESC LIMIT 1000)",
-          );
-        }
-      }
+      const sql = ctx.storage.sql;
+      this.core = new RoomCore({
+        env,
+        sql: {
+          exec: (q, ...params) => sql.exec(q, ...params).toArray() as Record<string, unknown>[],
+          transaction: (fn) => ctx.storage.transactionSync(fn),
+        },
+        sockets: () => ctx.getWebSockets().map(roomSocket),
+        setAlarm: (at) => (at === null ? ctx.storage.deleteAlarm() : ctx.storage.setAlarm(at)),
+      });
     });
   }
 
   override async fetch(request: Request): Promise<Response> {
-    const userId = request.headers.get("X-LK-User");
-    const repoId = request.headers.get("X-LK-Repo");
-    const orgId = request.headers.get("X-LK-Org");
-    if (!userId || !repoId || !orgId || request.headers.get("Upgrade")?.toLowerCase() !== "websocket")
-      return new Response("expected an authenticated WebSocket upgrade", { status: 400 });
-    // Who this room is (alarms and notifications need it with no one connected).
-    for (const [key, value] of [
-      ["repo", repoId],
-      ["org", orgId],
-      ["org_slug", request.headers.get("X-LK-Org-Slug") ?? ""],
-      ["repo_name", request.headers.get("X-LK-Repo-Name") ?? ""],
-    ] as const)
-      this.ctx.storage.sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", key, value);
+    const attachment = this.core.accept(request.headers);
+    if (!attachment) return new Response("expected an authenticated WebSocket upgrade", { status: 400 });
     const { 0: client, 1: server } = new WebSocketPair();
-    this.ctx.acceptWebSocket(server, [userId]);
-    const attachment: Attachment = {
-      userId,
-      login: request.headers.get("X-LK-Login") ?? "",
-      repoId,
-      orgId,
-      tokenId: request.headers.get("X-LK-Token") || null,
-      checkedAt: Date.now(),
-      machineId: null,
-    };
+    this.ctx.acceptWebSocket(server, [attachment.userId]);
     server.serializeAttachment(attachment);
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  /** Closes the socket when its token was revoked or its user left the org. */
-  private async stillAllowed(ws: WebSocket, att: Attachment): Promise<boolean> {
-    if (Date.now() - att.checkedAt < RECHECK_MS) return true;
-    const db = d1(this.env.DB);
-    const member = await db.first(
-      "SELECT 1 FROM memberships WHERE org_id = ? AND user_id = ?",
-      att.orgId,
-      att.userId,
-    );
-    const token = att.tokenId
-      ? await db.first("SELECT 1 FROM api_tokens WHERE id = ? AND revoked_at IS NULL", att.tokenId)
-      : true;
-    if (!member || !token) {
-      ws.close(4001, "access revoked");
-      return false;
-    }
-    att.checkedAt = Date.now();
-    ws.serializeAttachment(att);
-    return true;
-  }
-
   override async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
-    const att = ws.deserializeAttachment() as Attachment;
-    const send = (m: ServerMessage) => ws.send(JSON.stringify(m));
-    if (!(await this.stillAllowed(ws, att))) return;
-    const bytes =
-      typeof message === "string" ? new TextEncoder().encode(message).byteLength : message.byteLength;
-    if (typeof message !== "string" || bytes > MAX_SYNC_MESSAGE_BYTES)
-      return send({
-        type: "error",
-        code: "bad_message",
-        message: `send JSON text messages under ${MAX_SYNC_MESSAGE_BYTES} bytes`,
-        ...idOf(typeof message === "string" ? message : ""),
-      });
-    let raw: unknown;
-    try {
-      raw = JSON.parse(message);
-    } catch {
-      return send({ type: "error", code: "bad_message", message: "not JSON", ...idOf(message) });
-    }
-    const parsed = ClientMessageSchema.safeParse(raw);
-    if (!parsed.success)
-      return send({
-        type: "error",
-        code: "bad_message",
-        message: parsed.error.issues
-          .map((i) => `${i.path.join(".")}: ${i.message}`)
-          .join("; ")
-          .slice(0, 500),
-        ...idOf(raw),
-      });
-    const msg = parsed.data;
-    // A browser session observes: it may watch, ping and acknowledge, never speak for a machine.
-    if (!att.tokenId && !["watch", "ping", "clash_ack"].includes(msg.type))
-      return send({ type: "error", id: msg.id, code: "forbidden", message: "the dashboard can only watch" });
-    if (msg.type === "hello") {
-      if (att.machineId && att.machineId !== msg.machineId)
-        return send({
-          type: "error",
-          id: msg.id,
-          code: "forbidden",
-          message: "a socket speaks for one machine",
-        });
-      // Lane owners are who signed in, not what the client says.
-      for (const l of msg.lanes) l.owner = { login: att.login };
-    } else if (msg.type !== "ping" && msg.type !== "watch" && att.tokenId && !att.machineId) {
-      return send({ type: "error", id: msg.id, code: "bad_message", message: "send hello first" });
-    }
-    if (msg.type === "lane_update") msg.lane.owner = { login: att.login };
-    const now = new Date().toISOString();
-    const machineId = msg.type === "hello" ? msg.machineId : (att.machineId ?? "");
-    const out = this.room.apply(msg, { machineId, userId: att.userId, now, config: RULES });
-    try {
-      this.persist(out, { machineId, messageId: msg.id });
-    } catch (err) {
-      // Nothing is acknowledged or broadcast unless it is stored: drop the in-memory change and say so.
-      console.error(`room: could not store ${msg.type} ${msg.id}: ${String(err)}`);
-      this.room = this.load();
-      return send({
-        type: "error",
-        id: msg.id,
-        code: "internal",
-        message: "the room could not store this change; it will be retried",
-      });
-    }
-    if (msg.type === "hello" && !out.reply.some((m) => m.type === "error")) {
-      att.machineId = msg.machineId;
-      ws.serializeAttachment(att);
-    }
-    await this.deliver(out, ws, now);
-    if (msg.type === "hello") await markActiveDev(d1(this.env.DB), att.orgId, att.userId, now);
+    await this.core.message(roomSocket(ws), message);
   }
 
   override async webSocketClose(ws: WebSocket, code: number, reason: string): Promise<void> {
@@ -272,92 +51,11 @@ export class RepoRoom extends DurableObject<AppEnv> {
   }
 
   override async alarm(): Promise<void> {
-    const now = new Date().toISOString();
-    const out = this.room.tick(now, RULES);
-    this.persist(out);
-    await this.deliver(out, null, now, true);
+    await this.core.alarm();
   }
 
   /** Live counts for the dashboard's org overview (RPC from the Worker). */
-  async summary(): Promise<{ lanes: number; agents: number; openHigh: number; openWarn: number }> {
-    const st = this.room.state();
-    const open = st.clashes.filter((c) => c.state === "open");
-    return {
-      lanes: st.lanes.filter((l) => l.status === "active").length,
-      agents: st.lanes.reduce((n, l) => n + l.agents.length, 0),
-      openHigh: open.filter((c) => c.severity === "high").length,
-      openWarn: open.filter((c) => c.severity === "warn").length,
-    };
+  async summary(): Promise<RoomSummary> {
+    return this.core.summary();
   }
-
-  private meta(key: "repo" | "org" | "org_slug" | "repo_name"): string | null {
-    const row = this.ctx.storage.sql.exec("SELECT value FROM meta WHERE key = ?", key).toArray()[0];
-    return row ? String(row.value) : null;
-  }
-
-  /** Slack alert for a new high clash (a no-op unless the org connected Slack). */
-  private alert(clash: Clash): Promise<boolean> {
-    const orgId = this.meta("org");
-    const repoId = this.meta("repo");
-    if (!orgId || !repoId) return Promise.resolve(false);
-    const link = `${this.env.APP_URL}/${this.meta("org_slug") ?? ""}/repos/${repoId}?clash=${clash.id}`;
-    const repo = { displayName: this.meta("repo_name") ?? "a repository" };
-    return notify(
-      this.env,
-      orgId,
-      "highClashes",
-      `clash:${repoId}:${clash.id}`,
-      clashMessage(clash, repo, link),
-    );
-  }
-
-  /** Replies, broadcasts, records history, and (after changes or on alarms) schedules the next alarm. */
-  private async deliver(
-    out: RoomOutput,
-    sender: WebSocket | null,
-    now: string,
-    reschedule = false,
-  ): Promise<void> {
-    for (const m of out.reply) sender?.send(JSON.stringify(m));
-    for (const m of out.broadcast) {
-      const text = JSON.stringify(m);
-      for (const ws of this.ctx.getWebSockets()) {
-        try {
-          ws.send(text);
-        } catch (err) {
-          console.warn(`room: dropping a closed socket: ${String(err)}`);
-        }
-      }
-    }
-    const opened: Clash[] = [];
-    const resolved: string[] = [];
-    for (const m of out.broadcast) {
-      if (m.type !== "delta") continue;
-      opened.push(...(m.delta.clashes ?? []));
-      resolved.push(...(m.delta.resolvedClashes ?? []));
-    }
-    const repoId = this.meta("repo");
-    const next = this.room.nextAlarm();
-    await Promise.all([
-      repoId && (opened.length || resolved.length)
-        ? recordClashes(d1(this.env.DB), repoId, opened, resolved, now)
-        : undefined,
-      out.broadcast.length || reschedule
-        ? next
-          ? this.ctx.storage.setAlarm(Date.parse(next))
-          : this.ctx.storage.deleteAlarm()
-        : undefined,
-      ...out.newHighClashes.map((clash) => this.alert(clash)),
-    ]);
-  }
-}
-
-/** The message id, when an unusable message still has one (so the sender can stop retrying it). */
-function idOf(raw: unknown): { id?: string } {
-  if (typeof raw === "string") {
-    const m = /"id"\s*:\s*"([^"]{1,64})"/.exec(raw.slice(0, 200));
-    return m ? { id: m[1]! } : {};
-  }
-  const id = raw && typeof raw === "object" ? (raw as { id?: unknown }).id : undefined;
-  return typeof id === "string" && id.length <= 64 ? { id } : {};
 }

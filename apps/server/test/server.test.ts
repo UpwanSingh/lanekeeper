@@ -1,6 +1,6 @@
 // The self-hosted Lanekeeper server end to end: start it with an ephemeral SQLite DB, exercise the same API
-// routes the cloud serves (auth, orgs, tokens, repos, billing), and check that the room WebSocket is honestly
-// declined with 503 (team sync is hosted-only in this release — PLAN.md §27 self-host v2.1).
+// routes the cloud serves (auth, orgs, tokens, repos, billing), and the room WebSocket's authentication. Team sync
+// across two machines is in sync.test.ts.
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -105,7 +105,7 @@ describe("self-hosted Lanekeeper server", () => {
     };
     expect(billing.billing).toMatchObject({ effectivePlan: "team", status: "trialing" });
 
-    // The overview reports zero live counts (self-host doesn't host the room).
+    // No machine has synced yet: the overview's live counts are zero.
     const overview = (await (await owner.call("GET", "/v1/orgs/acme/overview")).json()) as {
       repos: { live: { lanes: number; agents: number } }[];
     };
@@ -113,14 +113,18 @@ describe("self-hosted Lanekeeper server", () => {
     expect(overview.repos[0]!.live).toEqual({ lanes: 0, agents: 0, openHigh: 0, openWarn: 0 });
   });
 
-  it("refuses the room WebSocket with 503 and a message pointing at the cloud", async () => {
+  it("authenticates room WebSockets as the cloud does", async () => {
     const owner = await signIn("op2");
     await owner.call("POST", "/v1/orgs", { slug: "beta", name: "Beta" });
-    const token = (
-      (await (await owner.call("POST", "/v1/tokens", { name: "sync", scopes: ["sync"] })).json()) as {
-        token: string;
-      }
-    ).token;
+    await owner.call("POST", "/v1/orgs", { slug: "gamma", name: "Gamma" });
+    const mint = async (org?: string) =>
+      (
+        (await (
+          await owner.call("POST", "/v1/tokens", { name: "sync", scopes: ["sync"], ...(org ? { org } : {}) })
+        ).json()) as { token: string }
+      ).token;
+    const token = await mint();
+    const gammaOnly = await mint("gamma");
     const linked = (
       (await (
         await fetch(`${server.url}/v1/orgs/beta/repos`, {
@@ -130,26 +134,50 @@ describe("self-hosted Lanekeeper server", () => {
         })
       ).json()) as { repo: { id: string } }
     ).repo;
-    // A plain GET (without Upgrade) proves the route exists and is reachable with the token.
+    // Without Upgrade the route says so.
     const probe = await fetch(`${server.url}/v1/repos/${linked.id}/room`, {
       headers: { Authorization: `Bearer ${token}` },
     });
     expect(probe.status).toBe(400);
     expect(((await probe.json()) as { error: { code: string } }).error.code).toBe("upgrade_required");
 
-    // A real WebSocket upgrade reaches the stub; `.fetch()` returns a 503, so the handshake is refused.
-    const ws = new WebSocket(`${server.url.replace("http", "ws")}/v1/repos/${linked.id}/room`, {
-      headers: { Authorization: `Bearer ${token}` },
-    } as never);
-    const result = await new Promise<{ error: boolean; body?: string }>((resolve) => {
-      ws.addEventListener("open", () => resolve({ error: false }));
-      ws.addEventListener("error", (e: { message?: string } & Event) =>
-        resolve({ error: true, body: String(e.message ?? "") }),
+    const roomUrl = `${server.url.replace("http", "ws")}/v1/repos/${linked.id}/room`;
+    const open = (headers: Record<string, string>) =>
+      new Promise<WebSocket | null>((resolve) => {
+        const ws = new WebSocket(roomUrl, { headers } as never);
+        ws.addEventListener("open", () => resolve(ws));
+        ws.addEventListener("error", () => resolve(null));
+      });
+    // No token, or a token scoped to another org: the handshake is refused.
+    expect(await open({})).toBeNull();
+    expect(await open({ Authorization: `Bearer ${gammaOnly}` })).toBeNull();
+    // A browser session needs the dashboard's Origin.
+    expect(await open({ Cookie: owner.cookie, Origin: "https://evil.example" })).toBeNull();
+
+    const ws = await open({ Authorization: `Bearer ${token}` });
+    expect(ws).not.toBeNull();
+    const reply = new Promise<{ type: string; id?: string }>((resolve) =>
+      ws!.addEventListener("message", (e) => resolve(JSON.parse(String(e.data)))),
+    );
+    ws!.send(JSON.stringify({ type: "ping", id: "p1" }));
+    expect(await reply).toMatchObject({ type: "pong", id: "p1" });
+    ws!.close();
+
+    // A client that hangs up mid-handshake doesn't take the server down.
+    const { connect } = await import("node:net");
+    const { port } = new URL(server.url);
+    for (let i = 0; i < 5; i++) {
+      const raw = connect(Number(port), "127.0.0.1");
+      raw.on("error", () => {});
+      raw.write(
+        `GET /v1/repos/${linked.id}/room HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\n` +
+          `Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n` +
+          `Authorization: Bearer ${token}\r\n\r\n`,
       );
-    });
-    expect(result.error).toBe(true);
-    // The handshake was refused (the stub returns 503), so the connection erred rather than opened.
-    // Node's WebSocket surfaces no handshake body here — error presence is the whole signal.
+      raw.resetAndDestroy();
+    }
+    await new Promise((r) => setTimeout(r, 200));
+    expect((await fetch(`${server.url}/v1/health`)).status).toBe(200);
   });
 
   it("rate-limits by the socket address, ignoring client-sent IP headers", async () => {
