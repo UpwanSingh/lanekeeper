@@ -113,11 +113,20 @@ export function findRepoFast(cwd: string): { root: string; commonDir: string } |
   }
 }
 
+/**
+ * A Bun-compiled single-file binary: the program is the executable itself, and `argv[1]` is a path inside its
+ * embedded file system (`/$bunfs/…`, or `…~BUN…` on Windows), not a script to pass back to it.
+ */
+function compiledBinary(entry: string): boolean {
+  return entry.startsWith("/$bunfs/") || entry.includes("~BUN");
+}
+
 /** Starts a detached daemon for `root` by re-running this program (the lanekeeper CLI) with `daemon run`. */
 export function spawnDaemonProcess(root: string): ChildProcess | undefined {
   const entry = process.argv[1];
   if (!entry) return undefined;
-  const child = spawn(process.execPath, [entry, "daemon", "run", "--repo", root], {
+  const program = compiledBinary(entry) ? [] : [entry];
+  const child = spawn(process.execPath, [...program, "daemon", "run", "--repo", root], {
     cwd: root,
     detached: true,
     stdio: "ignore",

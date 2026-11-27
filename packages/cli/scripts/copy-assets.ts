@@ -1,4 +1,5 @@
-// Puts runtime assets next to a bundle: tree-sitter's own wasm, grammar wasms and tags queries.
+// Puts runtime assets next to a bundle: tree-sitter's own wasm (in wasm/), grammar wasms and tags queries. Every asset
+// sits in a subdirectory: a Bun-compiled binary embeds top-level files under a literal "./" it can't read back.
 // Usage: node copy-assets.ts [distDir] (default: the CLI's dist/).
 import { copyFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -12,9 +13,10 @@ const require = createRequire(join(analysis, "package.json"));
 const dist = process.argv[2] ? resolve(process.argv[2]) : join(pkg, "dist");
 mkdirSync(join(dist, "grammars"), { recursive: true });
 mkdirSync(join(dist, "queries"), { recursive: true });
+mkdirSync(join(dist, "wasm"), { recursive: true });
 copyFileSync(
   join(dirname(require.resolve("web-tree-sitter")), "web-tree-sitter.wasm"),
-  join(dist, "web-tree-sitter.wasm"),
+  join(dist, "wasm", "web-tree-sitter.wasm"),
 );
 for (const f of readdirSync(join(analysis, "src", "parse", "queries")))
   copyFileSync(join(analysis, "src", "parse", "queries", f), join(dist, "queries", f));

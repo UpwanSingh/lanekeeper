@@ -116,6 +116,15 @@ export function grammarPath(spec: LangSpec): string | null {
   }
 }
 
+/**
+ * Where web-tree-sitter finds its own wasm: `wasm/` next to the bundle (the CLI, the Action, a compiled binary), else
+ * its default beside the library (development).
+ */
+function locateRuntime(name: string, scriptDirectory: string): string {
+  const shipped = fileURLToPath(new URL(`./wasm/${name}`, import.meta.url));
+  return existsSync(shipped) ? shipped : scriptDirectory + name;
+}
+
 let init: Promise<void> | null = null;
 const languages = new Map<LangId, Promise<Language | null>>();
 
@@ -124,7 +133,7 @@ export function loadLanguage(id: LangId): Promise<Language | null> {
   let p = languages.get(id);
   if (!p) {
     if (!init) {
-      init = Parser.init();
+      init = Parser.init({ locateFile: locateRuntime });
       init.catch(() => {
         init = null;
       });
