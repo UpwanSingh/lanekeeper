@@ -31,7 +31,7 @@ export interface PolicyDecision {
 }
 
 const matchesAny = (globs: string[] | undefined, value: string): boolean =>
-  globs !== undefined && globs.some((g) => globToRegExp(g).test(value));
+  globs?.some((g) => globToRegExp(g).test(value)) ?? false;
 
 /** Whether a rule's `match` selects this edit (no `match` means every path). */
 function ruleMatches(rule: PolicyRule, ctx: PolicyEditContext): boolean {

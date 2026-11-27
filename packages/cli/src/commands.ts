@@ -609,27 +609,6 @@ const telemetry: CommandDef = {
   },
 };
 
-function stub(
-  name: string,
-  usage: string,
-  summary: string,
-  group: CommandDef["group"],
-  message: string,
-): CommandDef {
-  return {
-    name,
-    usage,
-    summary,
-    group,
-    async run() {
-      print(message);
-      return EXIT.ok;
-    },
-  };
-}
-
-const ENTERPRISE = "This is part of Lanekeeper Enterprise (coming in v2).";
-
 const init: CommandDef = {
   name: "init",
   usage: "lk init [--yes] [--plugin] [--ci] [--json]",

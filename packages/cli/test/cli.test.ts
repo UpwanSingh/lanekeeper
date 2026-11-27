@@ -121,7 +121,7 @@ describe("lk on a three-worktree repository", () => {
     expect(lk(berlin.dir, "daemon", "logs").out).toMatch(/daemon started/);
   });
 
-  it("prints doctor checks, help, version, team sign-in errors and enterprise stubs", () => {
+  it("prints doctor checks, help, version, team sign-in errors and an empty usage report", () => {
     const { berlin } = fixture();
     const doctor = lk(berlin.dir, "doctor");
     expect(doctor.out).toMatch(/git ≥ 2\.38/);
