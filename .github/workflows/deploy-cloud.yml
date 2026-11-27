@@ -1,0 +1,56 @@
+# Team service deploy (PLAN.md §32; ADR 0016): staging on every push to master that touches the Worker, production
+# only by hand (Actions → Deploy cloud → Run workflow → production). D1 migrations are applied before the Worker
+# is deployed. Rollback: `wrangler rollback --env <env>` returns to the previous Worker version (migrations are
+# additive, so the previous version runs against the newer schema).
+#
+# Off until the repository variable CLOUD_DEPLOY is "true" and the CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID
+# secrets exist (SETUP.md).
+name: Deploy cloud
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - apps/cloud/**
+      - packages/protocol/**
+      - packages/room/**
+      - packages/rules/**
+      - pnpm-lock.yaml
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Where to deploy
+        type: choice
+        options: [staging, production]
+        default: staging
+
+concurrency:
+  group: deploy-cloud-${{ inputs.environment || 'staging' }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    if: vars.CLOUD_DEPLOY == 'true'
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment || 'staging' }}
+    env:
+      TARGET: ${{ inputs.environment || 'staging' }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @lanekeeper/cloud typecheck
+      - run: pnpm vitest run --project cloud
+      - name: Apply D1 migrations
+        run: pnpm --filter @lanekeeper/cloud exec wrangler d1 migrations apply "lanekeeper-$TARGET" --remote --env "$TARGET"
+      - name: Deploy the Worker
+        run: pnpm --filter @lanekeeper/cloud exec wrangler deploy --env "$TARGET"

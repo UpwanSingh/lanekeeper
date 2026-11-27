@@ -1,0 +1,73 @@
+#!/bin/sh
+# Installs Lanekeeper from GitHub Releases and checks the download against the release's SHA256SUMS.
+#
+#   curl -fsSL https://lanekeeper.dev/install | sh
+#
+# LANEKEEPER_VERSION       a version like 0.2.0 (default: the latest release)
+# LANEKEEPER_INSTALL_DIR   where the binary goes (default: ~/.local/bin)
+# LANEKEEPER_DOWNLOAD_URL  a base URL holding the release assets, instead of GitHub
+set -eu
+
+repo="lanekeeper/lanekeeper"
+die() {
+  echo "lanekeeper install: $*" >&2
+  exit 1
+}
+
+case "$(uname -s)" in
+Darwin) os=darwin ;;
+Linux) os=linux ;;
+*) die "no binary for $(uname -s); install with npm instead: npm i -g lanekeeper" ;;
+esac
+case "$(uname -m)" in
+x86_64 | amd64) arch=x64 ;;
+arm64 | aarch64) arch=arm64 ;;
+*) die "no binary for $(uname -m); install with npm instead: npm i -g lanekeeper" ;;
+esac
+asset="lk-$os-$arch"
+
+version="${LANEKEEPER_VERSION:-latest}"
+if [ -n "${LANEKEEPER_DOWNLOAD_URL:-}" ]; then
+  base="$LANEKEEPER_DOWNLOAD_URL"
+elif [ "$version" = latest ]; then
+  base="https://github.com/$repo/releases/latest/download"
+else
+  base="https://github.com/$repo/releases/download/v${version#v}"
+fi
+dir="${LANEKEEPER_INSTALL_DIR:-$HOME/.local/bin}"
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+fetch() {
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL "$1" -o "$2" || die "could not download $1"
+  elif command -v wget >/dev/null 2>&1; then
+    wget -q "$1" -O "$2" || die "could not download $1"
+  else
+    die "needs curl or wget"
+  fi
+}
+fetch "$base/$asset" "$tmp/$asset"
+fetch "$base/SHA256SUMS" "$tmp/SHA256SUMS"
+
+expected="$(awk -v f="$asset" '$2 == f { print $1 }' "$tmp/SHA256SUMS")"
+[ -n "$expected" ] || die "SHA256SUMS has no entry for $asset"
+if command -v sha256sum >/dev/null 2>&1; then
+  actual="$(sha256sum "$tmp/$asset" | cut -d ' ' -f 1)"
+elif command -v shasum >/dev/null 2>&1; then
+  actual="$(shasum -a 256 "$tmp/$asset" | cut -d ' ' -f 1)"
+else
+  die "needs sha256sum or shasum to check the download"
+fi
+[ "$expected" = "$actual" ] || die "checksum mismatch for $asset (expected $expected, got $actual); nothing was installed"
+
+mkdir -p "$dir"
+chmod 755 "$tmp/$asset"
+mv "$tmp/$asset" "$dir/lanekeeper"
+ln -sf lanekeeper "$dir/lk"
+echo "Installed lanekeeper $("$dir/lanekeeper" --version) to $dir (also as lk)."
+case ":$PATH:" in
+*":$dir:"*) ;;
+*) echo "Add $dir to your PATH to run it." ;;
+esac
+echo "Next: run lk init in a repository."

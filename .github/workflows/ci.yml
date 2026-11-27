@@ -61,11 +61,11 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter web contrast
+      - run: pnpm --filter web run contrast
       - run: pnpm --filter web build
       - run: pnpm --filter web exec playwright install --with-deps chromium
-      - run: pnpm --filter web audit
-      - run: pnpm --filter web lighthouse
+      - run: pnpm --filter web run audit
+      - run: pnpm --filter web run lighthouse
       - uses: actions/upload-artifact@v4
         if: always()
         with:

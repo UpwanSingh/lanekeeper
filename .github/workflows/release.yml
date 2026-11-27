@@ -1,0 +1,264 @@
+# Release (PLAN.md §32; ADR 0016).
+#
+# On master, Changesets opens or updates the "Version packages" pull request while changesets are pending. Once it
+# merges, packages/cli/package.json carries a version with no v<version> tag yet, and (when the repository variable
+# RELEASE_ENABLED is "true") this workflow publishes it: npm with provenance, signed binaries and SBOMs on a GitHub
+# Release, the multi-arch self-host image on GHCR, the Homebrew formula and the Action repository.
+#
+# Run it by hand (Actions → Release → Run workflow) for a dry run: every artifact is built and each binary is
+# smoke-tested on its own platform; nothing is published.
+name: Release
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Build and smoke-test every artifact without publishing anything
+        type: boolean
+        default: true
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  BUN_VERSION: 1.4.5
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      mode: ${{ steps.plan.outputs.mode }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Version pull request
+        id: changesets
+        if: github.event_name == 'push'
+        uses: changesets/action@v2.1.2
+        with:
+          commit-message: Version packages
+          pr-title: Version packages
+      - name: Decide what this run does
+        id: plan
+        env:
+          DISPATCH: ${{ github.event_name == 'workflow_dispatch' }}
+          DRY_RUN: ${{ inputs.dry-run }}
+          HAS_CHANGESETS: ${{ steps.changesets.outputs.has-changesets }}
+          RELEASE_ENABLED: ${{ vars.RELEASE_ENABLED }}
+        run: |
+          version="$(node -p "require('./packages/cli/package.json').version")"
+          if [ "$DISPATCH" = true ] && [ "$DRY_RUN" = true ]; then
+            mode=dry-run
+          elif [ "$RELEASE_ENABLED" = true ] && [ "$HAS_CHANGESETS" != true ] \
+            && ! git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+            mode=publish
+          else
+            mode=none
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "lanekeeper $version: $mode" >> "$GITHUB_STEP_SUMMARY"
+
+  artifacts:
+    needs: plan
+    if: needs.plan.outputs.mode != 'none'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - run: pnpm install --frozen-lockfile
+      # npm tarball (+ publish --dry-run), Action bundle, binaries, repository SBOM, SHA256SUMS. The image is built
+      # multi-arch in its own job.
+      - run: node scripts/release/dry-run.ts --skip-docker
+      - run: node scripts/release/homebrew.ts "$VERSION" dist-release/SHA256SUMS dist-release/lanekeeper.rb
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: dist-release/
+          retention-days: 7
+
+  smoke:
+    needs: artifacts
+    name: smoke (${{ matrix.binary }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, binary: lk-linux-x64 }
+          - { os: ubuntu-24.04-arm, binary: lk-linux-arm64 }
+          - { os: macos-latest, binary: lk-darwin-arm64 }
+          - { os: macos-15-intel, binary: lk-darwin-x64 }
+          - { os: windows-latest, binary: lk-windows-x64.exe }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: dist-release
+      - run: chmod +x dist-release/bin/*
+      - run: scripts/release/smoke.sh "dist-release/bin/${{ matrix.binary }}"
+      - name: Install script, against these assets
+        if: runner.os != 'Windows'
+        run: |
+          mkdir -p "$RUNNER_TEMP/site"
+          cp dist-release/bin/* dist-release/SHA256SUMS "$RUNNER_TEMP/site/"
+          python3 -m http.server 8765 -d "$RUNNER_TEMP/site" >/dev/null 2>&1 &
+          sleep 2
+          LANEKEEPER_DOWNLOAD_URL=http://127.0.0.1:8765 LANEKEEPER_INSTALL_DIR="$RUNNER_TEMP/bin" sh apps/web/public/install
+          "$RUNNER_TEMP/bin/lk" --version
+
+  npm:
+    needs: [plan, smoke]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing (OIDC); provenance is attached automatically
+    steps:
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - run: npm install -g npm@11 # trusted publishing needs npm ≥ 11.5.1
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: dist-release
+      - name: Publish
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          DRY_RUN: ${{ needs.plan.outputs.mode != 'publish' }}
+        run: |
+          # The tarball pnpm packed (publishConfig applied), so npm publishes exactly what was smoke-tested.
+          if [ "$DRY_RUN" = true ]; then flag=--dry-run; else flag=; fi
+          npm publish $flag --access public "dist-release/npm/lanekeeper-$VERSION.tgz"
+
+  docker:
+    needs: [plan, smoke]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write # keyless cosign signature for the image
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - id: image
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/lanekeeper-server" >> "$GITHUB_OUTPUT"
+      - if: needs.plan.outputs.mode == 'publish'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: apps/server/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: ${{ needs.plan.outputs.mode == 'publish' }}
+          provenance: mode=max
+          sbom: true
+          tags: |
+            ${{ steps.image.outputs.name }}:${{ needs.plan.outputs.version }}
+            ${{ steps.image.outputs.name }}:latest
+      - if: needs.plan.outputs.mode == 'publish'
+        uses: sigstore/cosign-installer@v4.1.4
+      - if: needs.plan.outputs.mode == 'publish'
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: cosign sign --yes "$IMAGE@$DIGEST"
+
+  github-release:
+    needs: [plan, npm, docker]
+    if: needs.plan.outputs.mode == 'publish'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write # keyless cosign signature for SHA256SUMS
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: dist-release
+      - uses: sigstore/cosign-installer@v4.1.4
+      - name: Sign SHA256SUMS (keyless, GitHub OIDC)
+        run: cosign sign-blob --yes --bundle dist-release/SHA256SUMS.sigstore.json dist-release/SHA256SUMS
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          cd dist-release
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "v$VERSION" --generate-notes \
+            bin/* npm/*.tgz action/*.tgz sbom/*.json SHA256SUMS SHA256SUMS.sigstore.json lanekeeper.rb
+
+  distribute:
+    needs: [plan, github-release]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      ACTION_REPO_TOKEN: ${{ secrets.ACTION_REPO_TOKEN }}
+      HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: dist-release
+      - name: Action repository (lanekeeper/action, moving v1 tag)
+        if: env.ACTION_REPO_TOKEN != ''
+        run: |
+          git clone -q "https://x-access-token:$ACTION_REPO_TOKEN@github.com/lanekeeper/action.git" action
+          tar -xzf "dist-release/action/lanekeeper-action-$VERSION.tgz" -C action
+          cd action
+          git config user.name "$GITHUB_REPOSITORY_OWNER"
+          git config user.email "$GITHUB_REPOSITORY_OWNER@users.noreply.github.com"
+          git add -A
+          git commit -qm "lanekeeper action v$VERSION" || echo "no changes"
+          git tag -f "v$VERSION"
+          git tag -f v1
+          git push -q origin HEAD "refs/tags/v$VERSION" && git push -q -f origin refs/tags/v1
+      - name: Homebrew tap (lanekeeper/homebrew-tap)
+        if: env.HOMEBREW_TAP_TOKEN != ''
+        run: |
+          git clone -q "https://x-access-token:$HOMEBREW_TAP_TOKEN@github.com/lanekeeper/homebrew-tap.git" tap
+          mkdir -p tap/Formula
+          cp dist-release/lanekeeper.rb tap/Formula/lanekeeper.rb
+          cd tap
+          git config user.name "$GITHUB_REPOSITORY_OWNER"
+          git config user.email "$GITHUB_REPOSITORY_OWNER@users.noreply.github.com"
+          git add -A
+          git commit -qm "lanekeeper $VERSION" && git push -q origin HEAD

@@ -3,7 +3,8 @@ title: Quick start
 description: Install Lanekeeper, set up a repository, and see your first clash in about two minutes.
 ---
 
-Lanekeeper needs Node 22.13 or newer and git 2.38 or newer, on macOS, Linux or Windows.
+Lanekeeper needs git 2.38 or newer, on macOS, Linux or Windows. The npm package needs Node 22.13 or newer; the
+single-file binaries need nothing else.
 
 ## 1. Install
 
@@ -12,6 +13,25 @@ npm i -g lanekeeper
 ```
 
 This installs one program under two names, `lanekeeper` and `lk`.
+
+Without Node, install the binary for your platform instead. The script checks the download against the release's
+`SHA256SUMS` and puts it in `~/.local/bin`:
+
+```sh
+curl -fsSL https://lanekeeper.dev/install | sh
+```
+
+Or use Homebrew (`brew install lanekeeper/tap/lanekeeper`), or on Windows download `lk-windows-x64.exe` from the
+[GitHub release](https://github.com/lanekeeper/lanekeeper/releases/latest) and save it as `lanekeeper.exe` in a
+folder on your `PATH` (the hooks `lk init` writes call `lanekeeper`). Every release's `SHA256SUMS` is signed
+with Sigstore by the release workflow; to check it yourself:
+
+```sh
+cosign verify-blob SHA256SUMS --bundle SHA256SUMS.sigstore.json \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github.com/lanekeeper/lanekeeper/\.github/workflows/release\.yml@'
+sha256sum -c SHA256SUMS --ignore-missing
+```
 
 ## 2. Set up the repository
 

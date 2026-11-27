@@ -15,10 +15,13 @@
     "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm test:e2e",
     "bench": "pnpm --filter @lanekeeper/bench bench",
     "perf": "pnpm --filter @lanekeeper/bench perf",
-    "test:e2e": "pnpm --filter lanekeeper --filter @lanekeeper/action build && vitest run --root e2e"
+    "test:e2e": "pnpm --filter lanekeeper --filter @lanekeeper/action build && vitest run --root e2e",
+    "changeset": "changeset",
+    "release:dry-run": "node scripts/release/dry-run.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",
+    "@changesets/cli": "^3.0.3",
     "@types/node": "^26.6.6",
     "@vitest/coverage-v8": "^5.1.1",
     "tsup": "^9.0.0",
