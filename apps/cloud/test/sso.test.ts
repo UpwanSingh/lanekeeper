@@ -184,7 +184,7 @@ async function ssoSignIn(user: Omit<Grant, "nonce" | "challenge" | "redirectUri"
       .getSetCookie()
       .find((c) => c.startsWith("lk_session="))
       ?.split(";")[0] ?? null;
-  return { authorize, callback, sessionCookie };
+  return { authorize, callback, sessionCookie, stateCookie: cookie };
 }
 
 /** Signs in through SSO and returns the browser session. */
@@ -213,6 +213,23 @@ describe("SSO (OpenID Connect)", () => {
     // The same subject next time is the same user.
     const again = await ssoSession({ sub: "u-100", email: "dana@acme.example" });
     expect(again.me.user.id).toBe(me.user.id);
+
+    // A sign-in's state works once: replaying its cookie and state with another code is refused.
+    const replayCookie = first.stateCookie;
+    const code = randomUUID();
+    grants.set(code, {
+      nonce: q.get("nonce") ?? "",
+      challenge: q.get("code_challenge") ?? "",
+      redirectUri: q.get("redirect_uri") ?? "",
+      sub: "u-100",
+      email: "dana@acme.example",
+    });
+    const replay = await fetch(`${cloud.url}/v1/auth/sso/callback?code=${code}&state=${q.get("state")}`, {
+      redirect: "manual",
+      headers: { ...fromNewClient(), Cookie: replayCookie },
+    });
+    expect(replay.status).toBe(400);
+    expect((await errorOf(replay)).code).toBe("bad_state");
   });
 
   it("accepts ES256 ID tokens too", async () => {

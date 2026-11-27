@@ -108,8 +108,8 @@ A review agent went over the first version of this feature and found eight probl
 8. **Low**: test gaps (ES256, unknown `kid`, wrong `azp`, future `iat`, missing `nonce`, internal hosts outside
    local dev, redirects, error echo). All are now covered.
 
-Residual risks: the signed state cookie isn't recorded as used on the server, so a stolen cookie could be replayed
-within its 10 minutes. It is HttpOnly and cleared by the callback, and the IdP's code is single-use. A self-hosted
+Residual risks: none for state replay since M14: the callback records each state id in `sso_used_states`
+(migration 0004) and refuses a second use. A self-hosted
 server can still be pointed at an internal service through a public DNS name (see above). SSO isn't
 plan-gated yet (PLAN.md lists it under Enterprise).
 
@@ -132,5 +132,5 @@ plan-gated yet (PLAN.md lists it under Enterprise).
 - Node unit tests cover the internal-host rules outside local development, the email rule, never following
   redirects, not echoing network errors, and malformed tokens. The dashboard's SSO sign-in form and settings
   section pass axe in light and dark.
-- **Unverified**: no real IdP (Okta, Entra, Google, Keycloak) has been tried. The JWKS isn't cached, so it is
-  fetched on every callback.
+- **Unverified**: no real IdP (Okta, Entra, Google, Keycloak) has been tried. Since M14 the JWKS is cached for
+  10 minutes per issuer, and a token naming an unknown `kid` triggers one fresh fetch (key rotation).

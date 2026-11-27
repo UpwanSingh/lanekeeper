@@ -13,9 +13,10 @@ import {
 import { Room, type RoomOutput, type RoomSnapshot } from "@lanekeeper/room";
 import { rulesConfigFrom } from "@lanekeeper/rules";
 import type { AppEnv } from "./auth.ts";
+import { effectivePlan, planAllows } from "./billing/state.ts";
 import { d1 } from "./db.ts";
 import { clashMessage, notify } from "./slack.ts";
-import { markActiveDev, recordClashes } from "./store.ts";
+import { getBilling, markActiveDev, recordClashes } from "./store.ts";
 
 /** Per-socket identity (on Cloudflare it survives hibernation, so it stays small: ≤ 16 KiB). */
 export interface Attachment {
@@ -202,7 +203,7 @@ export class RoomCore {
     };
   }
 
-  /** Closes the socket when its token was revoked or its user left the org. */
+  /** Closes the socket when its token was revoked, its user left the org, or the org's Team plan lapsed. */
   private async stillAllowed(ws: RoomSocket, att: Attachment): Promise<boolean> {
     if (Date.now() - att.checkedAt < RECHECK_MS) return true;
     const db = d1(this.host.env.DB);
@@ -216,6 +217,10 @@ export class RoomCore {
       : true;
     if (!member || !token) {
       ws.close(4001, "access revoked");
+      return false;
+    }
+    if (!planAllows(effectivePlan(await getBilling(db, att.orgId), new Date().toISOString()), "team")) {
+      ws.close(4002, "team sync needs the Team plan");
       return false;
     }
     att.checkedAt = Date.now();

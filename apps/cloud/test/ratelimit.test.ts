@@ -1,6 +1,6 @@
 // Token-bucket rate limiter and the device-start route that uses it (apps/cloud/src/ratelimit.ts).
 import { describe, expect, it } from "vitest";
-import { tokenBucket } from "../src/ratelimit.ts";
+import { ipBucket, tokenBucket } from "../src/ratelimit.ts";
 import { startCloud } from "./harness.ts";
 
 describe("tokenBucket", () => {
@@ -29,6 +29,18 @@ describe("tokenBucket", () => {
     const b = tokenBucket(5, 0.001); // slow refill: nothing is full again soon, so eviction must kick in
     for (let i = 0; i < 25_000; i++) expect(b.allow(`ip-${i}`, 1000)).toBe(0);
     expect(b.size()).toBeLessThanOrEqual(10_000);
+  });
+});
+
+describe("ipBucket", () => {
+  it("keys IPv4 by address and IPv6 by its /64 prefix, however it is written", () => {
+    expect(ipBucket("203.0.113.7")).toBe("203.0.113.7");
+    expect(ipBucket("::ffff:203.0.113.7")).toBe("203.0.113.7");
+    expect(ipBucket("2001:db8:1:2:aaaa:bbbb:cccc:dddd")).toBe("2001:db8:1:2::/64");
+    expect(ipBucket("2001:DB8:1:2::99")).toBe("2001:db8:1:2::/64");
+    expect(ipBucket("2001:db8::1")).toBe("2001:db8:0:0::/64");
+    expect(ipBucket("2001:0db8:0000:0002::1")).toBe("2001:db8:0:2::/64");
+    expect(ipBucket("unknown")).toBe("unknown");
   });
 });
 

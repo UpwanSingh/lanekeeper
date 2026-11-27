@@ -99,7 +99,9 @@ Checked and fine: parameters always go through `bind()` (no SQL string building 
 stays off unless `DEV_LOGIN=1` and the configured `API_URL` is local; the `__Host-` cookie follows the
 configured `API_URL`, so a TLS-proxied self-host gets Secure cookies; a refused room upgrade gets the route's own status and body.
 
-Follow-ups: key IPv6 callers by /64 (one host owns a whole prefix); cross-node limiter state (v2.2).
+Since M14 the bucket key (`clientKey`, renamed from `clientIp`) folds IPv6 addresses to their /64 prefix and
+IPv4-mapped IPv6 to IPv4, and live room sockets are closed (4002) when the org's Team plan lapses, at the same 60 s
+re-check that catches revoked tokens. Follow-up: cross-node limiter state (v2.2).
 
 ## Consequences
 

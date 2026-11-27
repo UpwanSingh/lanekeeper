@@ -57,8 +57,26 @@ export function tokenBucket(capacity: number, refillPerSec: number): Limiter {
  * `x-forwarded-for` from the request itself: without a proxy the client writes it, and could pick a fresh
  * bucket per request.
  */
-export function clientIp(c: Context<App>): string {
-  return c.env.CLIENT_IP ?? c.req.header("cf-connecting-ip") ?? "unknown";
+export function clientKey(c: Context<App>): string {
+  return ipBucket(c.env.CLIENT_IP ?? c.req.header("cf-connecting-ip") ?? "unknown");
+}
+
+/**
+ * The rate-limit bucket for an address: IPv4 as is, IPv6 by its /64 prefix (one host or customer usually owns a
+ * whole /64, so per-address buckets would let it rotate through 2^64 of them). IPv4-mapped IPv6 counts as IPv4.
+ */
+export function ipBucket(ip: string): string {
+  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(ip);
+  if (mapped) return mapped[1]!;
+  if (!ip.includes(":")) return ip;
+  const [head = "", tail = ""] = ip.toLowerCase().split("::");
+  const left = head ? head.split(":") : [];
+  const right = tail ? tail.split(":") : [];
+  const groups = ip.includes("::")
+    ? [...left, ...Array<string>(Math.max(0, 8 - left.length - right.length)).fill("0"), ...right]
+    : left;
+  const prefix = groups.slice(0, 4).map((g) => (Number.parseInt(g, 16) || 0).toString(16));
+  return `${prefix.join(":")}::/64`;
 }
 
 /** Middleware that enforces one limiter against a key derived from the request. */

@@ -98,7 +98,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
 
   const trustProxy = opts.trustProxy ?? false;
   const server = serve({
-    // Per request: the client IP this host vouches for, for the rate limiter (see clientIp in the cloud routes).
+    // Per request: the client IP this host vouches for, for the rate limiter (see clientKey in the cloud routes).
     fetch: async (req, bindings) => {
       const started = performance.now();
       const res = await app.fetch(req, {

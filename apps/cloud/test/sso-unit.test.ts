@@ -94,3 +94,67 @@ describe("requests to the IdP", () => {
       ).rejects.toBeInstanceOf(SsoError);
   });
 });
+
+describe("issuer signing keys", () => {
+  const b64url = (bytes: Uint8Array | string) =>
+    Buffer.from(typeof bytes === "string" ? new TextEncoder().encode(bytes) : bytes).toString("base64url");
+  const key = async (kid: string) => {
+    const pair = await crypto.subtle.generateKey(
+      {
+        name: "RSASSA-PKCS1-v1_5",
+        modulusLength: 2048,
+        publicExponent: new Uint8Array([1, 0, 1]),
+        hash: "SHA-256",
+      },
+      true,
+      ["sign", "verify"],
+    );
+    return { kid, pair, jwk: { ...(await crypto.subtle.exportKey("jwk", pair.publicKey)), kid, use: "sig" } };
+  };
+  const sign = async (k: Awaited<ReturnType<typeof key>>) => {
+    const now = Math.floor(Date.now() / 1000);
+    const data = `${b64url(JSON.stringify({ alg: "RS256", kid: k.kid }))}.${b64url(
+      JSON.stringify({
+        iss: "https://idp.example",
+        aud: "client",
+        sub: "u-1",
+        nonce: "n",
+        iat: now,
+        exp: now + 300,
+      }),
+    )}`;
+    const sig = await crypto.subtle.sign(
+      "RSASSA-PKCS1-v1_5",
+      k.pair.privateKey,
+      new TextEncoder().encode(data),
+    );
+    return `${data}.${b64url(new Uint8Array(sig))}`;
+  };
+  const expected = {
+    issuer: "https://idp.example",
+    clientId: "client",
+    jwksUri: "https://idp.example/jwks",
+    nonce: "n",
+  };
+
+  it("reuses an issuer's keys, and fetches them again when a token names a key it hasn't seen", async () => {
+    const [k1, k2] = [await key("k1"), await key("k2")];
+    let published = [k1.jwk];
+    let fetches = 0;
+    const f = (async () => {
+      fetches++;
+      return new Response(JSON.stringify({ keys: published }), {
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+    await verifyIdToken(await sign(k1), expected, f);
+    await verifyIdToken(await sign(k1), expected, f);
+    expect(fetches).toBe(1);
+    // The issuer rotates to k2: the first token signed with it triggers one fresh fetch.
+    published = [k1.jwk, k2.jwk];
+    expect((await verifyIdToken(await sign(k2), expected, f)).sub).toBe("u-1");
+    expect(fetches).toBe(2);
+    // A key id the issuer doesn't publish is still refused after the refetch.
+    await expect(verifyIdToken(await sign(await key("k3")), expected, f)).rejects.toThrow(/No signing key/);
+  });
+});

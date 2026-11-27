@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const BIN = join(root, "packages/cli/src/bin.ts");
+// biome-ignore lint/suspicious/noUndeclaredEnvVars: run directly with node, not through turbo
 const port = Number(process.env.PORT ?? 18080);
 const api = `http://localhost:${port}`;
 const project = "lk-selfhost-e2e";

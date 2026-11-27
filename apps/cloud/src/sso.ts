@@ -171,6 +171,28 @@ const ALGS = {
 /** Allowed clock difference between us and the issuer, in seconds. */
 const SKEW_S = 60;
 
+/** How long an issuer's signing keys are reused before fetching them again. */
+const JWKS_TTL_MS = 10 * 60_000;
+type JwkSet = z.infer<typeof Jwks>;
+/** Signing keys per fetch implementation and JWKS URI (so stubbed fetches in tests never share a cache). */
+const jwksCache = new WeakMap<typeof fetch, Map<string, { keys: JwkSet; at: number }>>();
+
+async function signingKeys(f: typeof fetch, uri: string, fresh: boolean): Promise<JwkSet> {
+  let byUri = jwksCache.get(f);
+  if (!byUri) {
+    byUri = new Map();
+    jwksCache.set(f, byUri);
+  }
+  const hit = byUri.get(uri);
+  if (!fresh && hit && Date.now() - hit.at < JWKS_TTL_MS) return hit.keys;
+  const parsed = Jwks.safeParse(
+    await idpFetch(f, uri, { headers: { Accept: "application/json" } }, "The issuer's signing keys"),
+  );
+  if (!parsed.success) throw new SsoError("The issuer's signing keys are malformed.");
+  byUri.set(uri, { keys: parsed.data, at: Date.now() });
+  return parsed.data;
+}
+
 export async function verifyIdToken(
   token: string,
   expect: { issuer: string; clientId: string; jwksUri: string; nonce: string; now?: number },
@@ -193,23 +215,19 @@ export async function verifyIdToken(
   if (alg !== "RS256" && alg !== "ES256") throw new SsoError(`ID tokens signed with ${alg} aren't accepted.`);
   const spec = ALGS[alg];
 
-  const jwks = Jwks.safeParse(
-    await idpFetch(
-      f,
-      expect.jwksUri,
-      { headers: { Accept: "application/json" } },
-      "The issuer's signing keys",
-    ),
-  );
-  if (!jwks.success) throw new SsoError("The issuer's signing keys are malformed.");
-  const candidates = jwks.data.keys.filter(
-    (k) => k.kty === spec.kty && (k.use === undefined || k.use === "sig"),
-  );
-  const jwk = header.data.kid
-    ? candidates.find((k) => k.kid === header.data.kid)
-    : candidates.length === 1
-      ? candidates[0]
-      : undefined;
+  const pick = (jwks: JwkSet) => {
+    const candidates = jwks.keys.filter(
+      (k) => k.kty === spec.kty && (k.use === undefined || k.use === "sig"),
+    );
+    return header.data.kid
+      ? candidates.find((k) => k.kid === header.data.kid)
+      : candidates.length === 1
+        ? candidates[0]
+        : undefined;
+  };
+  // Cached keys first; an unknown key id means the issuer rotated, so fetch once more.
+  const jwk =
+    pick(await signingKeys(f, expect.jwksUri, false)) ?? pick(await signingKeys(f, expect.jwksUri, true));
   if (!jwk) throw new SsoError("No signing key of the issuer matches the ID token.");
   let key: CryptoKey;
   try {

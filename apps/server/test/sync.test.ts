@@ -8,7 +8,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Engine, SyncClient } from "@lanekeeper/daemon";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { makeRepo } from "../../../e2e/fixtures/make-repo.ts";
 import { type RunningServer, startServer } from "../src/main.ts";
 
@@ -206,4 +206,31 @@ describe("team sync through the self-hosted server", () => {
     a.sync.start();
     await until("A reconnects after the restart", () => a.sync.state === "online", 10_000);
   }, 60_000);
+
+  it("closes a live room socket once the org's Team plan has lapsed", async () => {
+    const ws = new WebSocket(`${server.url.replace("http", "ws")}/v1/repos/${repoId}/room`, {
+      headers: { Authorization: `Bearer ${token}` },
+    } as never);
+    await new Promise<void>((resolve, reject) => {
+      ws.addEventListener("open", () => resolve());
+      ws.addEventListener("error", () => reject(new Error("room refused")));
+    });
+    const closed = new Promise<number>((resolve) => ws.addEventListener("close", (e) => resolve(e.code)));
+    // The trial ends; the socket opened while it ran finds out at its next access re-check (every 60 s).
+    const db = server.env.DB as unknown as {
+      prepare(q: string): { bind(...p: unknown[]): { run(): Promise<unknown> } };
+    };
+    await db
+      .prepare("UPDATE orgs SET trial_ends_at = ? WHERE slug = 'acme'")
+      .bind("2000-01-01T00:00:00.000Z")
+      .run();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(Date.now() + 61_000);
+      ws.send(JSON.stringify({ type: "ping", id: "p-after-trial" }));
+      expect(await closed).toBe(4002);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -26,7 +26,7 @@ import {
 import { applyBillingEvent, effectivePlan, type Plan, planAllows } from "./billing/state.ts";
 import { decryptSecret, encryptSecret, newSecret, safeEqual, signState, verifyState } from "./crypto.ts";
 import { d1 } from "./db.ts";
-import { clientIp, rateLimit, tokenBucket } from "./ratelimit.ts";
+import { clientKey, rateLimit, tokenBucket } from "./ratelimit.ts";
 import { ciBreakMessage, notify, parseSettings, SLACK_SCOPES, slackApi } from "./slack.ts";
 import { DOMAIN_RE, discover, emailAllowed, exchangeCode, pkce, SsoError, verifyIdToken } from "./sso.ts";
 import {
@@ -126,7 +126,7 @@ app.get("/health", (c) => c.json({ ok: true }));
  */
 app.post(
   "/telemetry",
-  rateLimit(telemetryLimit, (c) => `telemetry:${clientIp(c)}`),
+  rateLimit(telemetryLimit, (c) => `telemetry:${clientKey(c)}`),
   json(TelemetryEventSchema),
   (c) => {
     console.log(JSON.stringify({ type: "telemetry", ...c.req.valid("json") }));
@@ -248,7 +248,7 @@ app.post("/auth/logout", requireAuth(), async (c) => {
 
 app.post(
   "/auth/device/start",
-  rateLimit(deviceStartLimit, (c) => `device:${clientIp(c)}`),
+  rateLimit(deviceStartLimit, (c) => `device:${clientKey(c)}`),
   json(z.object({ clientName: z.string().min(1).max(100) })),
   async (c) => {
     const { deviceCode, userCode } = await startDevice(d1(c.env.DB), c.req.valid("json").clientName);
@@ -266,7 +266,7 @@ app.post(
 
 app.post(
   "/auth/device/poll",
-  rateLimit(devicePollLimit, (c) => `poll:${clientIp(c)}`),
+  rateLimit(devicePollLimit, (c) => `poll:${clientKey(c)}`),
   json(z.object({ deviceCode: z.string().min(1).max(100) })),
   async (c) => {
     const db = d1(c.env.DB);
@@ -821,7 +821,7 @@ const OAuthAccess = z.object({
 
 app.get(
   "/slack/oauth/callback",
-  rateLimit(oauthCallbackLimit, (c) => `slack-oauth:${clientIp(c)}`),
+  rateLimit(oauthCallbackLimit, (c) => `slack-oauth:${clientKey(c)}`),
   async (c) => {
     const e = c.env;
     if (!e.SLACK_CLIENT_ID || !e.SLACK_CLIENT_SECRET || !e.SECRETS_KEY)
@@ -1009,7 +1009,7 @@ app.delete("/orgs/:org/sso", requireAuth("admin"), requireUnscoped, async (c) =>
  */
 app.post(
   "/auth/sso/start",
-  rateLimit(ssoLimit, (c) => `sso:${clientIp(c)}`),
+  rateLimit(ssoLimit, (c) => `sso:${clientKey(c)}`),
   zValidator("form", z.object({ org: SLUG })),
   async (c) => {
     const key = c.env.SECRETS_KEY;
@@ -1055,7 +1055,7 @@ app.post(
 
 app.get(
   "/auth/sso/callback",
-  rateLimit(ssoLimit, (c) => `sso:${clientIp(c)}`),
+  rateLimit(ssoLimit, (c) => `sso:${clientKey(c)}`),
   async (c) => {
     const e = c.env;
     if (!e.SECRETS_KEY) return apiError(c, 500, "not_configured", "SSO isn't configured on this server.");
@@ -1079,6 +1079,16 @@ app.get(
         "The sign-in link expired or was opened in another browser. Start again.",
       );
     const db = d1(e.DB);
+    // Single use: the first callback with this state claims it.
+    const now = Date.now();
+    await db.run("DELETE FROM sso_used_states WHERE expires_at < ?", new Date(now).toISOString());
+    const claimed = await db.run(
+      "INSERT OR IGNORE INTO sso_used_states (state_id, expires_at) VALUES (?, ?)",
+      stateId,
+      new Date(now + 15 * 60_000).toISOString(),
+    );
+    if (claimed.changes === 0)
+      return apiError(c, 400, "bad_state", "This sign-in link was already used. Start again.");
     const [conn, org] = await Promise.all([
       ssoConnection(db, orgId),
       db.first<{ slug: string }>("SELECT slug FROM orgs WHERE id = ?", orgId),
