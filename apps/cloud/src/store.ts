@@ -726,11 +726,15 @@ export interface SsoConnection {
   /** Comma-separated. */
   allowed_domains: string;
   enforced: number;
+  /** "oidc" (direct OpenID Connect) or "workos" (SAML and others through WorkOS). */
+  kind: "oidc" | "workos";
+  /** The WorkOS organization, for a WorkOS connection. */
+  provider_org: string | null;
 }
 
 export function ssoConnection(db: Db, orgId: string): Promise<SsoConnection | null> {
   return db.first<SsoConnection>(
-    "SELECT org_id, issuer, client_id, client_secret_enc, allowed_domains, enforced FROM sso_connections WHERE org_id = ?",
+    "SELECT org_id, issuer, client_id, client_secret_enc, allowed_domains, enforced, kind, provider_org FROM sso_connections WHERE org_id = ?",
     orgId,
   );
 }
@@ -745,14 +749,16 @@ export async function saveSsoConnection(
     allowedDomains: readonly string[];
     enforced: boolean;
     by: string;
+    kind?: "oidc" | "workos";
+    providerOrg?: string | null;
   },
 ): Promise<void> {
   await db.run(
-    `INSERT INTO sso_connections (org_id, issuer, client_id, client_secret_enc, allowed_domains, enforced, created_by, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO sso_connections (org_id, issuer, client_id, client_secret_enc, allowed_domains, enforced, created_by, created_at, kind, provider_org)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (org_id) DO UPDATE SET issuer = excluded.issuer, client_id = excluded.client_id,
        client_secret_enc = excluded.client_secret_enc, allowed_domains = excluded.allowed_domains,
-       enforced = excluded.enforced`,
+       enforced = excluded.enforced, kind = excluded.kind, provider_org = excluded.provider_org`,
     c.orgId,
     c.issuer,
     c.clientId,
@@ -761,6 +767,8 @@ export async function saveSsoConnection(
     c.enforced ? 1 : 0,
     c.by,
     iso(),
+    c.kind ?? "oidc",
+    c.providerOrg ?? null,
   );
 }
 

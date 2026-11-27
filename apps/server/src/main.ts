@@ -29,6 +29,7 @@ const OPTIONAL_KEYS = [
   "SLACK_API_URL",
   "SENTRY_DSN",
   "DNS_RESOLVER_URL",
+  "WORKOS_API_URL",
   "SENTRY_ENVIRONMENT",
 ] as const satisfies readonly (keyof AppEnv)[];
 

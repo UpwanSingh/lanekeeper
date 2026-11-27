@@ -316,3 +316,85 @@ export function emailAllowed(
   if (!email || at < 1 || claims.email_verified === false) return false;
   return domains.includes(email.slice(at + 1));
 }
+
+// ---- WorkOS (SAML and other IdP protocols; ADR 0018). The org's WorkOS connection signs people in; we redeem the
+// code at WorkOS's API with the org's WorkOS API key and accept only profiles of the configured WorkOS organization.
+
+export const WORKOS_API = "https://api.workos.com";
+
+/** WorkOS's authorize URL for one WorkOS organization, with state and a PKCE challenge. */
+export function workosAuthorizeUrl(
+  base: string,
+  p: { clientId: string; redirectUri: string; state: string; organization: string; challenge: string },
+): string {
+  const u = new URL(`${base.replace(/\/$/, "")}/sso/authorize`);
+  for (const [k, v] of Object.entries({
+    client_id: p.clientId,
+    redirect_uri: p.redirectUri,
+    response_type: "code",
+    state: p.state,
+    organization: p.organization,
+    code_challenge: p.challenge,
+    code_challenge_method: "S256",
+  }))
+    u.searchParams.set(k, v);
+  return u.toString();
+}
+
+const WorkosToken = z.object({
+  profile: z.looseObject({
+    id: z.string().min(1),
+    email: z.string().optional(),
+    first_name: z.string().nullable().optional(),
+    last_name: z.string().nullable().optional(),
+    name: z.string().nullable().optional(),
+    organization_id: z.string().nullable().optional(),
+    connection_id: z.string(),
+    connection_type: z.string(),
+  }),
+});
+
+/**
+ * Redeems a WorkOS code for the signed-in profile. The profile must belong to `organization`: any WorkOS customer
+ * can create codes for their own users, and those must not reach this org. WorkOS doesn't verify emails, so the
+ * caller still applies the allowed domains.
+ */
+export async function workosProfile(
+  f: typeof fetch,
+  base: string,
+  p: { clientId: string; apiKey: string; code: string; verifier: string; organization: string },
+): Promise<{ sub: string; email?: string; name?: string; connectionType: string }> {
+  let res: Response;
+  try {
+    res = await f(`${base.replace(/\/$/, "")}/sso/token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({
+        client_id: p.clientId,
+        client_secret: p.apiKey,
+        grant_type: "authorization_code",
+        code: p.code,
+        code_verifier: p.verifier,
+      }),
+      redirect: "manual",
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch (err) {
+    console.warn(`sso: WorkOS token request failed: ${String(err)}`);
+    throw new SsoError("WorkOS couldn't be reached. Try again shortly.");
+  }
+  if (!res.ok) throw new SsoError(`WorkOS refused the sign-in (${res.status}). Start again.`);
+  const parsed = WorkosToken.safeParse(await res.json().catch(() => null));
+  if (!parsed.success) throw new SsoError("WorkOS sent an unexpected answer.");
+  const profile = parsed.data.profile;
+  if (profile.organization_id !== p.organization)
+    throw new SsoError("This sign-in belongs to a different organization's connection.");
+  const name =
+    profile.name ?? ([profile.first_name, profile.last_name].filter(Boolean).join(" ") || undefined);
+  return {
+    sub: profile.id,
+    ...(profile.email ? { email: profile.email } : {}),
+    ...(name ? { name } : {}),
+    connectionType: profile.connection_type,
+  };
+}

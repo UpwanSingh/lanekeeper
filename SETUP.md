@@ -127,7 +127,7 @@ linking with `lk sync on`, and seeing each other's clash.
 4. Nothing else changes for clients: `lk login --server https://lanekeeper.internal`, the Action's
    `cloud-api-url`, and the dashboard's `VITE_API_URL` all point at the self-host.
 
-### Single sign-on (per org, OpenID Connect)
+### Single sign-on, SCIM and verified domains (per org)
 
 Needs `SECRETS_KEY` on the API (client secrets are stored encrypted). Then, per organization:
 
@@ -149,7 +149,15 @@ Needs `SECRETS_KEY` on the API (client secrets are stored encrypted). Then, per 
    to an internal address can't be told apart. Restrict the server's outbound network access to the internet
    (or to your IdP) if org admins aren't fully trusted.
 
-Not yet: SAML, SCIM directory sync, domain verification, changing an SSO member's role, and a plan gate (all v2.1).
+6. SAML (or other protocols) through WorkOS: create a WorkOS account, connect the org's IdP to a WorkOS
+   organization, add the API's callback (`<API_URL>/v1/auth/sso/callback`) as a redirect URI in WorkOS, and enter the
+   WorkOS organization id, client id and API key in Settings → Single sign-on.
+7. Verified domains: Settings → Verified domains gives a TXT record to publish at `_lanekeeper.<domain>` in the
+   domain's DNS; then people can start SSO with their work email.
+8. SCIM: Settings → Directory sync creates a token; in the IdP's provisioning settings enter the base URL
+   (`<API_URL>/v1/scim/v2`) and the token as a bearer token.
+
+Not yet: mapping IdP groups to roles, and a plan gate.
 
 ### Releases (npm, binaries, Homebrew, Action, image)
 

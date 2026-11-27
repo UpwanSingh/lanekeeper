@@ -35,6 +35,8 @@ export interface AppEnv {
   DB: Database;
   /** Per-repository room namespace (Durable Object in the cloud; stub in the self-hosted server). */
   ROOM: RoomNamespace;
+  /** WorkOS's API (default https://api.workos.com); tests point it at a mock. */
+  WORKOS_API_URL?: string;
   /** DNS-over-HTTPS JSON endpoint for domain verification (default Cloudflare's); tests point it at a mock. */
   DNS_RESOLVER_URL?: string;
   /** Where unexpected errors are reported (Sentry DSN); unset sends nothing. */

@@ -647,7 +647,9 @@ function SsoSettings({ org, manage }: { org: Org; manage: boolean }) {
 }
 
 function SsoForm({ org, s, reload }: { org: Org; s: Sso; reload: () => void }) {
+  const [kind, setKind] = useState<"oidc" | "workos">(s.kind ?? "oidc");
   const [issuer, setIssuer] = useState(s.issuer ?? "");
+  const [organization, setOrganization] = useState(s.organization ?? "");
   const [clientId, setClientId] = useState(s.clientId ?? "");
   const [clientSecret, setClientSecret] = useState("");
   const [domains, setDomains] = useState((s.allowedDomains ?? []).join(", "));
@@ -668,7 +670,10 @@ function SsoForm({ org, s, reload }: { org: Org; s: Sso; reload: () => void }) {
             .filter(Boolean);
           await api(Ok, `/orgs/${org.slug}/sso`, {
             method: "PUT",
-            body: { issuer, clientId, clientSecret, allowedDomains, enforced },
+            body:
+              kind === "workos"
+                ? { kind, organization, clientId, clientSecret, allowedDomains, enforced }
+                : { kind, issuer, clientId, clientSecret, allowedDomains, enforced },
           });
           setClientSecret("");
           setSaved(true);
@@ -678,24 +683,57 @@ function SsoForm({ org, s, reload }: { org: Org; s: Sso; reload: () => void }) {
         }
       }}
     >
-      <p className="small">Register this redirect URI with your identity provider:</p>
+      <fieldset style={{ border: 0, padding: 0, margin: 0, display: "grid", gap: 6 }}>
+        <legend className="small" style={{ fontWeight: 600, marginBottom: 6 }}>
+          How your identity provider connects
+        </legend>
+        <label className="check">
+          <input type="radio" name="sso-kind" checked={kind === "oidc"} onChange={() => setKind("oidc")} />
+          OpenID Connect, directly (Okta, Entra ID, Google Workspace, Keycloak, …)
+        </label>
+        <label className="check">
+          <input
+            type="radio"
+            name="sso-kind"
+            checked={kind === "workos"}
+            onChange={() => setKind("workos")}
+          />
+          SAML or another protocol, through WorkOS
+        </label>
+      </fieldset>
+      <p className="small">
+        Register this redirect URI with {kind === "workos" ? "WorkOS" : "your identity provider"}:
+      </p>
       <code className="secret">{s.redirectUri}</code>
+      {kind === "workos" ? (
+        <label>
+          WorkOS organization ID
+          <input
+            required
+            pattern="org_[0-9A-Za-z]{1,64}"
+            value={organization}
+            placeholder="org_01H…"
+            onChange={(e) => setOrganization(e.target.value.trim())}
+          />
+        </label>
+      ) : (
+        <label>
+          Issuer URL
+          <input
+            type="url"
+            required
+            value={issuer}
+            placeholder="https://idp.example.com"
+            onChange={(e) => setIssuer(e.target.value)}
+          />
+        </label>
+      )}
       <label>
-        Issuer URL
-        <input
-          type="url"
-          required
-          value={issuer}
-          placeholder="https://idp.example.com"
-          onChange={(e) => setIssuer(e.target.value)}
-        />
-      </label>
-      <label>
-        Client ID
+        {kind === "workos" ? "WorkOS client ID" : "Client ID"}
         <input required value={clientId} onChange={(e) => setClientId(e.target.value)} />
       </label>
       <label>
-        Client secret
+        {kind === "workos" ? "WorkOS API key" : "Client secret"}
         <input
           type="password"
           required

@@ -43,7 +43,18 @@ import { inBackground, reportError } from "./errors.ts";
 import { clientKey, rateLimit, tokenBucket } from "./ratelimit.ts";
 import { createScimToken, scim, scimUserByEmail } from "./scim.ts";
 import { ciBreakMessage, notify, parseSettings, SLACK_SCOPES, slackApi } from "./slack.ts";
-import { DOMAIN_RE, discover, emailAllowed, exchangeCode, pkce, SsoError, verifyIdToken } from "./sso.ts";
+import {
+  DOMAIN_RE,
+  discover,
+  emailAllowed,
+  exchangeCode,
+  pkce,
+  SsoError,
+  verifyIdToken,
+  WORKOS_API,
+  workosAuthorizeUrl,
+  workosProfile,
+} from "./sso.ts";
 import {
   acceptInvite,
   activeDevCount,
@@ -1464,7 +1475,8 @@ app.get("/orgs/:org/sso", requireAuth("read"), async (c) => {
     redirectUri: ssoRedirectUri(c),
     ...(conn
       ? {
-          issuer: conn.issuer,
+          kind: conn.kind,
+          ...(conn.kind === "workos" ? { organization: conn.provider_org } : { issuer: conn.issuer }),
           clientId: conn.client_id,
           allowedDomains: conn.allowed_domains.split(","),
           enforced: Boolean(conn.enforced),
@@ -1479,8 +1491,16 @@ app.put(
   requireUnscoped,
   json(
     z.object({
-      issuer: z.string().min(1).max(500),
+      /** "oidc": the IdP directly. "workos": SAML (and others) through the org's WorkOS connection. */
+      kind: z.enum(["oidc", "workos"]).default("oidc"),
+      issuer: z.string().min(1).max(500).optional(),
+      /** The WorkOS organization (org_…), for kind "workos". */
+      organization: z
+        .string()
+        .regex(/^org_[0-9A-Za-z]{1,64}$/, "a WorkOS organization id like org_01H…")
+        .optional(),
       clientId: z.string().min(1).max(500),
+      /** The IdP's client secret, or for WorkOS its API key. */
       clientSecret: z.string().min(1).max(2000),
       /** Email domains whose users may sign in (exact match). */
       allowedDomains: z
@@ -1496,15 +1516,24 @@ app.put(
       return apiError(c, 403, "forbidden", "Only owners and admins configure SSO.");
     if (!c.env.SECRETS_KEY) return apiError(c, 500, "not_configured", "SSO isn't configured on this server.");
     const body = c.req.valid("json");
-    try {
-      await discover(body.issuer, localDev(c));
-    } catch (err) {
-      if (err instanceof SsoError) return apiError(c, 400, "sso_invalid", err.message);
-      throw err;
-    }
+    if (body.kind === "workos" && !body.organization)
+      return apiError(c, 400, "sso_invalid", "A WorkOS connection needs the WorkOS organization id.");
+    if (body.kind === "oidc" && !body.issuer)
+      return apiError(c, 400, "sso_invalid", "An OpenID Connect connection needs the issuer URL.");
+    // Identities are keyed by issuer: for WorkOS, the WorkOS organization stands in for it.
+    const issuer = body.kind === "workos" ? `workos:${body.organization}` : (body.issuer as string);
+    if (body.kind === "oidc")
+      try {
+        await discover(issuer, localDev(c));
+      } catch (err) {
+        if (err instanceof SsoError) return apiError(c, 400, "sso_invalid", err.message);
+        throw err;
+      }
     await saveSsoConnection(d1(c.env.DB), {
       orgId: m.org.id,
-      issuer: body.issuer,
+      kind: body.kind,
+      providerOrg: body.kind === "workos" ? (body.organization ?? null) : null,
+      issuer,
       clientId: body.clientId,
       clientSecretEnc: await encryptSecret(c.env.SECRETS_KEY, body.clientSecret),
       allowedDomains: [...new Set(body.allowedDomains)],
@@ -1513,7 +1542,8 @@ app.put(
     });
     // The secret is never recorded.
     await appendAudit(d1(c.env.DB), m.org.id, "sso.update", principal(c).userId, {
-      issuer: body.issuer,
+      kind: body.kind,
+      issuer,
       clientId: body.clientId,
       allowedDomains: [...new Set(body.allowedDomains)],
       enforced: body.enforced,
@@ -1563,13 +1593,14 @@ app.post(
         );
     const conn = org ? await ssoConnection(db, org.id) : null;
     if (!org || !conn) return apiError(c, 404, "not_found", "That organization doesn't use SSO.");
-    let authorize: URL;
-    try {
-      authorize = new URL((await discover(conn.issuer, localDev(c))).authorization_endpoint);
-    } catch (err) {
-      if (err instanceof SsoError) return apiError(c, 400, "sso_failed", err.message);
-      throw err;
-    }
+    let authorize: URL | null = null;
+    if (conn.kind === "oidc")
+      try {
+        authorize = new URL((await discover(conn.issuer, localDev(c))).authorization_endpoint);
+      } catch (err) {
+        if (err instanceof SsoError) return apiError(c, 400, "sso_failed", err.message);
+        throw err;
+      }
     const { verifier, challenge } = await pkce();
     const stateId = newSecret(32);
     const nonce = newSecret(32);
@@ -1581,6 +1612,16 @@ app.post(
       path: "/",
       maxAge: 600,
     });
+    if (!authorize)
+      return c.redirect(
+        workosAuthorizeUrl(c.env.WORKOS_API_URL ?? WORKOS_API, {
+          clientId: conn.client_id,
+          redirectUri: ssoRedirectUri(c),
+          state: stateId,
+          organization: conn.provider_org ?? "",
+          challenge,
+        }),
+      );
     for (const [k, v] of Object.entries({
       response_type: "code",
       client_id: conn.client_id,
@@ -1638,20 +1679,32 @@ app.get(
     ]);
     if (!conn || !org) return apiError(c, 404, "not_found", "This organization no longer uses SSO.");
     try {
-      const d = await discover(conn.issuer, localDev(c));
-      const idToken = await exchangeCode(d, {
-        code,
-        redirectUri: ssoRedirectUri(c),
-        verifier,
-        clientId: conn.client_id,
-        clientSecret: await decryptSecret(e.SECRETS_KEY, conn.client_secret_enc),
-      });
-      const claims = await verifyIdToken(idToken, {
-        issuer: conn.issuer,
-        clientId: conn.client_id,
-        jwksUri: d.jwks_uri,
-        nonce,
-      });
+      const secret = await decryptSecret(e.SECRETS_KEY, conn.client_secret_enc);
+      let claims: { sub: string; email?: string; email_verified?: boolean; name?: string };
+      if (conn.kind === "workos") {
+        claims = await workosProfile(fetch, e.WORKOS_API_URL ?? WORKOS_API, {
+          clientId: conn.client_id,
+          apiKey: secret,
+          code,
+          verifier,
+          organization: conn.provider_org ?? "",
+        });
+      } else {
+        const d = await discover(conn.issuer, localDev(c));
+        const idToken = await exchangeCode(d, {
+          code,
+          redirectUri: ssoRedirectUri(c),
+          verifier,
+          clientId: conn.client_id,
+          clientSecret: secret,
+        });
+        claims = await verifyIdToken(idToken, {
+          issuer: conn.issuer,
+          clientId: conn.client_id,
+          jwksUri: d.jwks_uri,
+          nonce,
+        });
+      }
       if (!emailAllowed(claims, conn.allowed_domains.split(",")))
         return apiError(
           c,

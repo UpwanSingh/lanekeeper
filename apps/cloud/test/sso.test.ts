@@ -369,6 +369,7 @@ describe("SSO (OpenID Connect)", () => {
       available: true,
       configured: true,
       redirectUri: CALLBACK,
+      kind: "oidc",
       issuer: idp.url,
       clientId: CLIENT_ID,
       allowedDomains: ["acme.example"],
