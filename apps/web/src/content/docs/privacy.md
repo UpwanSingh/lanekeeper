@@ -8,28 +8,39 @@ Lanekeeper is built so your source code never has to leave your machine or your 
 ## On your machine
 
 Everything Lanekeeper needs runs locally: the daemon reads your worktrees, parses them, and compares lanes. Its
-state lives in `.git/lanekeeper` inside your repository (mode 700). The free product makes no network requests at
-all, apart from the GitHub API calls the Action makes in your own workflow.
+state lives in `.git/lanekeeper` inside your repository (mode 700), including the [audit log](/docs/audit) and
+[cost estimates](/docs/cost). On its own the CLI makes no network requests. It only talks to a server if you turn
+on one of these: Team sync, usage stats, or the GitHub Action's dashboard report.
 
 ## What Team sync sends
 
-Team sync is in development. When it ships (Team plan, off unless you turn it on), it will share lanes between
-machines by sending:
+Team sync (Team plan, off unless you turn it on) shares lanes between machines by sending:
 
 - lane names, branch names and the base commit;
 - symbol names and file paths, with content hashes and argument counts;
 - clash records: rule, severity, confidence, lanes, files and line numbers;
 - claims and their intent text.
 
-It will never send source code, diffs, file contents, or your prompts. The one-line session intent is only shared if
-you set `sync.shareIntents: true`. On Enterprise, `sync.hashedSymbols: true` replaces names and paths with keyed
-hashes before they leave the machine.
+It never sends source code, diffs, file contents, signature text or your prompts. The one-line session intent is
+shared only if you set `sync.shareIntents: true`.
 
-## Telemetry
+Hashing names and paths before they leave the machine (`sync.hashedSymbols`) isn't built yet. Setting it today keeps
+Team sync off, so plain names are never sent when you asked for hashes.
 
-Off by default, and today nothing is sent even when it's on: `lk telemetry on|off` only records your choice. When
-usage stats ship they will be the command, its duration, the Lanekeeper version and the OS, never paths, symbol
-names or code, and only if you opted in.
+The GitHub Action, given a `cloud-token`, sends each pull request's verdict to the dashboard: the summary and its
+clashes (rule, severity, a one-line summary, the other pull requests). Never code.
+
+## Usage stats
+
+Off by default. After `lk telemetry on`, each command you run sends one anonymous event:
+
+- the command's name (`status`, `daemon start`), never its arguments;
+- how long it took and its exit code;
+- the Lanekeeper version, the OS and the CPU architecture.
+
+The event has no id, so it can't be tied to you, your machine or a repository. It never includes paths, symbol names
+or code. Agent hooks never send events. `DO_NOT_TRACK=1` stops events even when telemetry is on. Events go to
+`https://api.lanekeeper.dev/v1/telemetry`, which logs them and stores nothing else.
 
 ## Contact
 

@@ -1,6 +1,6 @@
 # Bench report
 
-Generated 2026-11-26 by `pnpm bench`. 187 scenarios (33 realistic, from open-source snapshots).
+Generated 2026-11-27 by `pnpm bench`. 187 scenarios (33 realistic, from open-source snapshots).
 
 **Gates:** high precision ≥ 0.95, high recall ≥ 0.85, warn precision ≥ 0.85 — **passed**.
 

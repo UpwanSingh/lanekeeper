@@ -1,8 +1,10 @@
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { execFile, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { mockServer } from "../../../apps/cloud/test/mock-server.ts";
 import { type FixtureRepo, makeRepo } from "../../../e2e/fixtures/make-repo.ts";
 
 const BIN = fileURLToPath(new URL("../src/bin.ts", import.meta.url));
@@ -18,11 +20,14 @@ afterEach(() => {
   repos = [];
 });
 
+/** The CLI's global state (machine id, settings, credentials) for these tests, never the user's ~/.lanekeeper. */
+const HOME = mkdtempSync(join(tmpdir(), "lk-cli-home-"));
+
 function lk(cwd: string, ...args: string[]) {
   const r = spawnSync(process.execPath, [BIN, ...args], {
     cwd,
     encoding: "utf8",
-    env: { ...process.env, NO_COLOR: "1" },
+    env: { ...process.env, NO_COLOR: "1", LANEKEEPER_HOME: HOME },
     timeout: 60_000,
   });
   return { code: r.status, out: r.stdout, err: r.stderr };
@@ -172,5 +177,62 @@ describe("lk check paths", () => {
     expect(lk(`${berlin.dir}/src`, "check", "report.ts").code).toBe(1);
     expect(lk(berlin.dir, "check", `${berlin.dir}/src`).code).toBe(1);
     expect(lk(berlin.dir, "check", "docs").code).toBe(0);
+  });
+});
+
+describe("lk telemetry", () => {
+  /** Runs lk without blocking this process, so the mock endpoint can answer while the CLI waits. */
+  const lkAsync = (cwd: string, env: Record<string, string>, ...args: string[]) =>
+    new Promise<{ code: number }>((resolve) => {
+      execFile(
+        process.execPath,
+        [BIN, ...args],
+        { cwd, env: { ...process.env, NO_COLOR: "1", ...env }, timeout: 60_000 },
+        (err) => resolve({ code: err ? Number((err as { code?: number }).code ?? 1) : 0 }),
+      );
+    });
+
+  it("sends one anonymous event per command only after `lk telemetry on`, and never with DO_NOT_TRACK=1", async () => {
+    const home = mkdtempSync(join(tmpdir(), "lk-home-"));
+    const endpoint = await mockServer(() => ({ body: {} }));
+    const repo = makeRepo({ "src/a.ts": "export const a = 1;\n" });
+    repos.push(repo);
+    const env = { LANEKEEPER_HOME: home, LANEKEEPER_TELEMETRY_URL: endpoint.url };
+    try {
+      await lkAsync(repo.dir, env, "doctor");
+      expect(endpoint.requests).toHaveLength(0); // off by default
+      await lkAsync(repo.dir, env, "telemetry", "on");
+      await lkAsync(repo.dir, env, "doctor");
+      const events = endpoint.requests.map((r) => ({
+        path: r.path,
+        body: JSON.parse(r.body) as Record<string, unknown>,
+      }));
+      expect(events.map((e) => [e.path, e.body.command])).toEqual([
+        ["/v1/telemetry", "telemetry"],
+        ["/v1/telemetry", "doctor"],
+      ]);
+      expect(Object.keys(events[1]!.body).sort()).toEqual([
+        "arch",
+        "command",
+        "durationMs",
+        "exitCode",
+        "os",
+        "v",
+        "version",
+      ]);
+      // Nothing that names the machine, the repository or its files.
+      for (const r of endpoint.requests) {
+        expect(r.body).not.toContain(repo.dir);
+        expect(r.body).not.toContain("src/");
+        expect(r.body).not.toContain(home);
+      }
+      await lkAsync(repo.dir, { ...env, DO_NOT_TRACK: "1" }, "doctor");
+      await lkAsync(repo.dir, env, "telemetry", "off");
+      await lkAsync(repo.dir, env, "doctor");
+      expect(endpoint.requests).toHaveLength(2);
+    } finally {
+      await endpoint.close();
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });

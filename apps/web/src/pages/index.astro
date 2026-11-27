@@ -41,7 +41,7 @@ const agents = [
 const faq = [
   {
     q: "Does my code go to your servers?",
-    a: "No. Everything runs on your machine and in your own CI. Team sync, which is in development, will send symbol names, file paths, hashes and clash metadata, never source.",
+    a: "No. Everything runs on your machine and in your own CI. Team sync, if you turn it on, sends symbol names, file paths, hashes and clash metadata, never source.",
   },
   {
     q: "Is this an AI code reviewer?",
@@ -171,9 +171,9 @@ const faq = [
           </ul>
         </div>
         <div>
-          <h3>Leaves only with Team sync <span class="soon">in development</span></h3>
+          <h3>Leaves only with Team sync</h3>
           <ul>
-            <li>Symbol names and file paths (or their hashes on Enterprise)</li>
+            <li>Symbol names and file paths</li>
             <li>Content hashes and argument counts, to compare lanes</li>
             <li>Clash records: rule, severity, lanes and line numbers</li>
           </ul>
@@ -200,7 +200,7 @@ const faq = [
     <div class="wrap grid">
       <div class="intro">
         <h2 id="pricing">Free on your machine</h2>
-        <p>Pay when lanes on different machines need to see each other. Team and Enterprise are in development.</p>
+        <p>Pay when lanes on different machines need to see each other. The hosted Team service isn't open yet.</p>
       </div>
       <div class="table-wrap">
         <table class="stack">
@@ -382,12 +382,6 @@ const faq = [
   }
   .faq {
     grid-column: 1 / span 8;
-  }
-  .soon {
-    margin-left: 8px;
-    font: 600 0.75rem/1 var(--font);
-    color: var(--text-2);
-    vertical-align: middle;
   }
   details {
     border-bottom: 1px solid var(--border);

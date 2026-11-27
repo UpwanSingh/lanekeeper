@@ -13,7 +13,23 @@ const coerce = (params: unknown[]): Param[] =>
 
 export async function openServerDb(path: string): Promise<{ db: Database; close(): void }> {
   const raw = openDb(path);
-  for (const sql of await loadMigrations()) raw.exec(sql);
+  // Each migration runs once, recorded like wrangler records D1's: a restart must not re-create the tables.
+  raw.exec(
+    "CREATE TABLE IF NOT EXISTS lanekeeper_migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)",
+  );
+  const applied = new Set(
+    raw.all<{ name: string }>("SELECT name FROM lanekeeper_migrations").map((r) => r.name),
+  );
+  for (const m of await loadMigrations()) {
+    if (applied.has(m.name)) continue;
+    raw.transaction(() => {
+      raw.exec(m.sql);
+      raw.run("INSERT INTO lanekeeper_migrations (name, applied_at) VALUES (?, ?)", [
+        m.name,
+        new Date().toISOString(),
+      ]);
+    });
+  }
 
   /** A prepared+bound statement; `batch` reads `_exec` to run it inside one transaction. */
   interface Prepared {
@@ -45,7 +61,7 @@ export async function openServerDb(path: string): Promise<{ db: Database; close(
   return { db, close: () => raw.close() };
 }
 
-async function loadMigrations(): Promise<string[]> {
+async function loadMigrations(): Promise<{ name: string; sql: string }[]> {
   const { readdirSync, readFileSync } = await import("node:fs");
   const { fileURLToPath } = await import("node:url");
   const { join } = await import("node:path");
@@ -54,5 +70,5 @@ async function loadMigrations(): Promise<string[]> {
   return readdirSync(cloudMigrations)
     .filter((f) => f.endsWith(".sql"))
     .sort()
-    .map((f) => readFileSync(join(cloudMigrations, f), "utf8"));
+    .map((name) => ({ name, sql: readFileSync(join(cloudMigrations, name), "utf8") }));
 }

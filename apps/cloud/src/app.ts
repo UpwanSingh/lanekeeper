@@ -1,5 +1,6 @@
 // The Lanekeeper API (PLAN.md §18–19), version 1. Inputs are zod-validated; errors are `{ error: { code, message } }`.
 import { zValidator } from "@hono/zod-validator";
+import { TelemetryEventSchema } from "@lanekeeper/protocol";
 import { GitHub, generateState } from "arctic";
 import { type Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
@@ -80,6 +81,7 @@ const devicePollLimit = tokenBucket(120, 2); // 120 at once, then 2 a second per
 const tokenMintLimit = tokenBucket(10, 10 / 60); // 10 a minute per user
 const oauthCallbackLimit = tokenBucket(60, 1); // 60 at once, then 1 a second per IP
 const ssoLimit = tokenBucket(30, 0.5); // SSO starts and callbacks: 30 at once, then one every 2 s per IP
+const telemetryLimit = tokenBucket(60, 1); // CLI usage events: 60 at once, then 1 a second per IP
 
 /** zod validation failures in the API's error shape. */
 const json = <S extends z.ZodType>(schema: S) =>
@@ -117,6 +119,20 @@ app.use("*", (c, next) =>
 app.use("*", identify);
 
 app.get("/health", (c) => c.json({ ok: true }));
+
+/**
+ * Anonymous CLI usage events (PLAN.md §31), sent only after `lk telemetry on`. The strict schema is the privacy
+ * promise. Each event becomes one JSON log line (Workers Logs); nothing is stored and no IP or account is attached.
+ */
+app.post(
+  "/telemetry",
+  rateLimit(telemetryLimit, (c) => `telemetry:${clientIp(c)}`),
+  json(TelemetryEventSchema),
+  (c) => {
+    console.log(JSON.stringify({ type: "telemetry", ...c.req.valid("json") }));
+    return c.body(null, 204);
+  },
+);
 
 /** What sign-in methods this server offers (the dashboard shows the matching buttons). */
 app.get("/auth/config", (c) =>

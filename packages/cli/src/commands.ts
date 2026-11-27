@@ -20,6 +20,7 @@ import {
   startDaemon,
 } from "@lanekeeper/daemon";
 import { claimTargetText, type IpcMethod, type IpcParamsOf, parseDuration } from "@lanekeeper/protocol";
+import { z } from "zod";
 import { ago, c, clashLine, print, printJson, ruleLabel, severityLabel, table, until } from "./output.ts";
 import { initRepo, uninstallRepo } from "./setup.ts";
 import { teamCommands } from "./team.ts";
@@ -507,19 +508,23 @@ function machineId(): string {
   return id;
 }
 
-interface GlobalSettings {
-  telemetry?: boolean;
-}
+const GlobalSettingsSchema = z.looseObject({ telemetry: z.boolean().optional() });
+type GlobalSettings = z.infer<typeof GlobalSettingsSchema>;
 
 function readSettings(): GlobalSettings {
   const file = join(globalDir(), "settings.json");
   if (!existsSync(file)) return {};
   try {
-    return JSON.parse(readFileSync(file, "utf8")) as GlobalSettings;
+    return GlobalSettingsSchema.parse(JSON.parse(readFileSync(file, "utf8")));
   } catch (err) {
     process.stderr.write(`lanekeeper: ignoring unreadable ${file}: ${String(err)}\n`);
     return {};
   }
+}
+
+/** Usage stats go out only after `lk telemetry on`, and never when DO_NOT_TRACK=1. */
+export function telemetryEnabled(): boolean {
+  return process.env.DO_NOT_TRACK !== "1" && readSettings().telemetry === true;
 }
 
 const doctor: CommandDef = {
@@ -584,7 +589,7 @@ const telemetry: CommandDef = {
   name: "telemetry",
   usage: "lk telemetry on|off|status",
   summary:
-    "Your choice about anonymous usage stats (command, duration, version, OS; never paths, symbols or code). Off by default; nothing is sent yet.",
+    "Anonymous usage stats: command name, duration, exit code, version, OS (never paths, symbols, arguments or code). Off by default; DO_NOT_TRACK=1 always wins.",
   group: "Setup",
   async run(ctx) {
     const arg = ctx.positionals[0] ?? "status";

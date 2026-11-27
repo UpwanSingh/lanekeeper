@@ -1,0 +1,11 @@
+# Keep the build context to what images need.
+**/node_modules
+**/dist
+**/.turbo
+**/coverage
+**/screenshots
+**/.astro
+.git
+.context
+.claude
+bench/scenarios

@@ -14,7 +14,7 @@ import Page from "../layouts/Page.astro";
   </p>
   <h2>How Lanekeeper is built</h2>
   <ul>
-    <li>Your source code never leaves your machine or your CI; the team service (in development) is designed to receive only metadata.</li>
+    <li>Your source code never leaves your machine or your CI; the team service receives only metadata.</li>
     <li>The daemon listens on a local socket only, in a directory only your user can read.</li>
     <li>Lanekeeper never changes your git index, stash, refs or config.</li>
     <li>The GitHub Action never builds code from forks, and its build commands never see its token.</li>

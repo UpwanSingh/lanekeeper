@@ -44,6 +44,8 @@ export interface ServerOptions {
   trustProxy?: boolean;
   /** How often to run the daily seat sync (milliseconds); default 24h. 0 disables the timer (for tests). */
   seatSyncIntervalMs?: number;
+  /** One JSON line per request on stdout (method, path, status, duration; never the query string). */
+  logRequests?: boolean;
 }
 
 export interface RunningServer {
@@ -86,8 +88,24 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const trustProxy = opts.trustProxy ?? false;
   const server = serve({
     // Per request: the client IP this host vouches for, for the rate limiter (see clientIp in the cloud routes).
-    fetch: (req, bindings) =>
-      app.fetch(req, { ...env, CLIENT_IP: clientAddress(bindings.incoming as IncomingMessage, trustProxy) }),
+    fetch: async (req, bindings) => {
+      const started = performance.now();
+      const res = await app.fetch(req, {
+        ...env,
+        CLIENT_IP: clientAddress(bindings.incoming as IncomingMessage, trustProxy),
+      });
+      if (opts.logRequests)
+        console.log(
+          JSON.stringify({
+            type: "request",
+            method: req.method,
+            path: new URL(req.url).pathname,
+            status: res.status,
+            ms: Math.round(performance.now() - started),
+          }),
+        );
+      return res;
+    },
     port,
     hostname,
   });
@@ -117,6 +135,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     appUrl: required("APP_URL"),
     env: process.env,
     trustProxy: process.env.TRUST_PROXY === "1",
+    logRequests: process.env.LOG_REQUESTS !== "0",
   });
   console.log(`Lanekeeper server listening on ${server.url}`);
   const shutdown = async (signal: string) => {

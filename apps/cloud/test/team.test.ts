@@ -35,6 +35,28 @@ describe("team API", () => {
     });
   });
 
+  it("takes anonymous CLI usage events in the documented shape only", async () => {
+    const send = (body: unknown) =>
+      fetch(`${cloud.url}/v1/telemetry`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const event = {
+      v: 1,
+      command: "status",
+      durationMs: 120,
+      exitCode: 0,
+      version: "0.1.0",
+      os: "linux",
+      arch: "x64",
+    };
+    expect((await send(event)).status).toBe(204);
+    // Anything beyond the schema (a path, arguments) is refused.
+    expect((await send({ ...event, file: "src/auth.ts" })).status).toBe(400);
+    expect((await send({ ...event, command: "claim src/auth.ts" })).status).toBe(400);
+  });
+
   it("invites a member by GitHub login, and only that account can accept", async () => {
     const created = await owner.call("POST", "/v1/orgs/team/invites", { githubLogin: "Pat", role: "member" });
     expect(created.status).toBe(201);

@@ -1,7 +1,8 @@
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { COMMANDS, type CommandDef, EXIT, errorExit, VERSION } from "./commands.ts";
+import { COMMANDS, type CommandDef, EXIT, errorExit, telemetryEnabled, VERSION } from "./commands.ts";
 import { c, print } from "./output.ts";
+import { sendTelemetry, telemetryEvent } from "./telemetry.ts";
 
 const GROUPS: CommandDef["group"][] = [
   "Lanes and clashes",
@@ -76,11 +77,18 @@ export async function main(argv: string[]): Promise<number> {
     return EXIT.error;
   }
   const cwd = typeof parsed.values.C === "string" ? resolve(parsed.values.C) : process.cwd();
+  const started = performance.now();
+  let code: number;
   try {
     // No option is declared `multiple`, so values are single strings or booleans.
     const values = parsed.values as Record<string, string | boolean | undefined>;
-    return await cmd.run({ cwd, json: values.json === true, positionals: parsed.positionals, values });
+    code = await cmd.run({ cwd, json: values.json === true, positionals: parsed.positionals, values });
   } catch (err) {
-    return errorExit(err);
+    code = errorExit(err);
   }
+  const event = telemetryEnabled()
+    ? telemetryEvent(cmd.name, performance.now() - started, code, VERSION)
+    : null;
+  if (event) await sendTelemetry(event);
+  return code;
 }

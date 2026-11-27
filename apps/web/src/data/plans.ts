@@ -31,7 +31,7 @@ export const PLANS: Plan[] = [
     price: "$24",
     per: "per active developer / month",
     annual: "$20 billed annually",
-    summary: "Lanes on different machines see each other, live. In development.",
+    summary: "Lanes on different machines see each other, live. The hosted service isn't open yet.",
     includes: [
       "Everything in Free",
       "Cross-machine lane sync",
@@ -46,7 +46,7 @@ export const PLANS: Plan[] = [
     name: "Enterprise",
     price: "Custom",
     per: "annual contract",
-    summary: "Control over what agents may touch, and proof of what they did. In development.",
+    summary: "Control over what agents may touch, and proof of what they did. Parts are still being built.",
     includes: [
       "Everything in Team",
       "Org-level policies",

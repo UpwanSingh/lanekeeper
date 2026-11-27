@@ -1,7 +1,10 @@
 // The self-hosted Lanekeeper server end to end: start it with an ephemeral SQLite DB, exercise the same API
 // routes the cloud serves (auth, orgs, tokens, repos, billing), and check that the room WebSocket is honestly
 // declined with 503 (team sync is hosted-only in this release — PLAN.md §27 self-host v2.1).
+import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type RunningServer, startServer } from "../src/main.ts";
 
@@ -192,6 +195,48 @@ describe("self-hosted Lanekeeper server", () => {
       expect((await start("192.0.2.1", "10.9.0.2")).status).toBe(200);
     } finally {
       await proxied.close();
+    }
+  });
+
+  it("keeps its data on disk across restarts, applying each migration once", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "lk-server-"));
+    const databasePath = join(dir, "lanekeeper.sqlite");
+    const boot = async () => {
+      const port = await freePort();
+      return startServer({
+        port,
+        databasePath,
+        apiUrl: `http://127.0.0.1:${port}`,
+        appUrl: "http://localhost:4321",
+        env: { DEV_LOGIN: "1" },
+        seatSyncIntervalMs: 0,
+      });
+    };
+    try {
+      let s = await boot();
+      const signIn = await fetch(`${s.url}/v1/auth/dev-login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ githubId: 77, login: "kim" }),
+      });
+      const cookie = (signIn.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+      const { csrf } = (await signIn.json()) as { csrf: string };
+      const created = await fetch(`${s.url}/v1/orgs`, {
+        method: "POST",
+        headers: { Cookie: cookie, "X-CSRF-Token": csrf, "Content-Type": "application/json" },
+        body: JSON.stringify({ slug: "kept", name: "Kept" }),
+      });
+      expect(created.status).toBe(201);
+      await s.close();
+      // A second start on the same file used to crash ("table users already exists").
+      s = await boot();
+      const orgs = (await (await fetch(`${s.url}/v1/orgs`, { headers: { Cookie: cookie } })).json()) as {
+        orgs: { slug: string }[];
+      };
+      expect(orgs.orgs.map((o) => o.slug)).toEqual(["kept"]);
+      await s.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

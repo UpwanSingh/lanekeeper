@@ -35,3 +35,20 @@ the file doesn't say otherwise; commit that so teammates sync too. `lk sync stat
 Lanes (name, branch, base), the symbols each lane changed with their hashes and argument counts, the new uses it
 adds (symbol, file, line), claims and clashes. Never source code, diffs, signature text or prompts; each session's
 one-line intent only with `sync.shareIntents: true`. See [Privacy and data](/docs/privacy).
+
+## In the dashboard
+
+The dashboard shows each repository's lanes live: what every lane is changing, its claims, and its clashes, which
+you can open and acknowledge. Alongside are the merge plan, pull-request checks, and clash history. For pull-request
+checks, give the [GitHub Action](/docs/github-action) a `cloud-token`: an API token with the `ci` scope, made in
+Settings → API tokens. Its verdicts then appear under the repository's "PR checks".
+
+## Slack
+
+An owner or admin connects Slack in Settings and picks a channel. Lanekeeper posts when a new high-severity clash
+opens, and when a pull request's check turns to "breaks". Each message carries names and links, never code.
+
+## Plans
+
+A new organization gets 14 days of the Team plan. After that, Team sync, Slack and history beyond 7 days need a
+Team subscription (Settings → Billing). Local tools keep working either way.

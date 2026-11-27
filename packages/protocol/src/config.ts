@@ -83,7 +83,9 @@ export const LanekeeperConfigSchema = z.strictObject({
       hashedSymbols: z
         .boolean()
         .default(false)
-        .describe("HMAC symbol names and paths before they leave the machine (Enterprise, in development)."),
+        .describe(
+          "Reserved for hashing symbol names and paths before they leave the machine. Not built yet: while it's on, team sync stays off rather than send plain names.",
+        ),
       shareIntents: z
         .boolean()
         .default(false)

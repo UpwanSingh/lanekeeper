@@ -3,6 +3,8 @@
   "name": "lanekeeper-api-dev",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
+  // Workers Logs for requests and console output; query strings (SSO codes and state) never reach the logs.
+  "observability": { "enabled": true, "redact_query_string": true },
   "triggers": { "crons": ["17 3 * * *"] },
   "durable_objects": {
     "bindings": [{ "name": "ROOM", "class_name": "RepoRoom" }]
@@ -23,6 +25,7 @@
   "env": {
     "staging": {
       "name": "lanekeeper-api-staging",
+      "observability": { "enabled": true, "redact_query_string": true },
       "durable_objects": { "bindings": [{ "name": "ROOM", "class_name": "RepoRoom" }] },
       "d1_databases": [
         {
@@ -39,6 +42,7 @@
     },
     "production": {
       "name": "lanekeeper-api",
+      "observability": { "enabled": true, "redact_query_string": true },
       "durable_objects": { "bindings": [{ "name": "ROOM", "class_name": "RepoRoom" }] },
       "d1_databases": [
         {
