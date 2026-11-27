@@ -14,6 +14,7 @@ export type AuditType =
   | "member.invite"
   | "member.join"
   | "member.remove"
+  | "member.role"
   | "token.create"
   | "token.revoke"
   | "repo.link"

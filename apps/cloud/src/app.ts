@@ -75,6 +75,7 @@ import {
   SESSION_DAYS,
   saveBilling,
   saveSsoConnection,
+  setMemberRole,
   ssoConnection,
   ssoUser,
   startDevice,
@@ -966,6 +967,35 @@ app.delete("/orgs/:org/members/:userId", requireAuth("admin"), requireUnscoped, 
     await appendAudit(d1(c.env.DB), m.org.id, "member.remove", principal(c).userId, { userId: target });
   return r === "removed" ? c.json({ ok: true }) : apiError(c, 404, "not_found", "No such member.");
 });
+
+/**
+ * Changes a member's role. Owners can set any role; admins only move people between member and admin (they can't
+ * make an owner or change one). The org always keeps an owner.
+ */
+app.patch(
+  "/orgs/:org/members/:userId",
+  requireAuth("admin"),
+  requireUnscoped,
+  json(z.strictObject({ role: z.enum(["owner", "admin", "member"]) })),
+  async (c) => {
+    const m = await memberOrg(c);
+    if (!m || !canManage(m.role))
+      return apiError(c, 403, "forbidden", "Only owners and admins change roles.");
+    const db = d1(c.env.DB);
+    const target = c.req.param("userId");
+    const { role } = c.req.valid("json");
+    if (m.role !== "owner") {
+      const current = await roleIn(db, m.org.id, target);
+      if (role === "owner" || current === "owner")
+        return apiError(c, 403, "forbidden", "Only owners make or change owners.");
+    }
+    const r = await setMemberRole(db, m.org.id, target, role);
+    if (r === "not_found") return apiError(c, 404, "not_found", "No such member.");
+    if (r === "last_owner") return apiError(c, 409, "last_owner", "An org needs at least one owner.");
+    await appendAudit(db, m.org.id, "member.role", principal(c).userId, { userId: target, role });
+    return c.json({ ok: true });
+  },
+);
 
 // ---- CI reports from the GitHub Action, and history
 

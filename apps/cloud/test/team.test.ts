@@ -77,6 +77,45 @@ describe("team API", () => {
     expect((await pat.call("DELETE", `/v1/orgs/team/members/${pat.userId}`)).status).toBe(200);
   });
 
+  it("changes roles: owners anything (never leaving no owner), admins only between member and admin", async () => {
+    const invite = async (login: string) => {
+      const { url } = (await (
+        await owner.call("POST", "/v1/orgs/team/invites", { githubLogin: login, role: "member" })
+      ).json()) as { url: string };
+      return url.split("/invite/")[1]!;
+    };
+    const ann = await cloud.signIn(5010, "ann");
+    const ben = await cloud.signIn(5011, "ben");
+    await ann.call("POST", "/v1/invites/accept", { token: await invite("ann") });
+    await ben.call("POST", "/v1/invites/accept", { token: await invite("ben") });
+    const role = (s: typeof ann, userId: string, r: string) =>
+      s.call("PATCH", `/v1/orgs/team/members/${userId}`, { role: r });
+    // Members can't change roles; owners can make an admin.
+    expect((await role(ben, ann.userId, "admin")).status).toBe(403);
+    expect((await role(owner, ann.userId, "admin")).status).toBe(200);
+    // An admin moves people between member and admin, but can't make or touch owners.
+    expect((await role(ann, ben.userId, "admin")).status).toBe(200);
+    expect((await role(ann, ben.userId, "owner")).status).toBe(403);
+    expect((await role(ann, owner.userId, "member")).status).toBe(403);
+    // The last owner can't be demoted; once there's a second owner, they can.
+    expect((await role(owner, owner.userId, "admin")).status).toBe(409);
+    expect((await role(owner, ben.userId, "owner")).status).toBe(200);
+    expect((await role(owner, owner.userId, "admin")).status).toBe(200);
+    // Olga is an admin now: she can't change Ben, who is an owner. Nobody can change someone who isn't a member.
+    expect((await role(owner, ben.userId, "admin")).status).toBe(403);
+    expect((await role(ben, "nobody", "member")).status).toBe(404);
+    const members = (await (await ben.call("GET", "/v1/orgs/team/members")).json()) as {
+      members: { login: string; role: string }[];
+    };
+    expect(Object.fromEntries(members.members.map((m) => [m.login, m.role]))).toMatchObject({
+      olga: "admin",
+      ann: "admin",
+      ben: "owner",
+    });
+    // Put things back for the tests after this one.
+    expect((await role(ben, owner.userId, "owner")).status).toBe(200);
+  });
+
   it("accepts CI reports with a ci token and lists the latest per pull request", async () => {
     const ci = (
       (await (

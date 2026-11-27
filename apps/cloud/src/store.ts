@@ -620,6 +620,26 @@ export async function removeMember(
   return "removed";
 }
 
+/** Changes a member's role; the org always keeps at least one owner. */
+export async function setMemberRole(
+  db: Db,
+  orgId: string,
+  userId: string,
+  role: Role,
+): Promise<"changed" | "last_owner" | "not_found"> {
+  const current = await roleIn(db, orgId, userId);
+  if (!current) return "not_found";
+  if (current === "owner" && role !== "owner") {
+    const owners = await db.first<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM memberships WHERE org_id = ? AND role = 'owner'",
+      orgId,
+    );
+    if (Number(owners?.n) <= 1) return "last_owner";
+  }
+  await db.run("UPDATE memberships SET role = ? WHERE org_id = ? AND user_id = ?", role, orgId, userId);
+  return "changed";
+}
+
 // ---- CI reports (from the GitHub Action with a ci token)
 
 export async function addCiReport(
