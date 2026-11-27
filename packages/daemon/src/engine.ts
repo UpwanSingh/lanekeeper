@@ -258,6 +258,8 @@ export class Engine {
   private arbiter: ClaimArbiter | null = null;
   /** Called when local lanes or their sessions change (team sync publishes then). */
   onLocalChange: (() => void) | null = null;
+  /** Called after usage is recorded (team sync uploads the daily totals). */
+  onUsage: (() => void) | null = null;
 
   private constructor(opts: EngineOptions, commonDir: string, repoId: string, store: Store) {
     this.repoRoot = opts.repoRoot;
@@ -784,6 +786,7 @@ export class Engine {
       for (const u of usage)
         this.store.addUsage({ sessionId: p.sessionId, ...u, costUsd: costOf(this.pricing(), u) ?? 0, at });
       this.store.setTranscriptOffset(p.transcriptPath, offset + consumed);
+      if (usage.length) this.onUsage?.();
     } catch (err) {
       this.log(`usage: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -809,6 +812,7 @@ export class Engine {
       };
     const costUsd = costOf(this.pricing(), p.usage);
     this.store.addUsage({ sessionId: p.sessionId, ...p.usage, costUsd: costUsd ?? 0, at: this.iso() });
+    this.onUsage?.();
     return { recorded: true, costUsd };
   }
 
@@ -822,7 +826,46 @@ export class Engine {
       costUsd += cost;
       this.store.addUsage({ sessionId: p.sessionId, ...u, costUsd: cost, at });
     }
+    if (usage.length) this.onUsage?.();
     return { models: usage.length, costUsd, skipped };
+  }
+
+  /** Daily totals per model and agent kind since `sinceDay` (YYYY-MM-DD), for the team's cost rollup. */
+  usageDays(sinceDay: string): {
+    day: string;
+    model: string;
+    agent: string;
+    inputTokens: number;
+    outputTokens: number;
+    cacheRead: number;
+    cacheWrite: number;
+    costUsd: number;
+  }[] {
+    const kinds = new Map(this.store.listSessions().map((sn) => [sn.id, sn.kind]));
+    const days = new Map<string, ReturnType<Engine["usageDays"]>[number]>();
+    for (const u of this.store.listUsage()) {
+      const day = u.at.slice(0, 10);
+      if (day < sinceDay) continue;
+      const agent = kinds.get(u.sessionId) ?? "other";
+      const key = `${day}\u0000${u.model}\u0000${agent}`;
+      const d = days.get(key) ?? {
+        day,
+        model: u.model,
+        agent,
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        costUsd: 0,
+      };
+      d.inputTokens += u.inputTokens;
+      d.outputTokens += u.outputTokens;
+      d.cacheRead += u.cacheRead;
+      d.cacheWrite += u.cacheWrite;
+      d.costUsd += u.costUsd;
+      days.set(key, d);
+    }
+    return [...days.values()].sort((a, b) => a.day.localeCompare(b.day) || a.model.localeCompare(b.model));
   }
 
   /** Cost rollup for `lk usage`, grouped by model (default), day, session, lane or agent kind. */

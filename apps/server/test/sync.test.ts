@@ -233,4 +233,33 @@ describe("team sync through the self-hosted server", () => {
       vi.useRealTimers();
     }
   });
+
+  it("uploads each machine's daily usage, which the org rollup then shows", async () => {
+    const origin = makeRepo({ "src/auth.ts": AUTH });
+    cleanups.push(() => origin.cleanup());
+    const c = await machine(origin.dir, "mac-c", "lisbon", {});
+    const file = join(dataDir, "usage.jsonl");
+    const { writeFileSync } = await import("node:fs");
+    writeFileSync(
+      file,
+      `${JSON.stringify({ model: "claude-sonnet-5-5", inputTokens: 2_000_000, outputTokens: 0 })}\n`,
+    );
+    c.engine.importUsage({ path: file, sessionId: "import-1" });
+    expect(await c.sync.uploadUsage()).toBe(true);
+    const month = new Date().toISOString().slice(0, 7);
+    const usage = (await (await call("GET", `/v1/orgs/acme/usage?month=${month}&by=model`)).json()) as {
+      rows: { key: string; costUsd: number; inputTokens: number }[];
+    };
+    expect(usage.rows).toEqual([
+      expect.objectContaining({ key: "claude-sonnet-5-5", inputTokens: 2_000_000, costUsd: 6 }),
+    ]);
+    // Uploading again replaces this machine's rows rather than adding to them.
+    expect(await c.sync.uploadUsage()).toBe(true);
+    const again = (await (await call("GET", `/v1/orgs/acme/usage?month=${month}&by=agent`)).json()) as {
+      total: { costUsd: number };
+      rows: { key: string }[];
+    };
+    expect(again.total.costUsd).toBe(6);
+    expect(again.rows.map((r) => r.key)).toEqual(["other"]);
+  });
 });

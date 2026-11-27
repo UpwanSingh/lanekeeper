@@ -1,11 +1,12 @@
 ---
 title: Cost tracking
 description: Estimated model cost per session, lane, agent, day and model.
-availability: In the CLI today
+availability: CLI; team rollups and budgets on the Team plan
 ---
 
 Lanekeeper reads the token usage Claude Code records in each session's transcript and turns it into an estimated
-cost. It happens on your machine; nothing about it is sent anywhere.
+cost. It happens on your machine. With team sync on, each machine also uploads its daily totals (per day, model and
+agent; token counts and the estimated cost, nothing else) so the team sees one picture.
 
 ## How it works
 
@@ -52,6 +53,17 @@ Or import a file: a Claude Code transcript, or one JSON object per line in the s
 lk usage import usage.jsonl --session codex-tuesday
 ```
 
+## Across the team
+
+The dashboard's **Usage and cost** page shows a month of estimated spend across the organization by repository,
+model, agent or day; owners and admins also see it by developer. Machines upload after each session that recorded
+usage, and again on start; an upload replaces that machine's earlier numbers for the same days, so nothing is counted
+twice.
+
+Owners and admins set monthly budgets there, for the whole organization or one repository. The first time a budget
+passes 80%, and again at 100%, in a month, Lanekeeper posts to the organization's Slack channel (turn it off under
+Settings, Slack).
+
 ## Not yet
 
-OpenTelemetry import, rollups by developer and repository across a team, and budget alerts.
+OpenTelemetry import.

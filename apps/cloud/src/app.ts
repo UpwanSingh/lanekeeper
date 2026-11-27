@@ -69,6 +69,16 @@ import {
   upsertGitHubUser,
   userOrgs,
 } from "./store.ts";
+import {
+  budgetStatus,
+  checkBudgets,
+  setBudget,
+  storeUsage,
+  USAGE_GROUPS,
+  type UsageRow,
+  UsageUploadSchema,
+  usageReport,
+} from "./usage.ts";
 
 export const app = new Hono<App>().basePath("/v1");
 
@@ -545,6 +555,86 @@ app.get("/orgs/:org/billing", requireAuth("read"), async (c) => {
   });
 });
 
+// ---- team cost (PLAN.md §25): usage uploads, rollups, budgets
+
+app.post("/repos/:repoId/usage", requireAuth("sync"), json(UsageUploadSchema), async (c) => {
+  const repo = await memberRepo(c);
+  if (!repo) return apiError(c, 404, "not_found", "No such repository.");
+  const upload = c.req.valid("json");
+  const db = d1(c.env.DB);
+  await storeUsage(db, repo, principal(c).userId, upload);
+  const org = await db.first<{ id: string; name: string; slug: string }>(
+    "SELECT id, name, slug FROM orgs WHERE id = ?",
+    repo.org_id,
+  );
+  const month = new Date().toISOString().slice(0, 7);
+  if (org && upload.days.some((d) => d.day.startsWith(month))) await checkBudgets(c.env, org, month);
+  return c.json({ ok: true, rows: upload.days.length });
+});
+
+app.get(
+  "/orgs/:org/usage",
+  requireAuth("read"),
+  zValidator(
+    "query",
+    z.object({
+      month: z
+        .string()
+        .regex(/^\d{4}-\d{2}$/)
+        .optional(),
+      by: z.enum(USAGE_GROUPS).default("repo"),
+    }),
+  ),
+  async (c) => {
+    const m = await memberOrg(c);
+    if (!m) return apiError(c, 404, "not_found", "No such org.");
+    const { month = new Date().toISOString().slice(0, 7), by } = c.req.valid("query");
+    // What each developer spends is for owners and admins.
+    if (by === "user" && !canManage(m.role))
+      return apiError(c, 403, "forbidden", "Only owners and admins see usage per developer.");
+    const db = d1(c.env.DB);
+    const rows = await usageReport(db, m.org.id, month, by);
+    const sum = (k: keyof UsageRow) => rows.reduce((n, r) => n + Number(r[k]), 0);
+    return c.json({
+      month,
+      by,
+      rows,
+      total: {
+        inputTokens: sum("inputTokens"),
+        outputTokens: sum("outputTokens"),
+        cacheRead: sum("cacheRead"),
+        cacheWrite: sum("cacheWrite"),
+        costUsd: Math.round(sum("costUsd") * 100) / 100,
+      },
+      budgets: await budgetStatus(db, m.org.id, month),
+    });
+  },
+);
+
+app.put(
+  "/orgs/:org/budgets",
+  requireAuth("admin"),
+  requireUnscoped,
+  json(
+    z.strictObject({
+      repoId: z.string().min(1).max(64).nullable(),
+      monthlyUsd: z.number().positive().max(10_000_000).nullable(),
+    }),
+  ),
+  async (c) => {
+    const m = await memberOrg(c);
+    if (!m || !canManage(m.role)) return apiError(c, 403, "forbidden", "Only owners and admins set budgets.");
+    const { repoId, monthlyUsd } = c.req.valid("json");
+    const db = d1(c.env.DB);
+    if (repoId) {
+      const repo = await repoById(db, repoId);
+      if (!repo || repo.org_id !== m.org.id) return apiError(c, 404, "not_found", "No such repository.");
+    }
+    await setBudget(db, m.org.id, repoId, monthlyUsd, principal(c).userId);
+    return c.json({ budgets: await budgetStatus(db, m.org.id, new Date().toISOString().slice(0, 7)) });
+  },
+);
+
 // ---- overview: live counts from each repository's room
 
 app.get("/orgs/:org/overview", requireAuth("read"), async (c) => {
@@ -893,7 +983,9 @@ app.patch(
   json(
     z.object({
       channel: z.object({ id: z.string().regex(/^[A-Z0-9]+$/), name: z.string().max(80) }).optional(),
-      settings: z.object({ highClashes: z.boolean(), ciBreaks: z.boolean() }).optional(),
+      settings: z
+        .object({ highClashes: z.boolean(), ciBreaks: z.boolean(), budgets: z.boolean().default(true) })
+        .optional(),
     }),
   ),
   async (c) => {

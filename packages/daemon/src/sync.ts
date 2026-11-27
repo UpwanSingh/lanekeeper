@@ -43,6 +43,8 @@ export interface SyncOptions {
   backoff?: { minMs: number; maxMs: number };
   /** How long a claim waits for the room before it is kept provisionally. */
   claimTimeoutMs?: number;
+  /** Delay before usage is uploaded after it changes, and before a failed upload is retried (ms). */
+  usageDelayMs?: { debounce: number; retry: number };
 }
 
 export type SyncState = "connecting" | "online" | "offline" | "stopped";
@@ -62,6 +64,7 @@ export class SyncClient {
   private readonly seqById = new Map<string, number>();
   private readonly waiting = new Map<string, (m: Extract<ServerMessage, { type: "claim_result" }>) => void>();
   private readonly o: SyncOptions;
+  private usageTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(o: SyncOptions) {
     this.o = o;
@@ -77,9 +80,53 @@ export class SyncClient {
   stop(): void {
     this.state = "stopped";
     if (this.retry) clearTimeout(this.retry);
+    if (this.usageTimer) clearTimeout(this.usageTimer);
     this.o.engine.setClaimArbiter(null);
     this.ws?.close(1000, "daemon stopping");
     this.ws = null;
+  }
+
+  /** Uploads this machine's daily usage (this month and last) soon; repeated calls share one upload. */
+  uploadUsageSoon(delayMs = this.o.usageDelayMs?.debounce ?? 2000): void {
+    if (this.state === "stopped") return;
+    if (this.usageTimer) clearTimeout(this.usageTimer);
+    this.usageTimer = setTimeout(() => {
+      this.usageTimer = null;
+      void this.uploadUsage();
+    }, delayMs);
+    this.usageTimer.unref?.();
+  }
+
+  /**
+   * Sends the daily totals per model and agent for this month and last (`POST /v1/repos/:id/usage`); the server
+   * replaces this machine's rows, so resending is harmless. A failure is logged and retried later (fail open).
+   */
+  async uploadUsage(): Promise<boolean> {
+    const now = new Date();
+    const since = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1))
+      .toISOString()
+      .slice(0, 10);
+    const days = this.o.engine.usageDays(since);
+    if (days.length === 0) return true;
+    try {
+      const res = await fetch(
+        `${this.o.link.apiUrl.replace(/\/$/, "")}/v1/repos/${this.o.link.repoId}/usage`,
+        {
+          method: "POST",
+          headers: { Authorization: `Bearer ${this.o.token}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ machineId: this.o.machineId, days: days.slice(-2000) }),
+          signal: AbortSignal.timeout(10_000),
+        },
+      );
+      if (!res.ok) throw new Error(`the server answered ${res.status}`);
+      return true;
+    } catch (err) {
+      this.o.log(
+        `sync: usage upload failed, will retry: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      this.uploadUsageSoon(this.o.usageDelayMs?.retry ?? 5 * 60_000);
+      return false;
+    }
   }
 
   /** Queues updates for local lanes whose lane or change set changed since they were last published. */

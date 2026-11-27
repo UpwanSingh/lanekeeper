@@ -140,6 +140,7 @@ interface Install {
 const SettingsSchema = z.object({
   highClashes: z.boolean().default(true),
   ciBreaks: z.boolean().default(true),
+  budgets: z.boolean().default(true),
 });
 export type SlackSettings = z.infer<typeof SettingsSchema>;
 

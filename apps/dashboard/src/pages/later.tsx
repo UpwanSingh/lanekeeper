@@ -8,10 +8,6 @@ const WHAT = {
     title: "Audit log",
     text: "A filterable, exportable record of claims, acknowledgements, policy decisions and membership changes, with a check that the log hasn't been altered.",
   },
-  usage: {
-    title: "Usage and cost",
-    text: "Agent usage and spend by agent, model, repository, developer and day, with budget alerts.",
-  },
 } as const;
 
 export function InDevelopment({ what }: { what: keyof typeof WHAT }) {

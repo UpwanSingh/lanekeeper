@@ -1180,3 +1180,60 @@ dialog h2 {
     display: none;
   }
 }
+
+/* Usage and cost: budgets as a plain list, each with a meter (yellow while under 80%, then signal red). */
+.budgets {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  display: grid;
+  gap: 16px;
+  max-width: var(--measure);
+}
+
+.budget-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.budget-meter {
+  display: block;
+  width: 100%;
+  height: 10px;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  background: var(--surface);
+  appearance: none;
+}
+
+.budget-meter::-webkit-meter-bar {
+  background: var(--surface);
+  border: 0;
+  border-radius: 2px;
+}
+
+.budget-meter::-webkit-meter-optimum-value,
+.budget-meter::-webkit-meter-suboptimum-value {
+  background: var(--marking);
+  border-radius: 1px;
+}
+
+.budget-meter::-webkit-meter-even-less-good-value {
+  background: var(--red);
+  border-radius: 1px;
+}
+
+.budget-meter::-moz-meter-bar {
+  background: var(--marking);
+}
+
+.budget-meter:-moz-meter-sub-sub-optimum::-moz-meter-bar {
+  background: var(--red);
+}
+
+.budgets li > p {
+  margin: 8px 0 0;
+}

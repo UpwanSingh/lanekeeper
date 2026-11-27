@@ -288,6 +288,47 @@ describe("dashboard", () => {
     await page.getByRole("cell", { name: "daemon" }).waitFor();
     await audit("settings");
 
+    // Usage and cost: the daemon's uploaded usage, grouped, and a budget set from the page.
+    const today = new Date().toISOString().slice(0, 10);
+    const uploaded = await fetch(`${cloud.url}/v1/repos/${repoId}/usage`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        machineId: "m-a",
+        days: [
+          {
+            day: today,
+            model: "claude-opus-5-5",
+            agent: "claude-code",
+            inputTokens: 1_200_000,
+            outputTokens: 40_000,
+            cacheRead: 0,
+            cacheWrite: 0,
+            costUsd: 21,
+          },
+          {
+            day: today,
+            model: "gpt-5",
+            agent: "codex",
+            inputTokens: 300_000,
+            outputTokens: 10_000,
+            cacheRead: 0,
+            cacheWrite: 0,
+            costUsd: 0.5,
+          },
+        ],
+      }),
+    });
+    expect(uploaded.status).toBe(200);
+    await page.getByRole("link", { name: "Usage and cost" }).click();
+    await page.getByRole("rowheader", { name: "acme/app" }).waitFor();
+    await page.getByRole("button", { name: "Model" }).click();
+    await page.getByRole("rowheader", { name: "claude-opus-5-5" }).waitFor();
+    await page.getByLabel("Monthly amount (USD)").fill("25");
+    await page.getByRole("button", { name: "Set budget" }).click();
+    await page.getByText("$21.50 of $25.00").waitFor();
+    await audit("usage");
+
     // Keyboard: "?" lists shortcuts, "g r" goes to repositories.
     await page.keyboard.press("?");
     await page.getByRole("dialog", { name: "Keyboard shortcuts" }).waitFor();

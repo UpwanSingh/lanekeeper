@@ -193,9 +193,34 @@ export const Slack = z.object({
   installed: z.boolean(),
   team: z.string().optional(),
   channel: z.object({ id: z.string(), name: z.string().nullable() }).nullable().optional(),
-  settings: z.object({ highClashes: z.boolean(), ciBreaks: z.boolean() }).optional(),
+  settings: z
+    .object({ highClashes: z.boolean(), ciBreaks: z.boolean(), budgets: z.boolean().default(true) })
+    .optional(),
 });
 export type Slack = z.infer<typeof Slack>;
+
+const UsageTotals = z.object({
+  inputTokens: z.number(),
+  outputTokens: z.number(),
+  cacheRead: z.number(),
+  cacheWrite: z.number(),
+  costUsd: z.number(),
+});
+export const Budget = z.object({
+  repoId: z.string().nullable(),
+  repoName: z.string().nullable(),
+  monthlyUsd: z.number(),
+  spentUsd: z.number(),
+});
+export type Budget = z.infer<typeof Budget>;
+export const UsageReport = z.object({
+  month: z.string(),
+  by: z.enum(["repo", "user", "model", "day", "agent"]),
+  rows: z.array(UsageTotals.extend({ key: z.string(), label: z.string() })),
+  total: UsageTotals,
+  budgets: z.array(Budget),
+});
+export type UsageReport = z.infer<typeof UsageReport>;
 
 export const Sso = z.object({
   available: z.boolean(),

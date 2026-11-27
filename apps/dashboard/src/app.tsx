@@ -12,6 +12,7 @@ import { RepoPage } from "./pages/repo.tsx";
 import { ReposPage } from "./pages/repos.tsx";
 import { SettingsPage } from "./pages/settings.tsx";
 import { SignInPage } from "./pages/sign-in.tsx";
+import { UsagePage } from "./pages/usage.tsx";
 import { match, navigate, useLocation } from "./router.ts";
 import { ErrorState, Skeleton } from "./ui/states.tsx";
 
@@ -115,12 +116,14 @@ function Routes() {
           ? [<RepoPage key="repo" org={org} repoId={repo.repo!} tab={repo.tab ?? "live"} />, "Repository"]
           : rest === "/settings"
             ? [<SettingsPage key="settings" org={org} />, "Settings"]
-            : rest === "/policies" || rest === "/audit" || rest === "/usage"
-              ? [
-                  <InDevelopment key="later" what={rest.slice(1) as "policies" | "audit" | "usage"} />,
-                  "In development",
-                ]
-              : [<p key="none">This page doesn't exist.</p>, "Not found"];
+            : rest === "/usage"
+              ? [<UsagePage key="usage" org={org} />, "Usage and cost"]
+              : rest === "/policies" || rest === "/audit"
+                ? [
+                    <InDevelopment key="later" what={rest.slice(1) as "policies" | "audit"} />,
+                    "In development",
+                  ]
+                : [<p key="none">This page doesn't exist.</p>, "Not found"];
 
   return (
     <Shell orgSlug={org.slug} title={title}>
@@ -260,6 +263,9 @@ function Shell({ orgSlug, title, children }: { orgSlug: string; title: string; c
               </li>
             ) : null}
             <li>
+              <A to={`/${orgSlug}/usage`}>Usage and cost</A>
+            </li>
+            <li>
               <A to={`/${orgSlug}/settings`}>Settings</A>
             </li>
           </ul>
@@ -275,11 +281,6 @@ function Shell({ orgSlug, title, children }: { orgSlug: string; title: string; c
             <li>
               <A to={`/${orgSlug}/audit`} className="later">
                 Audit log
-              </A>
-            </li>
-            <li>
-              <A to={`/${orgSlug}/usage`} className="later">
-                Usage and cost
               </A>
             </li>
           </ul>

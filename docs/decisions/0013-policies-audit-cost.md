@@ -102,3 +102,20 @@ Versions touched: zod 4.6.7 (pulled into `@lanekeeper/rules` for the policy sche
   (the recorded M6 transcript matches the parser's shape but is not replayed end-to-end).
 - Not done (v2): cloud audit chain + R2 export + retention; user-overridable pricing; OTLP receiver and MCP
   report-usage; budget alerts via Slack.
+
+## Update (M14): cost across tools and the team
+
+- `cost.pricing` in `.lanekeeper/config.yml` lays per-model rates over `pricing.json` (`withOverrides`);
+  `cost.acceptReportedUsage` opts a repository in to MCP `lanekeeper_report_usage`; `lk usage import` reads a
+  transcript or JSONL lines in the MCP tool's shape.
+- With team sync on, the daemon uploads daily totals per (day, model, agent) for this month and last to
+  `POST /v1/repos/:id/usage` after usage is recorded and on start (debounced; retried after a failure). The server
+  keys rows by (repo, user, machine, day, model, agent), so an upload replaces the same user's earlier numbers and
+  can't touch anyone else's (migration 0005). Only token counts and the client's cost estimate are sent.
+- `GET /v1/orgs/:org/usage?month&by=repo|model|agent|day|user` rolls them up (by developer: owners and admins
+  only); `PUT /v1/orgs/:org/budgets` sets org-wide or per-repository monthly budgets. After an upload, a budget's
+  first pass over 80% and over 100% in a month posts to Slack (`notify` kind `budgets`, deduplicated per
+  budget, month and level; a jump straight past 100% sends one alert). The dashboard's Usage and cost page shows
+  both. Tested in workerd (`apps/cloud/test/usage.test.ts`), through the self-host with a real sync client, and in
+  the dashboard flow (axe in both themes).
+

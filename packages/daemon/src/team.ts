@@ -158,7 +158,9 @@ export function startTeamSync(
     shareIntents: engine.config.sync.shareIntents,
   });
   engine.onLocalChange = () => client.publish();
+  engine.onUsage = () => client.uploadUsageSoon();
   client.start();
+  client.uploadUsageSoon();
   const current = link;
   return {
     status: () => ({
@@ -173,6 +175,7 @@ export function startTeamSync(
     }),
     stop: () => {
       engine.onLocalChange = null;
+      engine.onUsage = null;
       client.stop();
     },
   };
