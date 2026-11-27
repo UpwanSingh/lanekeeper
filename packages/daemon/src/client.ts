@@ -5,7 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { repoLocation } from "@lanekeeper/analysis/git";
 import type { IpcMethod, IpcParamsOf } from "@lanekeeper/protocol";
 import { JSONRPC_VERSION, type RpcResponse } from "@lanekeeper/protocol/rpc";
-import { daemonPaths } from "./paths.ts";
+import { daemonPaths, daemonSocket } from "./paths.ts";
 import type { IpcResultOf } from "./server.ts";
 
 /** No daemon answered in time (not running, starting, or hung). Callers on hot paths treat this as "no opinion". */
@@ -145,12 +145,13 @@ export async function callDaemon<M extends IpcMethod>(
   } catch (err) {
     throw new DaemonUnavailable(`not a git repository: ${err instanceof Error ? err.message : String(err)}`);
   }
-  const { socket } = daemonPaths(commonDir);
+  const paths = daemonPaths(commonDir);
   let spawned = false;
   let exited: string | null = null;
   for (;;) {
     try {
-      return (await once(socket, method, params, deadline)) as IpcResultOf<M>;
+      // Re-read on every attempt: a daemon this call started records its socket once it is listening.
+      return (await once(daemonSocket(paths), method, params, deadline)) as IpcResultOf<M>;
     } catch (err) {
       if (!(err instanceof DaemonUnavailable) || !opts.spawn || Date.now() >= deadline) throw err;
       if (exited) throw new DaemonUnavailable(`${exited}; see lk daemon logs`);

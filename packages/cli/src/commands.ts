@@ -13,6 +13,7 @@ import {
   callDaemon,
   DaemonUnavailable,
   daemonPaths,
+  daemonSocket,
   type IpcResultOf,
   rotatingLog,
   type StatusResult,
@@ -462,10 +463,10 @@ const daemonStatus: CommandDef = {
   summary: "Whether the daemon is running, its pid and socket.",
   group: "Daemon",
   async run(ctx) {
-    const { socket } = await repoPaths(ctx.cwd);
+    const paths = await repoPaths(ctx.cwd);
     try {
       const r = await callDaemon(ctx.cwd, "ping", {}, { timeoutMs: 1000 });
-      print(`Daemon running, pid ${r.pid}, socket ${socket}`);
+      print(`Daemon running, pid ${r.pid}, socket ${daemonSocket(paths)}`);
     } catch (err) {
       if (!(err instanceof DaemonUnavailable)) throw err;
       print("Daemon not running.");

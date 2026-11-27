@@ -193,4 +193,38 @@ describe("socket location", () => {
     expect(statSync(dir).mode & 0o777).toBe(0o700);
     expect(statSync(dir).uid).toBe(process.getuid?.());
   });
+
+  it("is found by a caller whose environment picks another socket directory", async () => {
+    if (process.platform === "win32") return;
+    const { mkdirSync, mkdtempSync, realpathSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const saved = { TMPDIR: process.env.TMPDIR, XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR };
+    const base = realpathSync(mkdtempSync(join(tmpdir(), "lk-env-")));
+    // Deep enough that the socket can't sit in .git/lanekeeper, so its directory comes from the environment.
+    const deep = join(base, "d".repeat(90));
+    const [daemonTmp, callerTmp] = [join(base, "a"), join(base, "b")];
+    for (const d of [deep, daemonTmp, callerTmp]) mkdirSync(d, { recursive: true });
+    try {
+      delete process.env.XDG_RUNTIME_DIR;
+      process.env.TMPDIR = deep;
+      const repo = makeRepo({ "a.ts": "export const a = 1;\n" });
+      process.env.TMPDIR = daemonTmp;
+      const daemon = await startDaemon({ repoRoot: repo.dir });
+      daemons.push(daemon);
+      expect(daemon.paths.socket.startsWith(daemonTmp)).toBe(true);
+      // e.g. an MCP client that launched the server (and so the daemon) with a minimal environment
+      process.env.TMPDIR = callerTmp;
+      expect(await callDaemon(repo.dir, "ping", {}, { timeoutMs: 1000 })).toMatchObject({ pong: true });
+      await daemon.close();
+      expect(existsSync(daemon.paths.endpointFile)).toBe(false);
+      repo.cleanup();
+    } finally {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
 });

@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { hex16 } from "@lanekeeper/protocol/hash";
@@ -9,6 +9,8 @@ export interface DaemonPaths {
   pidFile: string;
   lockFile: string;
   logFile: string;
+  /** Where the running daemon records the socket it listens on (see daemonSocket). */
+  endpointFile: string;
 }
 
 /** Unix socket paths are limited to ~104 bytes on macOS, so long state dirs fall back to a short path. */
@@ -46,5 +48,23 @@ export function daemonPaths(gitCommonDir: string): DaemonPaths {
     pidFile: join(stateDir, "daemon.pid"),
     lockFile: join(stateDir, "daemon.lock"),
     logFile: join(stateDir, "daemon.log"),
+    endpointFile: join(stateDir, "daemon.endpoint"),
   };
+}
+
+/**
+ * The socket to connect to. A long repository path puts the socket in a directory chosen from the environment
+ * ($XDG_RUNTIME_DIR, $TMPDIR), and callers don't share one: an MCP client may start the server (and so the daemon)
+ * with a minimal environment. So the daemon records the socket it bound, and callers use that record when there is
+ * one.
+ */
+export function daemonSocket(paths: DaemonPaths): string {
+  try {
+    const recorded = readFileSync(paths.endpointFile, "utf8").trim();
+    if (recorded) return recorded;
+  } catch (err) {
+    // No record: no daemon has finished starting, or it has stopped. Anything else is a real failure.
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+  }
+  return paths.socket;
 }

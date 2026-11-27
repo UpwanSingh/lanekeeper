@@ -147,6 +147,9 @@ export async function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
 
   // The lock decides who serves this repository; only its holder may touch the socket or pid file.
   acquireLock(paths.lockFile, opts.repoRoot);
+  // A record left by a daemon that was killed names a dead socket; callers fall back to the computed path until
+  // this daemon records its own.
+  rmSync(paths.endpointFile, { force: true });
   if (process.platform !== "win32" && existsSync(paths.socket)) rmSync(paths.socket, { force: true });
 
   let engine: Engine;
@@ -350,6 +353,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     server.listen(paths.socket, () => resolve());
   });
   if (process.platform !== "win32") chmodSync(paths.socket, 0o600);
+  writeFileSync(paths.endpointFile, `${paths.socket}\n`, { mode: 0o600 });
   writeFileSync(paths.pidFile, `${process.pid}\n`, { mode: 0o600 });
   log(`daemon started pid=${process.pid} repo=${opts.repoRoot}`);
 
@@ -406,6 +410,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       team.stop();
       await engine.idle();
       rmSync(paths.pidFile, { force: true });
+      rmSync(paths.endpointFile, { force: true });
       if (process.platform !== "win32") rmSync(paths.socket, { force: true });
       rmSync(paths.lockFile, { force: true });
       engine.close();

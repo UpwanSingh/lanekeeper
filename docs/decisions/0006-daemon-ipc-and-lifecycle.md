@@ -15,11 +15,16 @@ PLAN.md §11–13. Node APIs used (docs read 2026-11-25 for Node 26): `node:net`
 - **Transport:** newline-delimited JSON-RPC 2.0 over a unix socket (`<git-common-dir>/lanekeeper/daemon.sock`) or a
   Windows named pipe (`\\.\pipe\lanekeeper-<hex16(commonDir)>`). Socket paths over 100 bytes (macOS limit ~104)
   fall back to `$XDG_RUNTIME_DIR` or `<tmp>/lanekeeper-<uid>/`, created 0700 and refused unless owned by the
-  user and private — a shared `/tmp` path could be pre-created by another user to receive code.
+  user and private — a shared `/tmp` path could be pre-created by another user to receive code. That directory
+  depends on the environment, which callers don't share (an MCP client may launch the server with a minimal
+  environment, without `TMPDIR`). So once it is listening, the daemon writes the socket path it bound to
+  `daemon.endpoint` (0600) and removes it on close. Clients connect to the recorded path when there is one, else to
+  the computed one (M14 fix: before it, a daemon started from such a client was unreachable from the CLI and hooks,
+  which then failed open).
 - **Methods and params** are zod schemas in `@lanekeeper/protocol` (`IpcParams`); errors use JSON-RPC codes plus
   `-32001` (path not inside a known worktree).
 - **Start-up:** an exclusive lock file (`daemon.lock`, `O_EXCL`, holds the pid) decides the owner before any
-  heavy work; a lock left by a dead pid is taken over. Only the owner removes the socket, pid and lock files.
+  heavy work; a lock left by a dead pid is taken over. Only the owner removes the socket, endpoint, pid and lock files.
   Clients that find no daemon spawn a detached `lanekeeper daemon run --repo <root>` and retry until their
   deadline; if that child exits during start-up the call fails at once and the reason is in `daemon.log`.
 - **Concurrency:** refreshes, reindexes and polls run through one queue in the engine. `checkEdit` never waits
