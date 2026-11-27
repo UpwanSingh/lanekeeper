@@ -60,6 +60,9 @@ beforeAll(() => {
   });
   berlin = repo.addWorktree("berlin");
   expect(lk("daemon", "start").status).toBe(0);
+  // `daemon start` returns once the daemon answers; `status` waits for its first index. Hooks answer within their
+  // deadline whatever the daemon knows, so without this a slow machine briefs the session before seeing moscow.
+  expect(lk("status").status).toBe(0);
 });
 
 afterAll(() => {
