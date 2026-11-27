@@ -1,7 +1,7 @@
 ---
 title: Policies
 description: Rules for what agents may touch, enforced in hooks, MCP and CI.
-availability: Works in the CLI today; organization-wide policies are planned
+availability: Repository policies in the CLI; organization policies on the Team plan
 ---
 
 A policy file, `.lanekeeper/policy.yml`, says which code agents may change and under what conditions. Commit it:
@@ -53,9 +53,28 @@ applies to every edit. `agents.kinds` limits it to some agents (`claude-code`, `
 
 Every decision is recorded in the [audit log](/docs/audit) with the rules that fired.
 
+## Organization policy
+
+Owners and admins write one policy for the whole organization on the dashboard's **Policies** page, in the same
+YAML. Every machine with team sync fetches it (on start and every 10 minutes) and enforces its rules ahead of the
+repository's own; a repository rule with the same id as an organization rule is ignored, so a repository can't
+relax it. The last policy fetched stays in force offline and across restarts. With a `cloud-token`, the GitHub
+Action applies the organization's `ci` rules too. The page also tests a draft against a file path and agent, with
+the same evaluator, before you save it. Saving and removing it are audited.
+
+`lk policy test` marks organization rules with "(organization)" and reports an organization policy that doesn't
+parse (it is then not enforced, like a broken `policy.yml`).
+
+## Owners
+
+With `owners: { from: CODEOWNERS }` in `policy.yml`, clash suggestions name the owners of the clashing files, read
+from `.github/CODEOWNERS`, `CODEOWNERS` or `docs/CODEOWNERS` (GitHub's order and matching: the last matching line
+wins). For example: "… let one lane merge first. Owners: @acme/security."
+
 ## Good to know
 
 - A policy file that doesn't parse enforces nothing, and says why in `lk policy test` and `lk daemon logs`, so a
   typo can't block every edit. Fix it and restart the daemon (`lk daemon stop`; the next command starts it).
 - The daemon reads the policy when it starts; restart it after editing.
-- Not yet: organization policies managed from the dashboard, and CODEOWNERS (`owners:` is accepted and ignored).
+- `require` and `limit` rules depend on claims and other lanes, which live on developers' machines; the dashboard
+  test treats an edit as holding no claim with no other lane on the path.

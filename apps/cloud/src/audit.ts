@@ -28,7 +28,9 @@ export type AuditType =
   | "clash.open"
   | "clash.ack"
   | "clash.resolve"
-  | "audit.retention";
+  | "audit.retention"
+  | "policy.update"
+  | "policy.remove";
 
 export interface AuditEvent {
   seq: number;

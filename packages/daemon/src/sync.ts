@@ -21,6 +21,7 @@ import {
   syncLaneId,
 } from "@lanekeeper/protocol";
 import type { Store } from "@lanekeeper/store";
+import { z } from "zod";
 import type { ClaimArbiter, Engine, RemoteLane } from "./engine.ts";
 
 export interface SyncLink {
@@ -45,9 +46,13 @@ export interface SyncOptions {
   claimTimeoutMs?: number;
   /** Delay before usage is uploaded after it changes, and before a failed upload is retried (ms). */
   usageDelayMs?: { debounce: number; retry: number };
+  /** How often the organization's policy is fetched again (ms); default 10 minutes. */
+  policyRefreshMs?: number;
 }
 
 export type SyncState = "connecting" | "online" | "offline" | "stopped";
+
+const OrgPolicyResponse = z.object({ yaml: z.string().max(200_000).nullable() });
 
 /** WHATWG WebSocket plus undici's `headers` option (Node's global WebSocket). */
 type WsCtor = new (url: string, init: { headers: Record<string, string> }) => WebSocket;
@@ -65,6 +70,7 @@ export class SyncClient {
   private readonly waiting = new Map<string, (m: Extract<ServerMessage, { type: "claim_result" }>) => void>();
   private readonly o: SyncOptions;
   private usageTimer: ReturnType<typeof setTimeout> | null = null;
+  private policyTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(o: SyncOptions) {
     this.o = o;
@@ -75,15 +81,45 @@ export class SyncClient {
     if (this.state === "stopped") this.state = "offline";
     this.o.engine.setClaimArbiter(this.arbiter);
     this.connect();
+    void this.refreshOrgPolicy();
+    this.policyTimer ??= setInterval(
+      () => void this.refreshOrgPolicy(),
+      this.o.policyRefreshMs ?? 10 * 60_000,
+    );
+    this.policyTimer.unref?.();
   }
 
   stop(): void {
     this.state = "stopped";
     if (this.retry) clearTimeout(this.retry);
     if (this.usageTimer) clearTimeout(this.usageTimer);
+    if (this.policyTimer) clearInterval(this.policyTimer);
+    this.policyTimer = null;
     this.o.engine.setClaimArbiter(null);
     this.ws?.close(1000, "daemon stopping");
     this.ws = null;
+  }
+
+  /**
+   * Fetches the organization's policy (`GET /v1/orgs/:org/policy`) and hands it to the engine, which keeps it across
+   * restarts. On failure the last one fetched stays in force (offline-first).
+   */
+  async refreshOrgPolicy(): Promise<boolean> {
+    try {
+      const res = await fetch(`${this.o.link.apiUrl.replace(/\/$/, "")}/v1/orgs/${this.o.link.org}/policy`, {
+        headers: { Authorization: `Bearer ${this.o.token}` },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!res.ok) throw new Error(`the server answered ${res.status}`);
+      const body = OrgPolicyResponse.parse(await res.json());
+      this.o.engine.setOrgPolicy(body.yaml);
+      return true;
+    } catch (err) {
+      this.o.log(
+        `sync: organization policy not refreshed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return false;
+    }
   }
 
   /** Uploads this machine's daily usage (this month and last) soon; repeated calls share one upload. */

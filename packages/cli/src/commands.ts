@@ -689,7 +689,7 @@ const policy: CommandDef = {
   name: "policy test",
   usage: "lk policy test [file] [--agent <kind>] [--json]",
   summary:
-    "Check .lanekeeper/policy.yml: list the rules (and any error), and, with a file, what an edit to it would trigger now.",
+    "Check the policy in force (your organization's rules, then .lanekeeper/policy.yml): list the rules and any error, and, with a file, what an edit to it would trigger now.",
   group: "Enterprise (v2)",
   options: [
     { name: "agent", type: "string", description: "Evaluate as this agent kind (e.g. claude-code, human)." },
@@ -712,9 +712,13 @@ const policy: CommandDef = {
       return r.decisions?.some((d) => d.effect === "deny") ? EXIT.clashes : EXIT.ok;
     }
     if (r.error) print(c.red(`policy.yml has an error and is not enforced: ${r.error}`));
+    if (r.orgError)
+      print(c.red(`Your organization's policy has an error and is not enforced: ${r.orgError}`));
     print(
       r.rules.length
-        ? `${r.rules.length} ${r.rules.length === 1 ? "rule" : "rules"}: ${r.rules.map((x) => x.id).join(", ")}`
+        ? `${r.rules.length} ${r.rules.length === 1 ? "rule" : "rules"}: ${r.rules
+            .map((x) => (x.from === "org" ? `${x.id} (organization)` : x.id))
+            .join(", ")}`
         : "No policy rules.",
     );
     if (r.ci.requireCombinedCheck)

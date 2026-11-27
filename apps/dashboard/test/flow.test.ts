@@ -340,6 +340,16 @@ describe("dashboard", () => {
     await page.getByRole("heading", { name: "Retention" }).waitFor();
     await audit("audit");
 
+    // Policies: start from the example, test it before saving, save it.
+    await page.getByRole("link", { name: "Policies" }).click();
+    await page.getByRole("button", { name: "Start from an example" }).click();
+    await page.getByLabel("File path").fill("infra/secrets/key.pem");
+    await page.getByRole("button", { name: "Test", exact: true }).click();
+    await page.getByText(/Denied by no-agent-secrets: Agents may not edit secrets/).waitFor();
+    await page.getByRole("button", { name: "Save policy" }).click();
+    await page.getByText("Saved 2 rules.", { exact: false }).waitFor();
+    await audit("policies");
+
     // Keyboard: "?" lists shortcuts, "g r" goes to repositories.
     await page.keyboard.press("?");
     await page.getByRole("dialog", { name: "Keyboard shortcuts" }).waitFor();

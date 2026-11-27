@@ -6,9 +6,9 @@ import { useResource } from "./data.ts";
 import { AuditPage } from "./pages/audit.tsx";
 import { DevicePage } from "./pages/device.tsx";
 import { InvitePage } from "./pages/invite.tsx";
-import { InDevelopment } from "./pages/later.tsx";
 import { NewOrgPage } from "./pages/new-org.tsx";
 import { OverviewPage } from "./pages/overview.tsx";
+import { PoliciesPage } from "./pages/policies.tsx";
 import { RepoPage } from "./pages/repo.tsx";
 import { ReposPage } from "./pages/repos.tsx";
 import { SettingsPage } from "./pages/settings.tsx";
@@ -122,7 +122,7 @@ function Routes() {
               : rest === "/audit"
                 ? [<AuditPage key="audit" org={org} />, "Audit log"]
                 : rest === "/policies"
-                  ? [<InDevelopment key="later" what="policies" />, "In development"]
+                  ? [<PoliciesPage key="policies" org={org} />, "Policies"]
                   : [<p key="none">This page doesn't exist.</p>, "Not found"];
 
   return (
@@ -266,20 +266,13 @@ function Shell({ orgSlug, title, children }: { orgSlug: string; title: string; c
               <A to={`/${orgSlug}/usage`}>Usage and cost</A>
             </li>
             <li>
+              <A to={`/${orgSlug}/policies`}>Policies</A>
+            </li>
+            <li>
               <A to={`/${orgSlug}/audit`}>Audit log</A>
             </li>
             <li>
               <A to={`/${orgSlug}/settings`}>Settings</A>
-            </li>
-          </ul>
-          <p className="group" id="later-label">
-            Coming in v2
-          </p>
-          <ul aria-labelledby="later-label">
-            <li>
-              <A to={`/${orgSlug}/policies`} className="later">
-                Policies
-              </A>
             </li>
           </ul>
         </nav>

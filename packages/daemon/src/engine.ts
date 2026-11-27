@@ -46,8 +46,11 @@ import {
   decide,
   detectClashes,
   type LaneInfo,
+  type OwnerRule,
+  ownersFor,
   type Pricing,
   pairKey,
+  parseCodeowners,
   planItemSize,
   planMerge,
   rulesConfigFrom,
@@ -59,6 +62,7 @@ import {
   EMPTY_POLICY,
   evaluateCi as evaluatePolicyCi,
   evaluateEdit as evaluatePolicyEdit,
+  mergePolicies,
   type Policy,
   type PolicyDecision,
   parsePolicy,
@@ -159,6 +163,21 @@ export type ClaimResult =
 const LANE_IDLE_MS = 15 * 60_000;
 const LANE_STALE_MS = 24 * 60 * 60_000;
 
+/** Store key for the organization's policy YAML as last fetched. */
+const ORG_POLICY_KEY = "org_policy_yaml";
+
+/** CODEOWNERS where GitHub looks for it: .github/, the root, then docs/ (the first found wins). */
+export function loadCodeowners(repoRoot: string): OwnerRule[] {
+  for (const rel of [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"]) {
+    try {
+      return parseCodeowners(readFileSync(join(repoRoot, rel), "utf8"));
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+    }
+  }
+  return [];
+}
+
 /** Reads a YAML file for loadConfig/loadPolicy: a missing file is `{yaml: undefined}`, any other error is `error`. */
 function readYamlFile(path: string): { yaml: unknown; error: string | null } {
   let text: string;
@@ -232,8 +251,15 @@ export class Engine {
   readonly machineId: string;
   config: LanekeeperConfig;
   configError: string | null;
+  /** The policy in force: the organization's rules (team sync) merged over the repository's `policy.yml`. */
   policy: Policy;
   policyError: string | null;
+  private repoPolicy: Policy;
+  /** The organization's policy as last fetched from the team service (kept across restarts, so it holds offline). */
+  private orgPolicy: Policy | null = null;
+  orgPolicyError: string | null = null;
+  /** CODEOWNERS rules, when the policy sets `owners: { from: CODEOWNERS }`. */
+  private owners: OwnerRule[] = [];
   base = "";
   baseCommit = "";
   private ctx: ChangeContext | null = null;
@@ -274,9 +300,47 @@ export class Engine {
     this.configError = error;
     if (error) this.log(`config: ${error} (using defaults)`);
     const loaded = loadPolicy(opts.repoRoot);
+    this.repoPolicy = loaded.policy;
     this.policy = loaded.policy;
     this.policyError = loaded.error;
     if (loaded.error) this.log(`policy: ${loaded.error} (ignoring the policy file)`);
+    this.applyOrgPolicy(store.getMeta(ORG_POLICY_KEY));
+    if (this.repoPolicy.owners?.from === "CODEOWNERS") {
+      try {
+        this.owners = loadCodeowners(opts.repoRoot);
+      } catch (err) {
+        this.log(
+          `CODEOWNERS: ${err instanceof Error ? err.message : String(err)} (suggestions won't name owners)`,
+        );
+      }
+    }
+  }
+
+  /**
+   * Sets the organization's policy (YAML from the team service; null when the org has none) and keeps it for
+   * restarts. An invalid org policy enforces none of its rules and says why, like an invalid policy.yml.
+   */
+  setOrgPolicy(yaml: string | null): void {
+    if (yaml === this.store.getMeta(ORG_POLICY_KEY)) return;
+    this.store.setMeta(ORG_POLICY_KEY, yaml ?? "");
+    this.applyOrgPolicy(yaml);
+    this.generation++;
+  }
+
+  private applyOrgPolicy(yaml: string | null): void {
+    this.orgPolicy = null;
+    this.orgPolicyError = null;
+    if (yaml) {
+      try {
+        const { policy, error } = parsePolicy(parseYaml(yaml) ?? {});
+        if (error) this.orgPolicyError = error;
+        else this.orgPolicy = policy;
+      } catch (err) {
+        this.orgPolicyError = `invalid YAML: ${err instanceof Error ? err.message : String(err)}`;
+      }
+      if (this.orgPolicyError) this.log(`org policy: ${this.orgPolicyError} (enforcing none of its rules)`);
+    }
+    this.policy = mergePolicies(this.orgPolicy, this.repoPolicy);
   }
 
   static async open(opts: EngineOptions): Promise<Engine> {
@@ -531,12 +595,20 @@ export class Engine {
     sets: readonly LaneChangeSet[],
     inputs: { claims: Claim[]; previous: Clash[]; mergeConflicts?: Map<string, string[]> },
   ): Clash[] {
-    return detectClashes(sets, inputs.claims, rulesConfigFrom(this.config), {
+    const clashes = detectClashes(sets, inputs.claims, rulesConfigFrom(this.config), {
       now: this.iso(),
       lanes: this.laneInfos(),
       previous: inputs.previous,
       ...(inputs.mergeConflicts ? { mergeConflicts: inputs.mergeConflicts } : {}),
     });
+    return this.owners.length ? clashes.map((c) => this.withOwners(c)) : clashes;
+  }
+
+  /** Names the CODEOWNERS of a clash's files in its suggestion (PLAN.md §23 `owners`). */
+  private withOwners(clash: Clash): Clash {
+    const owners = [...new Set(clash.files.flatMap((f) => ownersFor(this.owners, f)))];
+    if (owners.length === 0 || clash.suggestion.includes("Owners:")) return clash;
+    return { ...clash, suggestion: `${clash.suggestion} Owners: ${owners.join(", ")}.` };
   }
 
   /** Recomputes and stores the clash set; returns the clashes that are new. */
@@ -917,7 +989,8 @@ export class Engine {
   /** `lk policy test`: the loaded policy's status, and (with a file) what an edit to it would trigger. */
   policyTest(p: { cwd: string; file?: string; agentKind?: AgentKind }): {
     error: string | null;
-    rules: { id: string }[];
+    orgError: string | null;
+    rules: { id: string; from: "org" | "repo" }[];
     ci: CiPolicy;
     decisions: PolicyDecision[] | null;
   } {
@@ -926,7 +999,11 @@ export class Engine {
       : null;
     return {
       error: this.policyError,
-      rules: this.policy.rules.map((r) => ({ id: r.id })),
+      orgError: this.orgPolicyError,
+      rules: this.policy.rules.map((r) => ({
+        id: r.id,
+        from: this.orgPolicy?.rules.some((o) => o.id === r.id) ? ("org" as const) : ("repo" as const),
+      })),
       ci: evaluatePolicyCi(this.policy),
       decisions,
     };

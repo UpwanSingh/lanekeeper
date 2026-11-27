@@ -212,3 +212,110 @@ describe("evaluateCi", () => {
     expect(evaluateCi(policy({ rules: [] }))).toEqual({ requireCombinedCheck: false, rules: [] });
   });
 });
+
+describe("default messages and edge matches", () => {
+  it("explains a missing claim, a lane limit and a plain effect when the rule has no message", () => {
+    const p = policy({
+      rules: [
+        { id: "need-excl", match: { paths: ["src/**"] }, require: { claim: "exclusive" } },
+        { id: "need-soft", match: { paths: ["src/**"] }, require: { claim: "soft" }, effect: "warn" },
+        { id: "one-lane", match: { paths: ["src/**"] }, limit: { concurrentLanes: 1 } },
+        { id: "two-lanes", match: { paths: ["src/**"] }, limit: { concurrentLanes: 2 } },
+        { id: "flag", match: { paths: ["src/**"] }, effect: "warn" },
+        { id: "block", match: { paths: ["src/**"] }, effect: "deny" },
+      ],
+    });
+    const decisions = evaluateEdit(p, {
+      ...base,
+      lanes: [
+        { laneId: "A", files: ["src/app.ts"] },
+        { laneId: "B", files: ["src/other.ts"] },
+        { laneId: "C", files: ["src/x.ts"] },
+      ],
+    });
+    expect(Object.fromEntries(decisions.map((d) => [d.ruleId, d.message]))).toEqual({
+      "need-excl": "This path needs an exclusive claim before editing.",
+      "need-soft": "This path needs a soft claim before editing.",
+      "one-lane": "This area allows 1 lane at a time; 3 are editing it.",
+      "two-lanes": "This area allows 2 lanes at a time; 3 are editing it.",
+      flag: "This edit is flagged by repository policy.",
+      block: "This edit is blocked by repository policy.",
+    });
+  });
+
+  it("counts lanes for a limit with no match, or a symbol glob, by the files they edit", () => {
+    const anywhere = policy({ rules: [{ id: "solo", limit: { concurrentLanes: 1 } }] });
+    const two = {
+      ...base,
+      lanes: [
+        { laneId: "A", files: ["a.ts"] },
+        { laneId: "B", files: ["b.ts"] },
+      ],
+    };
+    expect(evaluateEdit(anywhere, two).map((d) => d.ruleId)).toEqual(["solo"]);
+    const bySymbol = policy({
+      rules: [
+        {
+          id: "login",
+          match: { symbols: ["ts:src/auth.ts#login", "not-a-symbol-glob"] },
+          limit: { concurrentLanes: 1 },
+        },
+      ],
+    });
+    const ctx = {
+      ...base,
+      file: "src/auth.ts",
+      symbolId: "ts:src/auth.ts#login",
+      lanes: [
+        { laneId: "A", files: ["src/auth.ts"] },
+        { laneId: "B", files: ["src/auth.ts"] },
+      ],
+    };
+    expect(evaluateEdit(bySymbol, ctx).map((d) => d.ruleId)).toEqual(["login"]);
+    // Lane B edits another file: only this lane touches login's file.
+    expect(evaluateEdit(bySymbol, { ...ctx, lanes: [{ laneId: "B", files: ["src/app.ts"] }] })).toEqual([]);
+  });
+});
+
+describe("claims and empty matches", () => {
+  it("lets a symbol claim cover a whole-file edit of its file, and an empty match select every path", () => {
+    const p = policy({
+      rules: [{ id: "claim-first", match: { paths: ["src/**"] }, require: { claim: "soft" } }],
+    });
+    const held = [
+      { target: { type: "symbol" as const, symbolId: "ts:src/app.ts#main" }, mode: "soft" as const },
+    ];
+    expect(evaluateEdit(p, { ...base, heldClaims: held })).toEqual([]);
+    const empty = policy({ rules: [{ id: "solo", match: {}, limit: { concurrentLanes: 1 } }] });
+    const two = {
+      ...base,
+      lanes: [
+        { laneId: "A", files: ["a.ts"] },
+        { laneId: "B", files: ["b.ts"] },
+      ],
+    };
+    expect(evaluateEdit(empty, two).map((d) => d.ruleId)).toEqual(["solo"]);
+  });
+});
+
+describe("what doesn't count", () => {
+  it("ignores a claim with a malformed symbol id, and lanes outside a path-only limit", () => {
+    const p = policy({
+      rules: [{ id: "claim-first", match: { paths: ["src/**"] }, require: { claim: "soft" } }],
+    });
+    const bad = [{ target: { type: "symbol" as const, symbolId: "not-a-symbol-id" }, mode: "soft" as const }];
+    expect(evaluateEdit(p, { ...base, heldClaims: bad }).map((d) => d.ruleId)).toEqual(["claim-first"]);
+    const limit = policy({
+      rules: [{ id: "solo", match: { paths: ["src/**"] }, limit: { concurrentLanes: 1 } }],
+    });
+    const elsewhere = { ...base, lanes: [{ laneId: "B", files: ["docs/readme.md"] }] };
+    expect(evaluateEdit(limit, elsewhere)).toEqual([]);
+  });
+});
+
+describe("parsePolicy inputs", () => {
+  it("reads an absent policy as empty, and names the root when the whole file is the wrong shape", () => {
+    expect(parsePolicy(undefined)).toEqual({ policy: { version: 1, rules: [] }, error: null });
+    expect(parsePolicy("just a string").error).toMatch(/^\(root\): /);
+  });
+});

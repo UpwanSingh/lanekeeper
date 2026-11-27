@@ -49,3 +49,15 @@ describe("withOverrides", () => {
     expect(withOverrides(DEFAULT_PRICING, {})).toBe(DEFAULT_PRICING);
   });
 });
+
+describe("rateFor prefixes", () => {
+  it("picks the longest configured id that prefixes the model, whatever order the table lists them in", () => {
+    const short = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 };
+    const long = { input: 2, output: 2, cacheRead: 0, cacheWrite: 0 };
+    const longFirst = { version: 1, models: { "claude-sonnet-5": long, claude: short } };
+    const shortFirst = { version: 1, models: { claude: short, "claude-sonnet-5": long } };
+    expect(rateFor(longFirst, "claude-sonnet-5-5-2026")).toEqual(long);
+    expect(rateFor(shortFirst, "claude-sonnet-5-5-2026")).toEqual(long);
+    expect(rateFor(shortFirst, "claude-haiku")).toEqual(short);
+  });
+});

@@ -136,3 +136,22 @@ Versions touched: zod 4.6.7 (pulled into `@lanekeeper/rules` for the policy sche
   deleted and `audit_state` keeps the last deleted event's seq and hash as the anchor, so the rest still verifies.
 - Dashboard: the Audit log page (events, the verification line, export, retention).
 
+## Update (M14): organization policy and CODEOWNERS
+
+- `mergePolicies(org, repo)` (rules, pure): org rules first; a repo rule with an org rule's id is dropped, so a
+  repository can't weaken it; the repo's `owners` setting stays. One evaluator everywhere still holds.
+- Cloud (migration 0007): `GET /v1/orgs/:org/policy` (members, and sync tokens), `PUT` (owners/admins; validated with
+  the daemon's parser, the error returned), `DELETE`, `POST /policy/test` (a draft or the saved policy against a path
+  and agent kind; no claims or other lanes on the server). Saves and removals are audited.
+- Delivery: the daemon's sync client pulls the policy on start and every 10 minutes and hands it to the engine,
+  which stores the YAML in its meta table (enforced offline and across restarts). Deviation from PLAN.md §23's
+  `policy_update` push: a pull works the same on both hosts without a room change, and a policy edit reaching
+  machines within 10 minutes is enough for rules people edit by hand. An invalid org policy enforces none of its
+  rules and is reported (`lk policy test`, the daemon log), as a broken `policy.yml` is.
+- The GitHub Action, with a `cloud-token`, fetches the org policy of the repository's org and merges it before the
+  `ci.requireCombinedCheck` guard.
+- CODEOWNERS (`owners: { from: CODEOWNERS }`): `parseCodeowners`/`ownersFor` (rules, pure; GitHub's matching, last
+  line wins, `dir/*` only direct children), read from `.github/`, the root or `docs/`; clash suggestions gain
+  "Owners: …".
+- The rules package is back at 100% statements, branches, functions and lines (the M12 policy code had gaps).
+

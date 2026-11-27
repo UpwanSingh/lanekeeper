@@ -37,3 +37,17 @@ export const PolicySchema = z.strictObject({
 export type Policy = z.infer<typeof PolicySchema>;
 
 export const EMPTY_POLICY: Policy = { version: 1, rules: [] };
+
+/**
+ * The policy in force: the organization's rules (from the team service) first, then the repository's. A repository
+ * rule with the same id as an org rule is dropped, so an org rule can't be weakened from a repository.
+ */
+export function mergePolicies(org: Policy | null, repo: Policy): Policy {
+  if (!org || org.rules.length === 0) return repo;
+  const orgIds = new Set(org.rules.map((r) => r.id));
+  return {
+    version: 1,
+    rules: [...org.rules, ...repo.rules.filter((r) => !orgIds.has(r.id))],
+    ...(repo.owners ? { owners: repo.owners } : {}),
+  };
+}

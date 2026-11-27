@@ -5,9 +5,23 @@ import { appendFileSync } from "node:fs";
 import { createChangeContext } from "@lanekeeper/analysis";
 import { gitLine, runGit } from "@lanekeeper/analysis/git";
 import { loadConfig, loadPolicy } from "@lanekeeper/daemon";
-import { evaluateCi } from "@lanekeeper/rules/policy";
+import { evaluateCi, mergePolicies, type Policy, parsePolicy } from "@lanekeeper/rules/policy";
+import { parse as parseYaml } from "yaml";
 import { type Analysis, analyze } from "./analyze.ts";
-import { reportToCloud } from "./cloud.ts";
+import { orgPolicyYaml, reportToCloud } from "./cloud.ts";
+
+/** The organization's policy YAML as a Policy; an invalid one enforces nothing and says so (as on machines). */
+function parseOrgPolicy(yaml: string, write: (l: string) => void): Policy | null {
+  try {
+    const { policy, error } = parsePolicy(parseYaml(yaml) ?? {});
+    if (!error) return policy;
+    write(`::warning::Lanekeeper: the organization policy is invalid and not enforced: ${error}`);
+  } catch (err) {
+    write(`::warning::Lanekeeper: the organization policy isn't valid YAML: ${String(err)}`);
+  }
+  return null;
+}
+
 import { GitHub, GitHubError } from "./github.ts";
 import { type Context, type Inputs, type Pull, readContext, readInputs } from "./inputs.ts";
 import {
@@ -107,7 +121,18 @@ async function onPullRequest(
 ): Promise<number> {
   const cfg = config(ctx, inputs, write);
   // A `ci.requireCombinedCheck` policy fails the job if no combined check can run (PLAN.md §23).
-  const ciPolicy = evaluateCi(loadPolicy(ctx.workspace).policy);
+  // With a cloud token, the organization's rules come first (as on developers' machines).
+  const orgYaml = inputs.cloudToken
+    ? await orgPolicyYaml({
+        apiBase: inputs.cloudApiUrl,
+        token: inputs.cloudToken,
+        remote: `${ctx.serverUrl}/${ctx.repository}`,
+        write,
+        ...(fetchImpl ? { fetch: fetchImpl } : {}),
+      })
+    : null;
+  const orgPolicy = orgYaml ? parseOrgPolicy(orgYaml, write) : null;
+  const ciPolicy = evaluateCi(mergePolicies(orgPolicy, loadPolicy(ctx.workspace).policy));
   const hasCombined = Boolean(
     (inputs.buildCommand ?? cfg.ci.buildCommand) || (inputs.testCommand ?? cfg.ci.testCommand),
   );

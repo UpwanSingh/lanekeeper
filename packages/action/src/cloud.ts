@@ -10,15 +10,19 @@ import { verdictOf } from "./report.ts";
 const OrgsSchema = z.object({ orgs: z.array(z.object({ slug: z.string() })) });
 const ReposSchema = z.object({ repos: z.array(z.object({ id: z.string(), repo_key: z.string() })) });
 
-export interface CloudOptions {
+/** Where the team service is and which repository this run is for. */
+export interface CloudLink {
   apiBase: string;
   token: string;
   /** The repository's canonical remote, e.g. `https://github.com/acme/app`. */
   remote: string;
-  pull: Pull;
-  analysis: Analysis;
   fetch?: typeof fetch;
   write: (line: string) => void;
+}
+
+export interface CloudOptions extends CloudLink {
+  pull: Pull;
+  analysis: Analysis;
 }
 
 /** The report body the dashboard reads (apps/dashboard CiReport): a summary, the clashes, no code. */
@@ -41,8 +45,8 @@ export function cloudReport(a: Analysis, pull: Pull): Record<string, unknown> {
   return { summary, clashes };
 }
 
-/** Resolves the linked repository's id from the token's orgs by matching the remote's key. */
-async function resolveRepoId(o: CloudOptions, f: typeof fetch): Promise<string | null> {
+/** Resolves the linked repository (its id and org) from the token's orgs by matching the remote's key. */
+async function resolveRepo(o: CloudLink, f: typeof fetch): Promise<{ id: string; org: string } | null> {
   const key = repoIdFromRemote(o.remote);
   const call = async <T>(path: string, schema: z.ZodType<T>): Promise<T | null> => {
     const res = await f(`${o.apiBase}/v1${path}`, { headers: { Authorization: `Bearer ${o.token}` } });
@@ -57,7 +61,7 @@ async function resolveRepoId(o: CloudOptions, f: typeof fetch): Promise<string |
   for (const org of orgs.orgs) {
     const repos = await call(`/orgs/${encodeURIComponent(org.slug)}/repos`, ReposSchema);
     const match = repos?.repos.find((r) => r.repo_key === key);
-    if (match) return match.id;
+    if (match) return { id: match.id, org: org.slug };
   }
   o.write(
     "::notice::Lanekeeper cloud: this repository isn't linked to your org yet; skipping the dashboard report.",
@@ -69,7 +73,7 @@ async function resolveRepoId(o: CloudOptions, f: typeof fetch): Promise<string |
 export async function reportToCloud(o: CloudOptions): Promise<void> {
   const f = o.fetch ?? fetch;
   try {
-    const repoId = await resolveRepoId(o, f);
+    const repoId = (await resolveRepo(o, f))?.id;
     if (!repoId) return;
     const verdict = verdictOf(o.analysis);
     const res = await f(`${o.apiBase}/v1/repos/${repoId}/ci-report`, {
@@ -91,5 +95,32 @@ export async function reportToCloud(o: CloudOptions): Promise<void> {
     o.write(
       `::warning::Lanekeeper cloud: could not report to the dashboard: ${err instanceof Error ? err.message : String(err)}`,
     );
+  }
+}
+
+/**
+ * The organization's policy YAML for the linked repository's org (null when there is none, or on any problem: the
+ * repository's own policy still applies, and the problem is a notice).
+ */
+export async function orgPolicyYaml(o: CloudLink): Promise<string | null> {
+  const f = o.fetch ?? fetch;
+  try {
+    const repo = await resolveRepo(o, f);
+    if (!repo) return null;
+    const res = await f(`${o.apiBase}/v1/orgs/${encodeURIComponent(repo.org)}/policy`, {
+      headers: { Authorization: `Bearer ${o.token}` },
+    });
+    if (!res.ok) {
+      o.write(
+        `::notice::Lanekeeper cloud: the organization policy returned ${res.status}; using the repository's.`,
+      );
+      return null;
+    }
+    return z.object({ yaml: z.string().nullable() }).parse(await res.json()).yaml;
+  } catch (err) {
+    o.write(
+      `::warning::Lanekeeper cloud: could not read the organization policy: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return null;
   }
 }

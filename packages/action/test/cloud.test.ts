@@ -2,7 +2,7 @@
 import { repoIdFromRemote } from "@lanekeeper/protocol/ids";
 import { describe, expect, it } from "vitest";
 import type { Analysis } from "../src/analyze.ts";
-import { cloudReport, reportToCloud } from "../src/cloud.ts";
+import { cloudReport, orgPolicyYaml, reportToCloud } from "../src/cloud.ts";
 import type { Pull } from "../src/inputs.ts";
 
 const pull: Pull = {
@@ -131,5 +131,25 @@ describe("reportToCloud", () => {
       write: (l) => lines.push(l),
     });
     expect(lines.some((l) => l.includes("could not report"))).toBe(true);
+  });
+});
+
+describe("orgPolicyYaml", () => {
+  it("reads the policy of the org the repository is linked in, and is null on any problem", async () => {
+    const linked = {
+      "/v1/orgs": { body: { orgs: [{ slug: "acme" }] } },
+      "/v1/orgs/acme/repos": { body: { repos: [{ id: "repo-1", repo_key: key }] } },
+    };
+    const lines: string[] = [];
+    const base = { apiBase: "https://api.example", token: "t", remote, write: (l: string) => lines.push(l) };
+    const ok = mockFetch({ ...linked, "/v1/orgs/acme/policy": { body: { yaml: "rules: []\n" } } });
+    expect(await orgPolicyYaml({ ...base, fetch: ok.fetch })).toBe("rules: []\n");
+    const none = mockFetch({ ...linked, "/v1/orgs/acme/policy": { body: { yaml: null } } });
+    expect(await orgPolicyYaml({ ...base, fetch: none.fetch })).toBeNull();
+    const denied = mockFetch({ ...linked, "/v1/orgs/acme/policy": { status: 403, body: {} } });
+    expect(await orgPolicyYaml({ ...base, fetch: denied.fetch })).toBeNull();
+    expect(lines.some((l) => l.includes("organization policy returned 403"))).toBe(true);
+    const down = (() => Promise.reject(new Error("network down"))) as unknown as typeof globalThis.fetch;
+    expect(await orgPolicyYaml({ ...base, fetch: down })).toBeNull();
   });
 });

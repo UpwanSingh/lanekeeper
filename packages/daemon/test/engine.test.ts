@@ -25,8 +25,8 @@ afterEach(() => {
   engines = [];
 });
 
-async function setup(config?: string) {
-  const files: Record<string, string> = { "src/auth.ts": AUTH, "src/app.ts": APP };
+async function setup(config?: string, extra: Record<string, string> = {}) {
+  const files: Record<string, string> = { "src/auth.ts": AUTH, "src/app.ts": APP, ...extra };
   if (config) files[".lanekeeper/config.yml"] = config;
   const repo = makeRepo(files);
   repos.push(repo);
@@ -286,5 +286,49 @@ describe("Engine", () => {
     });
     expect(refused).toMatchObject({ recorded: false, reason: expect.stringMatching(/acceptReportedUsage/) });
     expect(closed.usageReport("model").rows).toEqual([]);
+  });
+
+  it("enforces the organization's policy over the repository's, keeps it across restarts, and names CODEOWNERS", async () => {
+    const { engine, moscow, berlin, repo } = await setup(undefined, {
+      ".lanekeeper/policy.yml":
+        "version: 1\nowners: { from: CODEOWNERS }\nrules:\n  - id: auth-care\n    match: { paths: ['src/auth.ts'] }\n    effect: warn\n",
+      ".github/CODEOWNERS": "*  @acme/devs\nsrc/auth.ts  @security-team\n",
+    });
+    const lane = engine.status().lanes.find((l) => l.label === "berlin")!;
+    const effects = () =>
+      engine.policyTest({ cwd: berlin.dir, file: "src/auth.ts" }).decisions?.map((d) => [d.ruleId, d.effect]);
+    expect(effects()).toEqual([["auth-care", "warn"]]);
+    // The org's rule with the same id wins (deny), and its other rules apply too.
+    engine.setOrgPolicy(
+      "rules:\n  - id: auth-care\n    match: { paths: ['src/auth.ts'] }\n    effect: deny\n    message: Org rule.\n  - id: no-env\n    match: { paths: ['**/.env'] }\n    effect: deny\n",
+    );
+    expect(effects()).toEqual([["auth-care", "deny"]]);
+    expect(engine.policyTest({ cwd: berlin.dir }).rules).toEqual([
+      { id: "auth-care", from: "org" },
+      { id: "no-env", from: "org" },
+    ]);
+    expect(lane).toBeDefined();
+    // An invalid org policy enforces none of its rules and says why; the repository's rules still apply.
+    engine.setOrgPolicy("rules: [{ id: Bad Id }]");
+    expect(engine.policyTest({ cwd: berlin.dir }).orgError).toMatch(/rules/);
+    expect(effects()).toEqual([["auth-care", "warn"]]);
+    engine.setOrgPolicy("rules:\n  - id: org-deny\n    match: { paths: ['src/**'] }\n    effect: deny\n");
+
+    // The clash suggestion names the owners of the clashing file.
+    berlin.write({
+      "src/report.ts": 'import { login } from "./auth";\n\nexport const r = () => login("a");\n',
+    });
+    await breakLogin(engine, moscow);
+    const r2 = engine.status().clashes.find((c) => c.rule === "R2")!;
+    expect(r2.suggestion).toMatch(/Owners: @security-team/);
+
+    // A restart keeps the org policy that was last fetched.
+    engine.close();
+    engines.splice(engines.indexOf(engine), 1);
+    const again = await Engine.open({ repoRoot: repo.dir, machineId: "test-machine" });
+    engines.push(again);
+    expect(again.policyTest({ cwd: berlin.dir }).rules.map((r) => r.id)).toEqual(["org-deny", "auth-care"]);
+    again.setOrgPolicy(null);
+    expect(again.policyTest({ cwd: berlin.dir }).rules.map((r) => r.id)).toEqual(["auth-care"]);
   });
 });

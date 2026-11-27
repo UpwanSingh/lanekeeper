@@ -1,11 +1,13 @@
 // The Lanekeeper API (PLAN.md §18–19), version 1. Inputs are zod-validated; errors are `{ error: { code, message } }`.
 import { zValidator } from "@hono/zod-validator";
-import { TelemetryEventSchema } from "@lanekeeper/protocol";
+import { AgentKindSchema, TelemetryEventSchema } from "@lanekeeper/protocol";
+import { EMPTY_POLICY, evaluateCi, evaluateEdit, type Policy, parsePolicy } from "@lanekeeper/rules/policy";
 import { GitHub, generateState } from "arctic";
 import { type Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
+import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import {
   appendAudit,
@@ -661,6 +663,107 @@ app.put(
     await setBudget(db, m.org.id, repoId, monthlyUsd, principal(c).userId);
     await appendAudit(db, m.org.id, "budget.update", principal(c).userId, { repoId, monthlyUsd });
     return c.json({ budgets: await budgetStatus(db, m.org.id, new Date().toISOString().slice(0, 7)) });
+  },
+);
+
+// ---- organization policy (PLAN.md §23): one YAML policy machines enforce ahead of each repository's own
+
+/** Parses and validates policy YAML with the same parser the daemon uses; the error says what's wrong. */
+function readPolicy(yaml: string): { policy: Policy; error: string | null } {
+  try {
+    return parsePolicy(parseYaml(yaml) ?? {});
+  } catch (err) {
+    return {
+      policy: EMPTY_POLICY,
+      error: `invalid YAML: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+}
+
+app.get("/orgs/:org/policy", requireAuth("read", "sync"), async (c) => {
+  const m = await memberOrg(c);
+  if (!m) return apiError(c, 404, "not_found", "No such org.");
+  const row = await d1(c.env.DB).first<{ yaml: string; updated_at: string }>(
+    "SELECT yaml, updated_at FROM org_policies WHERE org_id = ?",
+    m.org.id,
+  );
+  return c.json({ yaml: row?.yaml ?? null, updatedAt: row?.updated_at ?? null });
+});
+
+app.put(
+  "/orgs/:org/policy",
+  requireAuth("admin"),
+  requireUnscoped,
+  json(z.strictObject({ yaml: z.string().min(1).max(200_000) })),
+  async (c) => {
+    const m = await memberOrg(c);
+    if (!m || !canManage(m.role))
+      return apiError(c, 403, "forbidden", "Only owners and admins set the policy.");
+    const { yaml } = c.req.valid("json");
+    const { policy, error } = readPolicy(yaml);
+    if (error) return apiError(c, 400, "invalid_policy", error);
+    const db = d1(c.env.DB);
+    await db.run(
+      `INSERT INTO org_policies (org_id, yaml, updated_by, updated_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT (org_id) DO UPDATE SET yaml = excluded.yaml, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+      m.org.id,
+      yaml,
+      principal(c).userId,
+      new Date().toISOString(),
+    );
+    await appendAudit(db, m.org.id, "policy.update", principal(c).userId, {
+      rules: policy.rules.map((r) => r.id),
+    });
+    return c.json({ ok: true, rules: policy.rules.map((r) => r.id) });
+  },
+);
+
+app.delete("/orgs/:org/policy", requireAuth("admin"), requireUnscoped, async (c) => {
+  const m = await memberOrg(c);
+  if (!m || !canManage(m.role))
+    return apiError(c, 403, "forbidden", "Only owners and admins set the policy.");
+  const db = d1(c.env.DB);
+  await db.run("DELETE FROM org_policies WHERE org_id = ?", m.org.id);
+  await appendAudit(db, m.org.id, "policy.remove", principal(c).userId);
+  return c.json({ ok: true });
+});
+
+/**
+ * The dashboard's policy test: what an edit to `file` by `agentKind` would trigger under a draft (or the saved)
+ * policy, with the evaluator the daemon uses. Claims and other lanes live on machines, so `require` and `limit`
+ * rules are judged as if this edit held no claim and no other lane touched the path.
+ */
+app.post(
+  "/orgs/:org/policy/test",
+  requireAuth("read"),
+  json(
+    z.strictObject({
+      yaml: z.string().max(200_000).optional(),
+      file: z.string().min(1).max(500),
+      agentKind: AgentKindSchema.default("claude-code"),
+    }),
+  ),
+  async (c) => {
+    const m = await memberOrg(c);
+    if (!m) return apiError(c, 404, "not_found", "No such org.");
+    const body = c.req.valid("json");
+    const yaml =
+      body.yaml ??
+      (await d1(c.env.DB).first<{ yaml: string }>("SELECT yaml FROM org_policies WHERE org_id = ?", m.org.id))
+        ?.yaml ??
+      "";
+    const { policy, error } = readPolicy(yaml || "{}");
+    if (error) return apiError(c, 400, "invalid_policy", error);
+    return c.json({
+      decisions: evaluateEdit(policy, {
+        file: body.file,
+        agentKind: body.agentKind,
+        laneId: "dashboard",
+        heldClaims: [],
+        lanes: [],
+      }),
+      ci: evaluateCi(policy),
+    });
   },
 );
 

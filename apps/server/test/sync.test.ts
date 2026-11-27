@@ -299,4 +299,29 @@ describe("team sync through the self-hosted server", () => {
     await appendAudit(d1(server.env.DB), orgId, "budget.update", "system", { monthlyUsd: 5 });
     expect(await verify()).toEqual({ ok: true, count: 1, anchorSeq: lastSeq, lastSeq: lastSeq + 1 });
   });
+
+  it("hands each machine the organization's policy, which its engine then enforces", async () => {
+    const res = await fetch(`${server.url}/v1/auth/dev-login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ githubId: 7001, login: "ana" }),
+    });
+    const ownerCookie = (res.headers.get("set-cookie") ?? "").split(";")[0]!;
+    const { csrf } = (await res.json()) as { csrf: string };
+    const saved = await fetch(`${server.url}/v1/orgs/acme/policy`, {
+      method: "PUT",
+      headers: { Cookie: ownerCookie, "X-CSRF-Token": csrf, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        yaml: "rules:\n  - id: no-env\n    match: { paths: ['**/.env'] }\n    effect: deny\n    message: Org says no.\n",
+      }),
+    });
+    expect(saved.status).toBe(200);
+    const origin = makeRepo({ "src/auth.ts": AUTH });
+    cleanups.push(() => origin.cleanup());
+    const d = await machine(origin.dir, "mac-d", "oslo", {});
+    expect(await d.sync.refreshOrgPolicy()).toBe(true);
+    const test = d.engine.policyTest({ cwd: d.lanePath, file: ".env" });
+    expect(test.rules).toEqual([{ id: "no-env", from: "org" }]);
+    expect(test.decisions).toEqual([{ ruleId: "no-env", effect: "deny", message: "Org says no." }]);
+  });
 });
