@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { RuleIdSchema, SeveritySchema } from "./model.ts";
+import { GlobSchema, RuleIdSchema, SeveritySchema } from "./model.ts";
 
 const DURATION_RE = /^(\d+)(ms|s|m|h|d)?$/;
 const UNIT_MS = { ms: 1, s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000 } as const;
@@ -42,7 +42,11 @@ export const LanekeeperConfigSchema = z.strictObject({
     .union([z.literal("auto"), z.array(z.string())])
     .default("auto")
     .describe("Reserved: every supported language is analyzed today, whatever this says."),
-  ignore: z.array(z.string()).default([]).describe('Globs left out of analysis, e.g. ["**/*.generated.ts"].'),
+  ignore: z
+    .array(GlobSchema)
+    .max(1000)
+    .default([])
+    .describe('Globs left out of analysis, e.g. ["**/*.generated.ts"].'),
   reportThreshold: z
     .number()
     .min(0)

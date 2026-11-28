@@ -10,11 +10,15 @@ import {
   ClaimTargetSchema,
   ClashSchema,
   FileChangeSchema,
+  type Hunk,
   LaneStatusSchema,
   ReferenceAddedSchema,
   SpecialChangeSchema,
   SymbolChangeSchema,
 } from "./model.ts";
+import { isPlainLine, plainText } from "./text.ts";
+
+export { plainText } from "./text.ts";
 
 export const PROTOCOL_VERSION = 1;
 /** The room accepts this version and the one before it. */
@@ -30,21 +34,6 @@ export function syncClaimId(machineId: string, messageId: string): string {
   return hex16(`${machineId}:${messageId}`);
 }
 
-/**
- * Text that other machines show to their agents and people: one line, no control characters, bounded. A lane label
- * from a teammate's machine must not be able to smuggle instructions into an agent's context.
- */
-export const plainText = (max: number) =>
-  z.string().max(max).refine(isPlainLine, "a single line without control characters");
-
-/** No control characters (newlines, tabs, escape sequences). */
-function isPlainLine(s: string): boolean {
-  for (let i = 0; i < s.length; i++) {
-    const code = s.charCodeAt(i);
-    if (code < 0x20 || code === 0x7f) return false;
-  }
-  return true;
-}
 const Id = z
   .string()
   .min(1)
@@ -87,16 +76,105 @@ export type SyncedLane = z.infer<typeof SyncedLaneSchema>;
  * dropped (zod strips unknown keys, so parsing a local change set yields the synced one).
  */
 export const SyncedSymbolChangeSchema = SymbolChangeSchema.omit({ signatureText: true, range: true });
-export const SyncedChangeSetSchema = z.object({
+
+/**
+ * Hunks a synced file and a synced change set keep. More are collapsed, not refused (a regenerated lockfile or a
+ * formatter run is a legitimate edit): touching and overlapping hunks merge first, which loses nothing, then the
+ * closest neighbours. Every changed line stays covered, so R4 can over-report for such an edit but never miss one.
+ */
+export const MAX_HUNKS_PER_FILE = 1_000;
+export const MAX_HUNKS_PER_CHANGE_SET = 20_000;
+const MAX_SYNCED_FILES = 20_000;
+
+/** The old-side lines a hunk touches, as the rules compare them (see `span` in rules/detect.ts). */
+function spanOf(h: Hunk): [number, number] {
+  return h.oldLines === 0
+    ? [h.oldStart + 0.5, h.oldStart + 0.5]
+    : [h.oldStart - 0.5, h.oldStart + h.oldLines - 0.5];
+}
+
+/** At most `max` hunks covering every line `hunks` cover (the same array when it is already small enough). */
+export function collapseHunks(hunks: readonly Hunk[], max: number): readonly Hunk[] {
+  if (hunks.length <= max) return hunks;
+  interface Run {
+    lo: number;
+    hi: number;
+    newLo: number;
+    newHi: number;
+  }
+  const runs: Run[] = hunks
+    .map((h) => {
+      const [lo, hi] = spanOf(h);
+      return { lo, hi, newLo: h.newStart, newHi: h.newStart + Math.max(0, h.newLines) };
+    })
+    .sort((a, b) => a.lo - b.lo);
+  const join = (a: Run, b: Run): Run => ({
+    lo: a.lo,
+    hi: Math.max(a.hi, b.hi),
+    newLo: Math.min(a.newLo, b.newLo),
+    newHi: Math.max(a.newHi, b.newHi),
+  });
+  // Union first: touching or overlapping hunks are one region for the rules anyway.
+  const union: Run[] = [];
+  for (const r of runs) {
+    const last = union.at(-1);
+    if (last && r.lo <= last.hi) union[union.length - 1] = join(last, r);
+    else union.push(r);
+  }
+  let out = union;
+  if (union.length > max) {
+    // Then close the smallest gaps until `max` regions remain.
+    const gaps = union.slice(1).map((r, i) => ({ i, gap: r.lo - union[i]!.hi }));
+    gaps.sort((a, b) => a.gap - b.gap || a.i - b.i);
+    const merge = new Set(gaps.slice(0, union.length - max).map((g) => g.i));
+    out = [];
+    union.forEach((r, i) => {
+      if (i > 0 && merge.has(i - 1)) out[out.length - 1] = join(out.at(-1)!, r);
+      else out.push(r);
+    });
+  }
+  return out.map((r) =>
+    r.hi === r.lo
+      ? { oldStart: r.lo - 0.5, oldLines: 0, newStart: r.newLo, newLines: r.newHi - r.newLo }
+      : { oldStart: r.lo + 0.5, oldLines: r.hi - r.lo, newStart: r.newLo, newLines: r.newHi - r.newLo },
+  );
+}
+
+/** Each file within MAX_HUNKS_PER_FILE, and the change set within MAX_HUNKS_PER_CHANGE_SET (small files keep theirs). */
+function capHunks<T extends { files: { hunks: Hunk[] }[] }>(cs: T): T {
+  let files = cs.files.map((f) => {
+    const hunks = collapseHunks(f.hunks, MAX_HUNKS_PER_FILE);
+    return hunks === f.hunks ? f : { ...f, hunks: [...hunks] };
+  });
+  const total = files.reduce((n, f) => n + f.hunks.length, 0);
+  if (total > MAX_HUNKS_PER_CHANGE_SET) {
+    // The largest share every file can have: files under it keep all their hunks (at least one each).
+    const counts = files.map((f) => f.hunks.length).sort((a, b) => a - b);
+    let left = MAX_HUNKS_PER_CHANGE_SET;
+    let share = 1;
+    for (let i = 0; i < counts.length; i++) {
+      share = Math.max(1, Math.floor(left / (counts.length - i)));
+      if (counts[i]! > share) break;
+      left -= counts[i]!;
+    }
+    files = files.map((f) =>
+      f.hunks.length > share ? { ...f, hunks: [...collapseHunks(f.hunks, share)] } : f,
+    );
+  }
+  return files.every((f, i) => f === cs.files[i]) ? cs : { ...cs, files };
+}
+
+const SyncedChangeSetObject = z.object({
   laneId: Id,
   baseCommit: Hash,
   computedAt: Timestamp,
-  files: z.array(FileChangeSchema).max(20_000),
+  files: z.array(FileChangeSchema).max(MAX_SYNCED_FILES),
   symbolChanges: z.array(SyncedSymbolChangeSchema).max(20_000),
   referencesAdded: z.array(ReferenceAddedSchema).max(50_000),
   special: z.array(SpecialChangeSchema).max(5_000),
 });
-export type SyncedChangeSet = z.infer<typeof SyncedChangeSetSchema>;
+export const SyncedChangeSetSchema = SyncedChangeSetObject.transform(capHunks);
+export type SyncedChangeSet = z.infer<typeof SyncedChangeSetObject>;
 
 /** Every string in a synced change set (paths, symbol ids, names) is one bounded line, like lane labels. */
 function plainStrings(value: unknown, max = 2048): boolean {
@@ -105,9 +183,9 @@ function plainStrings(value: unknown, max = 2048): boolean {
   if (value && typeof value === "object") return Object.values(value).every((v) => plainStrings(v, max));
   return true;
 }
-const CheckedChangeSetSchema = SyncedChangeSetSchema.refine((cs) => plainStrings(cs), {
+const CheckedChangeSetSchema = SyncedChangeSetObject.refine((cs) => plainStrings(cs), {
   message: "change set strings must be single lines of at most 2048 characters",
-});
+}).transform(capHunks);
 
 /** Every client message carries an id; the room ignores ids it has already applied (offline replay). */
 const Msg = z.object({ id: Id });

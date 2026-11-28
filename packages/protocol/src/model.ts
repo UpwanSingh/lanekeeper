@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { RULE_NAMES, type RuleId } from "./names.ts";
+import { isPlainLine, plainText } from "./text.ts";
 
 export { RULE_NAMES, type RuleId } from "./names.ts";
 
@@ -197,9 +198,35 @@ export const LaneChangeSetSchema = z.object({
 });
 export type LaneChangeSet = z.infer<typeof LaneChangeSetSchema>;
 
+/**
+ * Bounds on globs (policy rules, config ignore lists, claims). The matcher is linear in the path whatever the glob
+ * (rules/glob.ts); the caps bound its size and so the work per match.
+ */
+export const MAX_GLOB_LENGTH = 512;
+export const MAX_GLOB_SEGMENTS = 64;
+const segmentsWithin = (s: string) => s.split("/").length <= MAX_GLOB_SEGMENTS;
+const SEGMENTS_MESSAGE = `at most ${MAX_GLOB_SEGMENTS} "/"-separated segments`;
+
+/** A glob as people write it in a policy or config file. */
+export const GlobSchema = z
+  .string()
+  .min(1)
+  .max(MAX_GLOB_LENGTH)
+  .refine(isPlainLine, "a single line without control characters")
+  .refine(segmentsWithin, SEGMENTS_MESSAGE);
+
+/**
+ * A claim target travels to other machines and into their agents' messages, so it is one plain line. It may be
+ * longer than a glob in a file: in hashed mode every segment becomes a 17-character token.
+ */
+export const MAX_CLAIM_TARGET_LENGTH = 2048;
+
 export const ClaimTargetSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("symbol"), symbolId: z.string().min(1) }),
-  z.object({ type: z.literal("path"), glob: z.string().min(1) }),
+  z.object({ type: z.literal("symbol"), symbolId: plainText(MAX_CLAIM_TARGET_LENGTH).min(1) }),
+  z.object({
+    type: z.literal("path"),
+    glob: plainText(MAX_CLAIM_TARGET_LENGTH).min(1).refine(segmentsWithin, SEGMENTS_MESSAGE),
+  }),
 ]);
 export type ClaimTarget = z.infer<typeof ClaimTargetSchema>;
 
