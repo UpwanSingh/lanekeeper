@@ -109,6 +109,38 @@ describe("cloud API", () => {
     const orgs = (await (await api(cloud, token, "GET", "/v1/orgs")).json()) as { orgs: { slug: string }[] };
     expect(orgs.orgs.map((o) => o.slug)).toEqual(["dots"]);
     expect((await api(cloud, token, "GET", "/v1/orgs/other-dots/repos")).status).toBe(404);
+    // Repository routes check the token's org on their own (memberRepo): the owner's repo in the other org is
+    // out of reach for the scoped token, over REST and the room alike.
+    const other = (await (
+      await session.call("POST", "/v1/orgs/other-dots/repos", {
+        repoKey: "cd".repeat(16),
+        displayName: "o/app",
+      })
+    ).json()) as { repo: { id: string } };
+    expect((await session.call("GET", `/v1/repos/${other.repo.id}`)).status).toBe(200);
+    expect((await api(cloud, token, "GET", `/v1/repos/${other.repo.id}`)).status).toBe(404);
+    expect((await api(cloud, token, "GET", `/v1/repos/${other.repo.id}/clashes`)).status).toBe(404);
+    expect(
+      (
+        await api(cloud, token, "POST", `/v1/repos/${other.repo.id}/ci-report`, {
+          prNumber: 1,
+          headSha: "a".repeat(40),
+          verdict: "safe",
+          report: {},
+        })
+      ).status,
+    ).toBe(404);
+    const opened = await new Promise<boolean>((resolve) => {
+      const ws = new WebSocket(`${cloud.url.replace(/^http/, "ws")}/v1/repos/${other.repo.id}/room`, {
+        headers: { Authorization: `Bearer ${token}` },
+      } as never);
+      ws.addEventListener("open", () => {
+        ws.close();
+        resolve(true);
+      });
+      ws.addEventListener("error", () => resolve(false));
+    });
+    expect(opened).toBe(false);
   });
 
   it("only lets a browser session open the room from the dashboard", async () => {

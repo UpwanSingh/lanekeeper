@@ -122,7 +122,8 @@ linking with `lk sync on`, and seeing each other's clash.
    origin, for CORS and the `Origin` the dashboard needs), `DATABASE_PATH` (default `./lanekeeper.sqlite`),
    `PORT` (default 8080) and `HOST` (default `127.0.0.1`; use `0.0.0.0` inside a container).
    Optional: `GITHUB_CLIENT_ID`/`GITHUB_CLIENT_SECRET` for web sign-in; `SECRETS_KEY` (32+ random chars) to
-   enable Slack; `PADDLE_*` to enable billing; `DEV_LOGIN=1` **only** on a local host.
+   enable Slack; `PADDLE_*` to enable billing; `DEV_LOGIN=1` **only** on a local host (dev sign-in then
+   answers only loopback clients; in Docker, sign in with `docker compose exec server ...`).
 3. Put it behind a TLS reverse proxy and set `TRUST_PROXY=1`, so the rate limiter on `/auth/device/*`,
    `/tokens` and the Slack callback keys on each client (the last `x-forwarded-for` entry, which the proxy
    appends). Without `TRUST_PROXY` the socket address is used and `x-forwarded-for` is ignored — correct when

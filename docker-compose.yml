@@ -17,7 +17,8 @@ services:
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
       GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
       SECRETS_KEY: ${SECRETS_KEY:-}
-      # Local testing only: honored only while API_URL is http://localhost or 127.0.0.1.
+      # Local testing only: honored only while API_URL is http://localhost or 127.0.0.1, and only for clients on
+      # the server's own loopback (`docker compose exec server ...`), never through the published port.
       DEV_LOGIN: ${DEV_LOGIN:-}
     volumes:
       - lanekeeper-data:/data

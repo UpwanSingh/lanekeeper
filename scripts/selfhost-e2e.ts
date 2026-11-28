@@ -46,14 +46,21 @@ function machine(name: string) {
 }
 
 async function devSession(): Promise<(method: string, path: string, body?: unknown) => Promise<Response>> {
-  const res = await fetch(`${api}/v1/auth/dev-login`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ githubId: 9001, login: "dana" }),
-  });
-  if (!res.ok) throw new Error(`dev-login: ${res.status} ${await res.text()}`);
-  const cookie = (res.headers.get("set-cookie") ?? "").split(";")[0]!;
-  const { csrf } = (await res.json()) as { csrf: string };
+  // Dev sign-in only answers loopback clients, and through Docker's port mapping the server sees the bridge
+  // address, so sign in from inside the container; the session cookie then works from here.
+  const script = `fetch("http://127.0.0.1:8080/v1/auth/dev-login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ githubId: 9001, login: "dana" }) }).then(async (r) => { if (!r.ok) { console.error("dev-login: " + r.status + " " + (await r.text())); process.exit(1); } console.log(JSON.stringify({ cookie: (r.headers.get("set-cookie") ?? "").split(";")[0], body: await r.json() })); })`;
+  const out = execFileSync(
+    "docker",
+    ["compose", "-p", project, "exec", "-T", "server", "node", "-e", script],
+    {
+      cwd: root,
+      env: composeEnv,
+      encoding: "utf8",
+    },
+  );
+  const signedIn = JSON.parse(out) as { cookie: string; body: { csrf: string } };
+  const cookie = signedIn.cookie;
+  const { csrf } = signedIn.body;
   return (method, path, body) =>
     fetch(`${api}${path}`, {
       method,

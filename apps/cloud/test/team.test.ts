@@ -122,6 +122,16 @@ describe("team API", () => {
         await owner.call("POST", "/v1/tokens", { name: "ci", scopes: ["ci"], org: "team" })
       ).json()) as { token: string }
     ).token;
+    // The Action finds its repository and the org policy with the same ci-only token (the documented setup).
+    const orgs = (await (await api(cloud, ci, "GET", "/v1/orgs")).json()) as { orgs: { slug: string }[] };
+    expect(orgs.orgs.map((o) => o.slug)).toEqual(["team"]);
+    const repos = (await (await api(cloud, ci, "GET", "/v1/orgs/team/repos")).json()) as {
+      repos: { id: string }[];
+    };
+    expect(repos.repos.map((r) => r.id)).toContain(repoId);
+    expect((await api(cloud, ci, "GET", "/v1/orgs/team/policy")).status).toBe(200);
+    // ...but nothing else a read token sees.
+    expect((await api(cloud, ci, "GET", "/v1/orgs/team/members")).status).toBe(403);
     const report = (verdict: string, sha: string) => ({
       prNumber: 12,
       headSha: sha.repeat(40),

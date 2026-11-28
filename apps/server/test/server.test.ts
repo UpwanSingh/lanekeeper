@@ -260,6 +260,33 @@ describe("self-hosted Lanekeeper server", () => {
     }
   });
 
+  it("refuses dev sign-in from a non-loopback client even with a local Host", async () => {
+    const port = await freePort();
+    const proxied = await startServer({
+      port,
+      databasePath: ":memory:",
+      apiUrl: `http://127.0.0.1:${port}`,
+      appUrl: "http://localhost:4321",
+      env: { DEV_LOGIN: "1" },
+      trustProxy: true,
+      seatSyncIntervalMs: 0,
+    });
+    try {
+      const devLogin = (client: string) =>
+        fetch(`${proxied.url}/v1/auth/dev-login`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-forwarded-for": client },
+          body: JSON.stringify({ githubId: 4242, login: "mallory" }),
+        });
+      expect((await devLogin("203.0.113.7")).status).toBe(404);
+      expect((await devLogin("::ffff:10.0.0.5")).status).toBe(404);
+      expect((await devLogin("127.0.0.1")).status).toBe(200);
+      expect((await devLogin("::1")).status).toBe(200);
+    } finally {
+      await proxied.close();
+    }
+  });
+
   it("keeps its data on disk across restarts, applying each migration once", async () => {
     const dir = mkdtempSync(join(tmpdir(), "lk-server-"));
     const databasePath = join(dir, "lanekeeper.sqlite");
