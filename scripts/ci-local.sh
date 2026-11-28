@@ -36,11 +36,13 @@ run() { # job command...
   fi
 }
 
-# act's Ubuntu image, plus the Chromium the browser tests need (GitHub's own image ships a browser).
+# act's Ubuntu image, plus the Chromium the browser tests and Lighthouse need (GitHub's own image ships Chrome;
+# CHROME_PATH points chrome-launcher at Playwright's Chromium, as there is no Chrome for Linux on arm64).
 image() {
   docker image inspect lanekeeper-act:latest >/dev/null 2>&1 && return 0
-  printf 'FROM catthehacker/ubuntu:act-latest\nRUN npx -y playwright@%s install --with-deps chromium\n' \
-    "$(node -p "require('$root/apps/dashboard/package.json').devDependencies.playwright")" |
+  printf '%s\n' "FROM catthehacker/ubuntu:act-latest" \
+    "RUN npx -y playwright@$(node -p "require('$root/apps/dashboard/package.json').devDependencies.playwright") install --with-deps chromium && ln -s \"\$(ls -d /root/.cache/ms-playwright/chromium-*/chrome-linux*/chrome)\" /usr/local/bin/chromium" \
+    "ENV CHROME_PATH=/usr/local/bin/chromium" |
     docker build -q -t lanekeeper-act:latest - >/dev/null
 }
 
