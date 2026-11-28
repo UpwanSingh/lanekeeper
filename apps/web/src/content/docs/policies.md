@@ -58,7 +58,7 @@ Every decision is recorded in the [audit log](/docs/audit) with the rules that f
 Owners and admins write one policy for the whole organization on the dashboard's **Policies** page, in the same
 YAML. Every machine with team sync fetches it (on start and every 10 minutes) and enforces its rules ahead of the
 repository's own; a repository rule with the same id as an organization rule is ignored, so a repository can't
-relax it. The last policy fetched stays in force offline and across restarts. With a `cloud-token`, the GitHub
+relax it. The last policy fetched stays in force offline and across restarts. With a `cloud-api-url` and a `cloud-token`, the GitHub
 Action applies the organization's `ci` rules too. The page also tests a draft against a file path and agent, with
 the same evaluator, before you save it. Saving and removing it are audited.
 

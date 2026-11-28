@@ -173,9 +173,9 @@ export const teamCommands = (VERSION: string): CommandDef[] => [
   },
   {
     name: "sync",
-    usage: "lk sync on --org <org> | key | plain | off | status",
+    usage: "lk sync on --org <org> | key | plain | intents on|off | off | status",
     summary:
-      "Link this repository to a team so lanes on teammates' machines see each other. `lk sync key` turns on hashed sync: names and paths leave this machine hashed with the team's key (.lanekeeper/sync.key; commit it). Hashing then stays on for this clone until `lk sync plain`.",
+      "Link this repository to a team so lanes on teammates' machines see each other. `lk sync key` turns on hashed sync: names and paths leave this machine hashed with the team's key (.lanekeeper/sync.key; commit it). Hashing then stays on for this clone until `lk sync plain`. `lk sync intents on` shares a one-line intent of your prompts with the team; it is your own choice for this clone, never the repository's.",
     group: "Team (v1)",
     options: [
       { name: "org", type: "string", description: "The team (organization) to sync with." },
@@ -209,9 +209,15 @@ export const teamCommands = (VERSION: string): CommandDef[] => [
           { method: "POST", token, body: JSON.stringify({ repoKey: key, displayName }) },
           z.object({ repo: z.object({ id: z.string() }) }),
         );
-        // Re-linking keeps hashed sync on if this clone had it (lk sync plain turns it off).
-        const hashed = readLink(commonDir)?.hashed;
-        writeLink(commonDir, { apiUrl: server, org, repoId: repo.id, ...(hashed ? { hashed } : {}) });
+        // Re-linking keeps this clone's own choices: hashed sync (lk sync plain turns it off) and shared intents.
+        const previous = readLink(commonDir);
+        writeLink(commonDir, {
+          apiUrl: server,
+          org,
+          repoId: repo.id,
+          ...(previous?.hashed ? { hashed: previous.hashed } : {}),
+          ...(previous?.shareIntents ? { shareIntents: true } : {}),
+        });
         const configNote = enableInConfig(root);
         await restart();
         print(`Linked ${displayName} to ${org}. ${configNote}`);
@@ -242,6 +248,31 @@ export const teamCommands = (VERSION: string): CommandDef[] => [
             "This clone may sync plain names again: they're sent once sync.hashedSymbols is off in the checked-out .lanekeeper/config.yml.",
           );
         }
+        await restart();
+        return EXIT.ok;
+      }
+      if (action === "intents") {
+        const choice = ctx.positionals[1];
+        const link = readLink(commonDir);
+        if (choice !== "on" && choice !== "off") {
+          print(
+            link?.shareIntents
+              ? "This clone shares its prompts' intents."
+              : "This clone doesn't share intents.",
+          );
+          return choice === undefined ? EXIT.ok : EXIT.error;
+        }
+        if (!link) {
+          process.stderr.write("This repository isn't linked. Run lk sync on --org <org> first.\n");
+          return EXIT.error;
+        }
+        const { shareIntents: _previous, ...rest } = link;
+        writeLink(commonDir, choice === "on" ? { ...rest, shareIntents: true } : rest);
+        print(
+          choice === "on"
+            ? "This clone now shares a one-line intent of each prompt (first 200 characters) with the team."
+            : "This clone no longer shares intents.",
+        );
         await restart();
         return EXIT.ok;
       }

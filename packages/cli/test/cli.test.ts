@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readLink, writeLink } from "@lanekeeper/daemon";
 import { afterEach, describe, expect, it } from "vitest";
 import { mockServer } from "../../../apps/cloud/test/mock-server.ts";
 import { type FixtureRepo, makeRepo } from "../../../e2e/fixtures/make-repo.ts";
@@ -192,6 +193,24 @@ describe("lk sync off", () => {
     expect(status.code).toBe(0);
     expect(status.out).toMatch(/moscow/);
     expect(pidOf(repo)).not.toBe(before);
+  });
+});
+
+describe("lk sync intents", () => {
+  it("is this clone's own opt-in, kept when the repository is linked again", () => {
+    const { berlin } = fixture();
+    expect(lk(berlin.dir, "sync", "intents", "on").code).toBe(2); // not linked yet
+    const commonDir = spawnSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
+      cwd: berlin.dir,
+      encoding: "utf8",
+    }).stdout.trim();
+    writeLink(commonDir, { apiUrl: "http://127.0.0.1:9", org: "acme", repoId: "r1" });
+    expect(lk(berlin.dir, "sync", "intents").out).toMatch(/doesn't share/);
+    expect(lk(berlin.dir, "sync", "intents", "on").out).toMatch(/now shares/);
+    expect(readLink(commonDir)).toMatchObject({ org: "acme", shareIntents: true });
+    expect(lk(berlin.dir, "sync", "intents", "off").out).toMatch(/no longer shares/);
+    expect(readLink(commonDir)?.shareIntents).toBeUndefined();
+    expect(lk(berlin.dir, "sync", "intents", "maybe").code).toBe(2);
   });
 });
 

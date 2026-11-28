@@ -37,7 +37,8 @@ the file doesn't say otherwise; commit that so teammates sync too. `lk sync stat
 
 Lanes (name, branch, base), the symbols each lane changed with their hashes and argument counts, the new uses it
 adds (symbol, file, line), claims and clashes. Never source code, diffs, signature text or prompts; each session's
-one-line intent only with `sync.shareIntents: true`. See [Privacy and data](/docs/privacy).
+one-line intent only after `lk sync intents on` (each developer decides for their own clone; the repository's
+config can't turn it on). See [Privacy and data](/docs/privacy).
 
 ## Hashed sync
 
@@ -59,7 +60,7 @@ machines aren't warned about edits inside them.
 
 The dashboard shows each repository's lanes live: what every lane is changing, its claims, and its clashes, which
 you can open and acknowledge. Alongside are the merge plan, pull-request checks, and clash history. For pull-request
-checks, give the [GitHub Action](/docs/github-action) a `cloud-token`: an API token with the `ci` scope, made in
+checks, give the [GitHub Action](/docs/github-action) a `cloud-api-url` (your team server) and a `cloud-token`: an API token with the `ci` scope, made in
 Settings → API tokens. Its verdicts then appear under the repository's "PR checks".
 
 ## Slack

@@ -23,7 +23,8 @@ Team sync (Team plan, off unless you turn it on) shares lanes between machines b
 - each machine's daily agent usage per model and agent: token counts and the estimated cost.
 
 It never sends source code, diffs, file contents, signature text or your prompts. The one-line session intent is
-shared only if you set `sync.shareIntents: true`.
+shared only if you run `lk sync intents on` in your clone (your own choice; a setting in the repository's
+config is ignored).
 
 With hashed sync (`lk sync key`, which sets `sync.hashedSymbols: true`), every name leaves the machine as a keyed hash
 instead. That covers symbol and parameter names, path segments, lane, branch and base-branch names, env-var,

@@ -18,8 +18,8 @@ export function ChecksTab({ repoId }: { repoId: string }) {
         reports.length === 0 ? (
           <Empty command="lk init --ci">
             No pull request has been checked yet. Add the Lanekeeper Action with this command, then set its
-            <code>cloud-token</code> input to an API token with the <code>ci</code> scope (Settings, API
-            tokens):
+            <code>cloud-api-url</code> input to this server's API address and <code>cloud-token</code> to an
+            API token with the <code>ci</code> scope (Settings, API tokens):
           </Empty>
         ) : (
           <div className="table-wrap">
