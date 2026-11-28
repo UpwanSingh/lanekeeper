@@ -3,8 +3,8 @@ title: Quick start
 description: Install Lanekeeper, set up a repository, and see your first clash in about two minutes.
 ---
 
-> **Not released yet.** The commands below work once the first release is published (npm package, binaries,
-> Homebrew). Until then they fail; check the [changelog](/docs/changelog) for the release.
+> **Install with npm for now.** `npm i -g lanekeeper` (version 0.2.0) works today. The single-file binaries, the
+> install script and Homebrew below arrive with the first signed GitHub release; see the [changelog](/docs/changelog).
 
 Lanekeeper needs git 2.38 or newer, on macOS, Linux or Windows. The npm package needs Node 22.13 or newer; the
 single-file binaries need nothing else.
