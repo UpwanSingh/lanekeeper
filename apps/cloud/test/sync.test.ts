@@ -215,10 +215,12 @@ describe("team sync across two machines", () => {
       intent: "also",
       mode: "exclusive",
     });
-    // (A's lane name is hashed, and B doesn't know it, so the conflict names the lane by its hash.)
+    // (A's lane name is hashed, and B doesn't know it, so the conflict names the lane by its hash. The room refuses
+    // with the bare hash; if A's claim has already reached B, B refuses it itself, and other machines' lanes carry
+    // their owner's login there. Either way the plain name never appears.)
     expect(theirs).toMatchObject({
       ok: false,
-      conflict: { laneLabel: expect.stringMatching(/^~[0-9a-f]{16}$/) },
+      conflict: { laneLabel: expect.stringMatching(/^~[0-9a-f]{16}( \(ana\))?$/) },
     });
 
     // What the room holds: hashes, never the names, paths, intents or lane names.

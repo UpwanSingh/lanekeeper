@@ -21,6 +21,7 @@ import {
   startDaemon,
   stopDaemon,
 } from "@lanekeeper/daemon";
+import { clashForAgent } from "@lanekeeper/hooks/messages";
 import {
   AgentKindSchema,
   claimTargetText,
@@ -78,11 +79,20 @@ function rpc<M extends IpcMethod>(ctx: Ctx, method: M, params: IpcParamsOf<M>): 
 // ---------------------------------------------------------------------------------------------------------
 // Lanes and clashes
 
+/**
+ * Agents run lk too, so a clash is shown in Lanekeeper's own sentences (as hooks and MCP show it): lane names,
+ * paths and claim globs from other machines appear only as inline code, never as the rules' interpolated text.
+ */
+export function safeStatus(s: StatusResult): StatusResult {
+  const labels = Object.fromEntries([...s.lanes, ...s.remoteLanes].map((l) => [l.id, l.label]));
+  return { ...s, clashes: s.clashes.map((x) => clashForAgent(x, labels)) };
+}
+
 function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
-function renderStatus(s: StatusResult): string {
+export function renderStatus(s: StatusResult): string {
   const out: string[] = [];
   out.push(`${c.bold("Lanekeeper")}  base ${s.base} (${s.baseCommit.slice(0, 7)})  mode ${s.mode}`);
   if (s.configError) out.push(c.yellow(`  config: ${s.configError} — using defaults`));
@@ -168,7 +178,7 @@ const status: CommandDef = {
     },
   ],
   async run(ctx) {
-    const once = () => rpc(ctx, "status", { cwd: ctx.cwd });
+    const once = async () => safeStatus(await rpc(ctx, "status", { cwd: ctx.cwd }));
     if (ctx.json) {
       printJson(await once());
       return EXIT.ok;
@@ -193,7 +203,7 @@ const check: CommandDef = {
   group: "Lanes and clashes",
   options: [JSON_OPTION],
   async run(ctx) {
-    const s = await rpc(ctx, "status", { cwd: ctx.cwd, refresh: true });
+    const s = safeStatus(await rpc(ctx, "status", { cwd: ctx.cwd, refresh: true }));
     // Clash files are relative to the worktree root; the argument is relative to where lk runs.
     const arg = ctx.positionals[0];
     const filter = arg
@@ -302,7 +312,8 @@ const clashes: CommandDef = {
     JSON_OPTION,
   ],
   async run(ctx) {
-    const { clashes: list } = await rpc(ctx, "clashes", { all: ctx.values.all === true });
+    const result = await rpc(ctx, "clashes", { all: ctx.values.all === true });
+    const list = result.clashes.map((x) => clashForAgent(x, result.labels));
     if (ctx.json) printJson(list);
     else if (list.length === 0) print(c.green("No open clashes."));
     else
@@ -375,7 +386,16 @@ const explain: CommandDef = {
   options: [JSON_OPTION],
   async run(ctx) {
     const id = ctx.positionals[0] ?? "";
-    const clash = id ? await rpc(ctx, "explain", { clashId: id }) : null;
+    const found = id ? await rpc(ctx, "explain", { clashId: id }) : null;
+    const clash = found
+      ? {
+          ...clashForAgent(
+            found,
+            Object.fromEntries(found.lanes.map((l, i) => [l, found.laneLabels[i] ?? l])),
+          ),
+          laneLabels: found.laneLabels,
+        }
+      : null;
     if (!clash) {
       process.stderr.write(`No single clash matches "${id}".\n`);
       return EXIT.error;
