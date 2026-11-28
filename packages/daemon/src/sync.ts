@@ -20,6 +20,7 @@ import {
   type SyncedChangeSet,
   SyncedChangeSetSchema,
   type SyncedLane,
+  shrinkChangeSet,
   syncClaimId,
   syncLaneId,
   unhashDeep,
@@ -72,6 +73,10 @@ export interface SyncOptions {
 export type SyncState = "connecting" | "online" | "offline" | "stopped";
 
 const OrgPolicyResponse = z.object({ yaml: z.string().max(200_000).nullable() });
+
+/** Server message types this version knows; anything else is from a newer room and is skipped, not an error. */
+const KNOWN_TYPES = new Set<string>(ServerMessageSchema.options.map((o) => o.shape.type.value));
+const MessageType = z.object({ type: z.string() });
 
 /** The room's answer to a claim_create: its claim_result, or an error refusing it (a limit, say). */
 type ClaimAnswer = Extract<ServerMessage, { type: "claim_result" }> | { type: "refused"; reason: string };
@@ -213,21 +218,34 @@ export class SyncClient {
 
   /** Queues updates for local lanes whose lane or change set changed since they were last published. */
   publish(): void {
-    for (const { lane, changeSet, fingerprint } of this.localUpdates()) {
+    for (const { lane, changeSet, fingerprint, trimmed } of this.localUpdates()) {
       if (this.published.get(lane.id) === fingerprint) continue;
       this.published.set(lane.id, fingerprint);
+      if (trimmed.length)
+        this.o.log(
+          `sync: lane ${lane.label}'s change set is over the room's limit; sent with ${trimmed.join(", ")}`,
+        );
       this.enqueue({ id: randomUUID(), type: "lane_update", lane, changeSet });
     }
   }
 
-  /** Each local lane as the room would get it, with the fingerprint of its content. */
-  private localUpdates(): { lane: SyncedLane; changeSet: SyncedChangeSet; fingerprint: string }[] {
+  /**
+   * Each local lane as the room would get it, with the fingerprint of its content. A change set over the room's
+   * per-lane cap is trimmed here the way the room would trim it (shrinkChangeSet), so the room keeps what this
+   * machine chose and the fingerprint matches the room's copy.
+   */
+  private localUpdates(): {
+    lane: SyncedLane;
+    changeSet: SyncedChangeSet;
+    fingerprint: string;
+    trimmed: string[];
+  }[] {
     return this.o.engine.localLanes().map(({ lane, changeSet, agents }) => {
       const synced = this.syncedLane(lane, agents);
-      const cs = changeSet
-        ? this.syncedChangeSet(synced.id, changeSet)
-        : emptyChangeSet(synced.id, lane.baseCommit);
-      return { lane: synced, changeSet: cs, fingerprint: laneFingerprint(synced, cs) };
+      const { changeSet: cs, trimmed } = changeSet
+        ? shrinkChangeSet(this.syncedChangeSet(synced.id, changeSet))
+        : { changeSet: emptyChangeSet(synced.id, lane.baseCommit), trimmed: [] };
+      return { lane: synced, changeSet: cs, fingerprint: laneFingerprint(synced, cs), trimmed };
     });
   }
 
@@ -416,15 +434,27 @@ export class SyncClient {
   }
 
   private receive(text: string): void {
-    let parsed: ServerMessage;
+    let raw: unknown;
     try {
-      parsed = ServerMessageSchema.parse(JSON.parse(text));
+      raw = JSON.parse(text);
     } catch (err) {
       this.o.log(
         `sync: ignoring a malformed message from the room: ${err instanceof Error ? err.message : String(err)}`,
       );
       return;
     }
+    const result = ServerMessageSchema.safeParse(raw);
+    if (!result.success) {
+      // A newer room may send message types this version doesn't know: skip them, without calling them broken.
+      const kind = MessageType.safeParse(raw);
+      this.o.log(
+        kind.success && !KNOWN_TYPES.has(kind.data.type)
+          ? `sync: ignoring a ${JSON.stringify(kind.data.type.slice(0, 40))} message from the room (newer than this version)`
+          : `sync: ignoring a malformed message from the room: ${result.error.message.slice(0, 500)}`,
+      );
+      return;
+    }
+    const parsed: ServerMessage = result.data;
     switch (parsed.type) {
       case "welcome":
         return;
@@ -502,6 +532,10 @@ export class SyncClient {
         return;
       }
       case "pong":
+        return;
+      case "warning":
+        // The room applied the message but changed it (a change set over its limit, trimmed): say so.
+        this.o.log(`sync: the room took ${parsed.id} with a warning: ${parsed.code} ${parsed.message}`);
         return;
     }
   }

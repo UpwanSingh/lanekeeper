@@ -59,7 +59,10 @@ testing; hono.dev; GitHub OAuth web flow; arctic 3.7 type definitions). Versions
   total more than the room's 8 MB byte burst used to reconnect forever; with ~9 MB of lanes against the self-host
   room it now finishes in about 4 s without reconnecting. A `claim_create` the room answers with an error (its
   claim limits) is reported to the CLI/MCP caller as refused (`{ ok: false, reason }`), and a provisional claim
-  whose refusal arrives after the 3 s wait is revoked.
+  whose refusal arrives after the 3 s wait is revoked. A change set over the room's per-lane cap is trimmed
+  before it is sent with the protocol's `shrinkChangeSet` (so the room keeps what this machine chose, and the
+  fingerprint matches its copy), and the trim is logged; the room's `warning` messages are logged as warnings,
+  and a server message type the daemon doesn't know is skipped (logged), not treated as malformed.
 - The daemon's engine runs the same rules over its own lanes plus other machines' change sets and claims, and keeps
   the clashes that involve one of its lanes (one engine everywhere). With sync connected, exclusive claims are
   arbitrated by the room.

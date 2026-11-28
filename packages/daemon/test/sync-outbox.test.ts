@@ -7,6 +7,7 @@ import { join } from "node:path";
 import {
   type ClientMessage,
   type LaneChangeSet,
+  MAX_CHANGE_SET_BYTES,
   SyncedChangeSetSchema,
   SyncedLaneSchema,
   syncClaimId,
@@ -26,7 +27,9 @@ class FakeSocket {
   sent: ClientMessage[] = [];
   closed = false;
   private readonly listeners = new Map<string, Listener[]>();
-  constructor(readonly url: string) {
+  readonly url: string;
+  constructor(url: string) {
+    this.url = url;
     FakeSocket.all.push(this);
   }
   addEventListener(type: string, f: Listener): void {
@@ -110,6 +113,7 @@ function client(opts: { claimTimeoutMs?: number } = {}) {
   const local = new Map<string, { lane: LaneRecord; changeSet: LaneChangeSet }>();
   let arbiter: ClaimArbiter | null = null;
   const revoked: string[] = [];
+  const logs: string[] = [];
   const engine = {
     localLanes: () => [...local.values()].map((l) => ({ ...l, agents: [] })),
     setRemote: () => Promise.resolve(),
@@ -126,7 +130,7 @@ function client(opts: { claimTimeoutMs?: number } = {}) {
     clientVersion: "0.0.0",
     engine,
     store,
-    log: () => {},
+    log: (m: string) => logs.push(m),
     shareIntents: false,
     backoff: { minMs: 20, maxMs: 1000 },
     claimTimeoutMs: opts.claimTimeoutMs ?? 2000,
@@ -135,6 +139,7 @@ function client(opts: { claimTimeoutMs?: number } = {}) {
     sync,
     local,
     revoked,
+    logs,
     arbiter: () => arbiter!,
     socket: () => FakeSocket.all.at(-1)!,
     delay: () => (sync as unknown as { delay: number }).delay,
@@ -232,7 +237,8 @@ describe("a rate-limited replay", () => {
     c.sync.start();
     c.socket().close(1006); // the first try fails: the backoff doubles
     expect(c.delay()).toBe(40);
-    const ws = await until("a second socket", () => FakeSocket.all[1]);
+    await until("a second socket", () => FakeSocket.all.length === 2);
+    const ws = c.socket();
     ws.open();
     ws.answer(EMPTY_ROOM);
     expect(c.sync.state).toBe("online");
@@ -322,6 +328,44 @@ describe("a claim the room refuses for its limits", () => {
     const create = ws.messages().at(-1)!;
     ws.answer({ type: "error", id: create.id, code: "bad_message", message: LIMIT });
     expect(c.revoked).toEqual([syncClaimId("mac", create.id)]);
+    c.sync.stop();
+  });
+});
+
+describe("what a newer room sends", () => {
+  it("logs a warning as a warning, and skips a message type this version doesn't know", () => {
+    const c = client();
+    const ws = online(c);
+    ws.answer({ type: "warning", id: "m1", code: "change_set_trimmed", message: "left out 10 of 20 files" });
+    ws.answer({ type: "shiny_new_thing", detail: 1 });
+    expect(c.logs).toContain(
+      "sync: the room took m1 with a warning: change_set_trimmed left out 10 of 20 files",
+    );
+    expect(c.logs).toContain(
+      'sync: ignoring a "shiny_new_thing" message from the room (newer than this version)',
+    );
+    expect(c.logs.filter((l) => l.includes("malformed"))).toEqual([]);
+    expect(c.sync.state).toBe("online");
+    ws.answer({ type: "ack" }); // a known type without its fields is still malformed
+    expect(c.logs.filter((l) => l.includes("malformed"))).toHaveLength(1);
+    c.sync.stop();
+  });
+
+  it("trims a change set over the room's per-lane cap before sending it, and says so", () => {
+    const c = client();
+    const files = Array.from({ length: 15_000 }, (_, i) => `src/modules/a/some/deeper/path/file${i}.ts`);
+    c.local.set("a", { lane: lane("a"), changeSet: changeSet("a", files) });
+    expect(JSON.stringify(changeSet("a", files)).length).toBeGreaterThan(MAX_CHANGE_SET_BYTES);
+    const ws = online(c);
+    const [update] = ws.messages() as Extract<ClientMessage, { type: "lane_update" }>[];
+    expect(JSON.stringify(update!.changeSet).length).toBeLessThanOrEqual(MAX_CHANGE_SET_BYTES);
+    expect(update!.changeSet.files.length).toBeGreaterThan(0);
+    expect(update!.changeSet.files.length).toBeLessThan(files.length);
+    expect(
+      c.logs.some((l) =>
+        /lane a's change set is over the room's limit; sent with .*left out \d+ of 15000 files/.test(l),
+      ),
+    ).toBe(true);
     c.sync.stop();
   });
 });
