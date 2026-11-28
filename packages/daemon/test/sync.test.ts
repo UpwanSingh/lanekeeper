@@ -17,7 +17,7 @@ function client() {
       return Promise.resolve();
     },
   } as unknown as Engine;
-  const store = { peekOutbox: () => [] } as unknown as Store;
+  const store = { peekOutbox: () => [], outboxSize: () => 0 } as unknown as Store;
   const c = new SyncClient({
     link: { apiUrl: "http://127.0.0.1:9", org: "acme", repoId: "r1" },
     token: "t",

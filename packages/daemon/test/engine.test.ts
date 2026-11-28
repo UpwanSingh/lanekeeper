@@ -127,6 +127,24 @@ describe("Engine", () => {
     expect(engine.listClaims()).toEqual([]);
   });
 
+  it("passes on a claim the team room refuses for its limits, and keeps nothing", async () => {
+    const { engine, moscow } = await setup();
+    const reason = "a lane holds at most 50 claims; release one first";
+    engine.setClaimArbiter({
+      request: () => Promise.resolve({ ok: false, reason }),
+      released: () => {},
+      renewed: () => {},
+    });
+    const result = await engine.claim({
+      cwd: moscow.dir,
+      target: { type: "path", glob: "src/**" },
+      intent: "rework",
+      mode: "exclusive",
+    });
+    expect(result).toEqual({ ok: false, reason });
+    expect(engine.listClaims()).toEqual([]);
+  });
+
   it("acknowledges and suppresses clashes", async () => {
     const { engine, moscow, berlin } = await setup();
     berlin.write({

@@ -8,6 +8,7 @@ import {
   type Claim,
   type ClaimTarget,
   type ClientMessage,
+  canonicalJson,
   type Hasher,
   hex16,
   type LaneChangeSet,
@@ -72,6 +73,9 @@ export type SyncState = "connecting" | "online" | "offline" | "stopped";
 
 const OrgPolicyResponse = z.object({ yaml: z.string().max(200_000).nullable() });
 
+/** The room's answer to a claim_create: its claim_result, or an error refusing it (a limit, say). */
+type ClaimAnswer = Extract<ServerMessage, { type: "claim_result" }> | { type: "refused"; reason: string };
+
 /** WHATWG WebSocket plus undici's `headers` option (Node's global WebSocket). */
 type WsCtor = new (url: string, init: { headers: Record<string, string> }) => WebSocket;
 
@@ -88,19 +92,39 @@ export class SyncClient {
   private room: RoomState = { lanes: [], changeSets: [], claims: [], clashes: [] };
   private readonly published = new Map<string, string>();
   private readonly seqById = new Map<string, number>();
-  private readonly waiting = new Map<string, (m: Extract<ServerMessage, { type: "claim_result" }>) => void>();
+  private readonly waiting = new Map<string, (answer: ClaimAnswer) => void>();
+  /** Each claim's queued claim_renew (outbox seq, message id): only the newest renewal is worth sending. */
+  private readonly queuedRenew = new Map<string, { seq: number; id: string }>();
+  /** The highest outbox seq sent on this connection; anything after it waits while the room rate limits. */
+  private sentUpTo = 0;
+  /** Outbox seqs the room refused as rate_limited: resent one at a time once its budget has refilled. */
+  private readonly refused = new Set<number>();
+  /** Set while the room rate limits this machine: nothing new goes out until the refused messages got through. */
+  private holding = false;
+  private holdTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The one message sent while holding, awaiting its answer. */
+  private probe: string | null = null;
+  private rateDelay: number;
+  /** From a room_state until the outbox is empty: the reconnect backoff starts over only then. */
+  private catchingUp = false;
   private readonly o: SyncOptions;
   private usageTimer: ReturnType<typeof setTimeout> | null = null;
   private policyTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(o: SyncOptions) {
     this.o = o;
-    this.delay = o.backoff?.minMs ?? 1000;
+    this.delay = this.minDelay;
+    this.rateDelay = this.minDelay;
+  }
+
+  private get minDelay(): number {
+    return this.o.backoff?.minMs ?? 1000;
   }
 
   start(): void {
     if (this.state === "stopped") this.state = "offline";
     this.o.engine.setClaimArbiter(this.arbiter);
+    this.compactRenewals();
     this.connect();
     void this.refreshOrgPolicy();
     this.policyTimer ??= setInterval(
@@ -113,6 +137,7 @@ export class SyncClient {
   stop(): void {
     this.state = "stopped";
     if (this.retry) clearTimeout(this.retry);
+    this.resetHold();
     if (this.usageTimer) clearTimeout(this.usageTimer);
     if (this.policyTimer) clearInterval(this.policyTimer);
     this.policyTimer = null;
@@ -188,18 +213,22 @@ export class SyncClient {
 
   /** Queues updates for local lanes whose lane or change set changed since they were last published. */
   publish(): void {
-    for (const { lane, changeSet, agents } of this.o.engine.localLanes()) {
+    for (const { lane, changeSet, fingerprint } of this.localUpdates()) {
+      if (this.published.get(lane.id) === fingerprint) continue;
+      this.published.set(lane.id, fingerprint);
+      this.enqueue({ id: randomUUID(), type: "lane_update", lane, changeSet });
+    }
+  }
+
+  /** Each local lane as the room would get it, with the fingerprint of its content. */
+  private localUpdates(): { lane: SyncedLane; changeSet: SyncedChangeSet; fingerprint: string }[] {
+    return this.o.engine.localLanes().map(({ lane, changeSet, agents }) => {
       const synced = this.syncedLane(lane, agents);
       const cs = changeSet
         ? this.syncedChangeSet(synced.id, changeSet)
         : emptyChangeSet(synced.id, lane.baseCommit);
-      const { lastActivityAt: _l, ...stable } = synced;
-      const { computedAt: _c, ...stableCs } = cs;
-      const fingerprint = hex16(JSON.stringify([stable, stableCs]));
-      if (this.published.get(synced.id) === fingerprint) continue;
-      this.published.set(synced.id, fingerprint);
-      this.enqueue({ id: randomUUID(), type: "lane_update", lane: synced, changeSet: cs });
-    }
+      return { lane: synced, changeSet: cs, fingerprint: laneFingerprint(synced, cs) };
+    });
   }
 
   // ---------------------------------------------------------------------------------------------------------
@@ -240,6 +269,8 @@ export class SyncClient {
 
   private offline(reason: string): void {
     this.ws = null;
+    this.resetHold();
+    this.catchingUp = false;
     if (this.state === "stopped") return;
     this.state = "offline";
     this.lastError = reason;
@@ -261,32 +292,127 @@ export class SyncClient {
       );
       return;
     }
-    // Only the newest unsent update of a lane matters.
+    // Only the newest unsent update of a lane matters, and the newest renewal of a claim (each edit renews).
     if (m.type === "lane_update") this.o.store.dropQueuedLaneUpdates(m.lane.id);
-    this.seqById.set(m.id, this.o.store.pushOutbox(m));
-    if (this.state === "online") this.send(m);
+    if (m.type === "claim_renew" || m.type === "claim_release") this.dropQueuedRenewal(m.claimId);
+    const seq = this.o.store.pushOutbox(m);
+    this.seqById.set(m.id, seq);
+    if (m.type === "claim_renew") this.queuedRenew.set(m.claimId, { seq, id: m.id });
+    if (this.state === "online" && !this.holding) this.sendQueued(seq, m);
   }
 
-  /** Replays everything the room hasn't acknowledged, oldest first. */
-  private flush(): void {
-    let after = 0;
+  private sendQueued(seq: number, m: ClientMessage): void {
+    this.sentUpTo = Math.max(this.sentUpTo, seq);
+    this.send(m);
+  }
+
+  /** Sends what the room hasn't acknowledged after outbox seq `after`, oldest first. */
+  private sendFrom(after: number): void {
     for (;;) {
       const batch = this.o.store.peekOutbox(1000, after);
       for (const { seq, message } of batch) {
         const m = message as ClientMessage;
         this.seqById.set(m.id, seq);
-        this.send(m);
+        this.sendQueued(seq, m);
         after = seq;
       }
       if (batch.length < 1000) return;
     }
   }
 
+  /** Drops the claim's queued renewal, if any: a newer renewal or its release replaces it. */
+  private dropQueuedRenewal(claimId: string): void {
+    const older = this.queuedRenew.get(claimId);
+    if (!older) return;
+    this.queuedRenew.delete(claimId);
+    this.seqById.delete(older.id);
+    this.o.store.dropOutbox(older.seq);
+  }
+
+  /** Keeps only the newest queued renewal of each claim (an outage queued one per edit), and remembers them. */
+  private compactRenewals(): void {
+    this.queuedRenew.clear();
+    let after = 0;
+    for (;;) {
+      const batch = this.o.store.peekOutbox(1000, after);
+      for (const { seq, message } of batch) {
+        after = seq;
+        const m = message as ClientMessage;
+        if (m.type !== "claim_renew" && m.type !== "claim_release") continue;
+        this.dropQueuedRenewal(m.claimId);
+        if (m.type === "claim_renew") this.queuedRenew.set(m.claimId, { seq, id: m.id });
+      }
+      if (batch.length < 1000) return;
+    }
+  }
+
+  /** The room applied (or finally answered) message `id`: it leaves the outbox. */
   private acknowledged(id: string): void {
     const seq = this.seqById.get(id);
-    if (seq === undefined) return;
-    this.seqById.delete(id);
-    this.o.store.ackOutbox(seq);
+    if (seq !== undefined) {
+      this.seqById.delete(id);
+      this.o.store.dropOutbox(seq);
+    }
+    if (this.probe === id) {
+      this.probe = null;
+      this.rateDelay = this.minDelay;
+      this.next();
+    }
+    this.settled();
+  }
+
+  /**
+   * The room refused a queued message as rate_limited: wait for its budget to refill, then resend just the
+   * refused messages, one at a time and oldest first, before anything newer. Reconnecting instead would replay
+   * the whole outbox into the same limit.
+   */
+  private hold(seq: number, id: string): void {
+    this.refused.add(seq);
+    this.holding = true;
+    if (this.probe === id) this.probe = null;
+    if (this.holdTimer || this.probe) return;
+    this.holdTimer = setTimeout(() => {
+      this.holdTimer = null;
+      this.next();
+    }, this.rateDelay);
+    this.holdTimer.unref?.();
+    this.rateDelay = Math.min(this.rateDelay * 2, this.o.backoff?.maxMs ?? 30_000);
+  }
+
+  /** While holding: sends the oldest refused message alone, or once none is left, everything that waited. */
+  private next(): void {
+    if (!this.holding || this.probe || this.holdTimer || this.state !== "online") return;
+    for (const seq of [...this.refused].sort((x, y) => x - y)) {
+      this.refused.delete(seq);
+      const queued = this.o.store.peekOutbox(1, seq - 1)[0];
+      if (queued?.seq !== seq) continue; // answered meanwhile, or replaced by a newer update
+      const m = queued.message as ClientMessage;
+      this.probe = m.id;
+      this.seqById.set(m.id, seq);
+      this.send(m);
+      return;
+    }
+    this.holding = false;
+    this.sendFrom(this.sentUpTo);
+    this.settled();
+  }
+
+  private resetHold(): void {
+    if (this.holdTimer) clearTimeout(this.holdTimer);
+    this.holdTimer = null;
+    this.holding = false;
+    this.probe = null;
+    this.refused.clear();
+    this.sentUpTo = 0;
+    this.rateDelay = this.minDelay;
+  }
+
+  /** Once everything queued since the last room_state got through, the reconnect backoff starts over. */
+  private settled(): void {
+    if (this.catchingUp && !this.holding && this.o.store.outboxSize() === 0) {
+      this.catchingUp = false;
+      this.delay = this.minDelay;
+    }
   }
 
   private receive(text: string): void {
@@ -302,16 +428,33 @@ export class SyncClient {
     switch (parsed.type) {
       case "welcome":
         return;
-      case "room_state":
+      case "room_state": {
         this.room = parsed.state;
-        this.state = "online";
         this.lastError = null;
-        // Backoff resets only once the room takes this machine (a refused hello keeps backing off).
-        this.delay = this.o.backoff?.minMs ?? 1000;
+        this.resetHold();
+        // Lanes the room already holds as they are here aren't sent again (nor any update still queued for
+        // them): a reconnect sends only what changed, so a machine with many lanes doesn't spend the room's
+        // byte budget on all of them every time.
+        const held = new Map<string, string>();
+        for (const l of this.room.lanes) {
+          const cs = l.machineId === this.o.machineId && this.room.changeSets.find((c) => c.laneId === l.id);
+          if (cs) held.set(l.id, laneFingerprint(l, cs));
+        }
         this.published.clear();
-        this.flush();
-        this.publish();
+        for (const { lane, fingerprint } of this.localUpdates())
+          if (held.get(lane.id) === fingerprint) {
+            this.published.set(lane.id, fingerprint);
+            this.o.store.dropQueuedLaneUpdates(lane.id);
+          }
+        this.publish(); // queued only: not online yet
+        this.state = "online";
+        // The backoff starts over once the outbox has gone through, not on getting in: a machine whose replay
+        // the room keeps refusing must not reconnect and replay at the shortest delay.
+        this.catchingUp = true;
+        this.sendFrom(0);
+        this.settled();
         return void this.mirror();
+      }
       case "delta":
         this.room = applyDelta(this.room, parsed.delta);
         return void this.mirror();
@@ -319,13 +462,11 @@ export class SyncClient {
         this.acknowledged(parsed.id);
         return;
       case "claim_result": {
-        this.acknowledged(parsed.id);
         const waiter = this.waiting.get(parsed.id);
-        if (waiter) {
-          this.waiting.delete(parsed.id);
-          waiter(parsed);
-          return;
-        }
+        this.waiting.delete(parsed.id);
+        waiter?.(parsed);
+        this.acknowledged(parsed.id);
+        if (waiter) return;
         // A claim made offline was replayed and refused: the room decides.
         if (!parsed.ok)
           this.o.engine.revokeClaim(
@@ -334,25 +475,47 @@ export class SyncClient {
           );
         return;
       }
-      case "error":
+      case "error": {
         this.o.log(`sync: the room refused ${parsed.id ?? "a message"}: ${parsed.code} ${parsed.message}`);
-        // A message the room will never accept would block the outbox forever.
-        if (parsed.id && parsed.code !== "internal" && parsed.code !== "rate_limited") {
-          const seq = this.seqById.get(parsed.id);
-          if (seq !== undefined) this.o.store.dropOutbox(seq);
-          this.seqById.delete(parsed.id);
+        const seq = parsed.id === undefined ? undefined : this.seqById.get(parsed.id);
+        if (parsed.id !== undefined && seq !== undefined) {
+          if (parsed.code === "rate_limited") {
+            this.hold(seq, parsed.id);
+            return;
+          }
+          // A message the room will never accept would block the outbox forever.
+          if (parsed.code !== "internal") {
+            const queued = this.o.store.peekOutbox(1, seq - 1)[0];
+            if (queued?.seq === seq && (queued.message as ClientMessage).type === "claim_create")
+              this.claimRefused(parsed.id, parsed.message);
+            this.acknowledged(parsed.id);
+          }
         }
         // A refused hello keeps this machine out until it's fixed: say why.
         if (parsed.code === "unsupported_version" || parsed.id === this.helloId)
           this.lastError = parsed.message;
-        // The room couldn't store the message, or is full: reconnect with backoff, which replays the outbox
-        // (the room ignores ids it already applied). Waiting on an open socket would retry nothing until it drops.
+        // The room couldn't store a message, or refused the hello (or a message it couldn't tell apart) for its
+        // limits: reconnect with backoff, which replays the outbox (the room ignores ids it already applied).
+        // Waiting on an open socket would retry nothing until it drops.
         if (parsed.code === "internal" || parsed.code === "rate_limited")
           this.ws?.close(4000, "retrying after a room error");
         return;
+      }
       case "pong":
         return;
     }
+  }
+
+  /**
+   * The room refused a claim_create with an error (its limit on claims, say): the caller still waiting hears so,
+   * and a claim kept provisionally (offline, or after the wait timed out) is dropped.
+   */
+  private claimRefused(id: string, message: string): void {
+    const reason = intentLine(message) || "refused";
+    const waiter = this.waiting.get(id);
+    this.waiting.delete(id);
+    if (waiter) waiter({ type: "refused", reason });
+    else this.o.engine.revokeClaim(syncClaimId(this.o.machineId, id), `refused by the team room: ${reason}`);
   }
 
   /** Hands other machines' lanes, change sets and claims to the engine. */
@@ -472,6 +635,7 @@ export class SyncClient {
         }, this.o.claimTimeoutMs ?? 3000);
         this.waiting.set(msg.id, (r) => {
           clearTimeout(timer);
+          if (r.type === "refused") return resolve({ ok: false, reason: r.reason });
           // The local copy keeps the plain target and intent; a conflict comes back in names this machine knows.
           if (r.ok && r.claim)
             resolve({
@@ -511,6 +675,16 @@ export function remoteName(text: string): string {
 export function intentLine(text: string): string {
   const line = text.replace(/[\s\p{Cc}]+/gu, " ").trim();
   return line.length > 120 ? `${line.slice(0, 119)}…` : line;
+}
+
+/**
+ * What a published lane is: everything but its activity time, its owner (the room fills that in from the sign-in)
+ * and when its change set was computed. Key order doesn't matter (the room's copy went through its schema).
+ */
+function laneFingerprint(lane: SyncedLane, changeSet: SyncedChangeSet): string {
+  const { lastActivityAt: _l, owner: _o, ...stable } = lane;
+  const { computedAt: _c, ...stableCs } = changeSet;
+  return hex16(canonicalJson([stable, stableCs]));
 }
 
 function emptyChangeSet(laneId: string, baseCommit: string): SyncedChangeSet {

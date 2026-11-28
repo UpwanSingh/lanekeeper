@@ -207,6 +207,10 @@ function buildServer(opts: McpOptions): { server: McpServer; endSession(): Promi
           mode: a.exclusive ? "exclusive" : "soft",
           ...(a.ttlMinutes ? { ttlMinutes: a.ttlMinutes } : {}),
         });
+        if (!r.ok && "reason" in r)
+          return fail(
+            `The team room refused this claim (${note(r.reason)}). Nothing was claimed; ask the user before a large change here.`,
+          );
         if (!r.ok)
           return fail(
             `Refused: lane ${ident(r.conflict.laneLabel)} holds ${ident(claimTargetText(r.conflict.claim.target))} exclusively (${note(r.conflict.claim.intent)}). Work elsewhere or ask the user.`,

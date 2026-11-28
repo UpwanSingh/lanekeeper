@@ -261,7 +261,10 @@ const claim: CommandDef = {
       print(
         `Claimed ${raw} (${result.claim.mode}, id ${result.claim.id}) until ${new Date(result.claim.expiresAt).toLocaleTimeString()}.`,
       );
-    else
+    else if ("reason" in result) {
+      print(c.red(`Refused by the team room: ${result.reason}`));
+      return EXIT.error;
+    } else
       print(
         c.red(
           `Refused: lane ${result.conflict.laneLabel} holds ${claimTargetText(result.conflict.claim.target)} exclusively for "${result.conflict.claim.intent}".`,

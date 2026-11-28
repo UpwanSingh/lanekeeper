@@ -49,6 +49,17 @@ testing; hono.dev; GitHub OAuth web flow; arctic 3.7 type definitions). Versions
   the room are `hex16(machineId:localLaneId)`. Change sets lose signature text and local ranges before they leave
   (`SyncedChangeSetSchema` strips them). Claim ids are derived from the message id, so a claim made offline keeps
   its id once the room accepts it; a replayed claim the room refuses is revoked locally.
+- The daemon's outbox (review, 2026-11-28): only the newest queued `lane_update` of a lane and the newest
+  `claim_renew` of a claim are kept (each edit renews the session's claims, so an outage used to queue one per
+  edit). An ack removes exactly the message it names. On `rate_limited` for a queued message the client keeps the
+  socket, waits (doubling from the reconnect minimum; the protocol has no retry hint), and resends only the
+  refused messages, one at a time and oldest first, before anything newer. After a `room_state` it doesn't resend
+  lanes the room already holds with the same content (a hash of the lane and change set without owner and
+  timestamps), and the reconnect backoff starts over only once the outbox has gone through. A user whose lanes
+  total more than the room's 8 MB byte burst used to reconnect forever; with ~9 MB of lanes against the self-host
+  room it now finishes in about 4 s without reconnecting. A `claim_create` the room answers with an error (its
+  claim limits) is reported to the CLI/MCP caller as refused (`{ ok: false, reason }`), and a provisional claim
+  whose refusal arrives after the 3 s wait is revoked.
 - The daemon's engine runs the same rules over its own lanes plus other machines' change sets and claims, and keeps
   the clashes that involve one of its lanes (one engine everywhere). With sync connected, exclusive claims are
   arbitrated by the room.

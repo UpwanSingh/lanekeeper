@@ -120,7 +120,7 @@ export interface ClaimArbiter {
     intent: string;
     mode: ClaimMode;
     ttlMinutes: number;
-  }): Promise<{ ok: true; claim: Claim } | { ok: false; conflict: { claim: Claim; laneLabel: string } }>;
+  }): Promise<ClaimResult>;
   released(claimIds: string[]): void;
   renewed(claimIds: string[], ttlMinutes: number): void;
 }
@@ -164,9 +164,14 @@ export interface CheckEditResult {
   policy: PolicyDecision[];
 }
 
+/**
+ * A claim granted, refused for an overlapping exclusive claim (`conflict`), or refused by the team room for another
+ * reason, such as its limit on claims per lane (`reason`, one line written by the server).
+ */
 export type ClaimResult =
   | { ok: true; claim: Claim }
-  | { ok: false; conflict: { claim: Claim; laneLabel: string } };
+  | { ok: false; conflict: { claim: Claim; laneLabel: string } }
+  | { ok: false; reason: string };
 
 const LANE_IDLE_MS = 15 * 60_000;
 const LANE_STALE_MS = 24 * 60 * 60_000;
@@ -1280,7 +1285,8 @@ export class Engine {
           ttlMinutes,
         })
       : null;
-    if (granted && !granted.ok) return refuse(granted.conflict.claim, granted.conflict.laneLabel);
+    if (granted && !granted.ok)
+      return "conflict" in granted ? refuse(granted.conflict.claim, granted.conflict.laneLabel) : granted;
     const claim: Claim = granted?.ok
       ? { ...granted.claim, laneId: lane.id }
       : {
