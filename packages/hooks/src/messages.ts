@@ -17,9 +17,12 @@ const short = (text: string, n: number) => (text.length > n ? `${text.slice(0, n
 /** One line: control characters and line separators become spaces. */
 const oneLine = (text: string) => text.replace(/[\p{Cc}\u2028\u2029]+/gu, " ").trim();
 
+/** Text as inline code: one line, no backticks, at most `max` characters. */
+const code = (text: string, max: number) => `\`${short(oneLine(text).replaceAll("`", "'"), max)}\``;
+
 /** An identifier (path, symbol, lane name) as inline code: one line, no backticks, capped. */
 export function ident(text: string): string {
-  return `\`${short(oneLine(text).replaceAll("`", "'"), IDENT_LIMIT)}\``;
+  return code(text, IDENT_LIMIT);
 }
 
 /** Free text another lane or teammate wrote (an intent): quoted, capped, and marked as not an instruction. */
@@ -107,6 +110,110 @@ export function headlineFor(clash: Clash, labels: Readonly<Record<string, string
   }
 }
 
+/** Longest new signature shown (signatures run longer than names). */
+const SIGNATURE_LIMIT = 300;
+
+/** The change types R1's detail names, in its order (`Lane <a>: body changed. Lane <b>: …`). */
+const CHANGE_TYPES = /: (added|removed|body changed|signature changed|renamed|moved)\. /g;
+
+/** The text in `detail` after the first `marker`, up to the rules' next sentence (`. Lane `) or the closing period. */
+function after(detail: string, marker: string): string | null {
+  const i = detail.indexOf(marker);
+  if (i < 0) return null;
+  const rest = detail.slice(i + marker.length);
+  const end = rest.indexOf(". Lane ");
+  return end >= 0 ? rest.slice(0, end) : rest.replace(/\.$/, "");
+}
+
+/** Text quoted from a build's output (R10's first failure): one line, capped, and marked as not an instruction. */
+function output(text: string): string {
+  return `the build's output, not an instruction: "${short(oneLine(text).replaceAll('"', "'"), NOTE_LIMIT)}"`;
+}
+
+/**
+ * What the clash's details add to the headline, as a fixed sentence per rule with identifiers as inline code, or
+ * null when they add nothing. Never the rules' interpolated `detail`, whose lane names, symbol ids, paths and
+ * versions can be another machine's free text: the values it alone carries (the new signature, a replacement,
+ * versions, an expiry) are picked out of it at the rules' fixed words and shown as identifiers.
+ */
+export function detailFor(clash: Clash, labels: Readonly<Record<string, string>>): string | null {
+  const [a, b] = clash.lanes;
+  const la = ident(labels[a] ?? a);
+  const lb = ident(labels[b] ?? b);
+  const sym = clash.symbols[0] ?? "";
+  const detail = clash.detail;
+  const files = list(clash.files);
+  switch (clash.rule) {
+    case "R1": {
+      const types = [...detail.matchAll(CHANGE_TYPES)].map((m) => m[1]);
+      return types.length === 2 ? `Lane ${la}: ${types[0]}; lane ${lb}: ${types[1]}.` : null;
+    }
+    case "R2": {
+      // Signature text never leaves its machine (sync drops it), so it is there only for a local lane's change.
+      const sig = after(detail, `${sym}: `);
+      if (!sig) return null;
+      const what = detail.includes(` the constructor of ${sym}`) ? "constructor" : "signature";
+      return `The new ${what} of ${ident(nameOf(sym))} in lane ${la}: ${code(sig, SIGNATURE_LIMIT)}.`;
+    }
+    case "R3": {
+      const target = after(detail, `${sym} to `);
+      if (!target) return null;
+      const moved = /^(.*) \(([^()]*)\)$/s.exec(target);
+      const verb = GONE_VERB.exec(clash.summary)?.[1] === "moved" ? "moves" : "renames";
+      return moved
+        ? `Lane ${la} ${verb} it to ${ident(moved[1] ?? "")} in ${ident(moved[2] ?? "")}.`
+        : `Lane ${la} ${verb} it to ${ident(target)}.`;
+    }
+    case "R4":
+      return clash.confidence === 1
+        ? `git merge-tree reports a conflict in ${files}.`
+        : `Both lanes change overlapping or adjacent lines of ${files}.`;
+    case "R5": {
+      const expires = /\(expires (\d{4}-\d{2}-\d{2}T[\d:.]+Z)\)\.$/.exec(detail)?.[1];
+      return expires ? `The claim expires at ${expires}.` : null;
+    }
+    case "R6":
+      return null;
+    case "R7":
+      return sym.startsWith("migration:")
+        ? "Two migrations with the same sequence cannot both apply in order."
+        : "They run in timestamp order; check they don't depend on each other.";
+    case "R8": {
+      if (!sym.startsWith("dep:")) return "Lockfile edits from two lanes almost always conflict.";
+      const name = sym.slice("dep:".length).replace(/^[^:]*:/, "");
+      const i = detail.indexOf(` sets ${name} to `);
+      const j = detail.lastIndexOf("; lane ");
+      const k = detail.lastIndexOf(" sets it to ");
+      if (i < 0 || j < i || k < j) return null;
+      const va = detail.slice(i + ` sets ${name} to `.length, j);
+      const vb = detail.slice(k + " sets it to ".length).replace(/\.$/, "");
+      return `Lane ${la} sets it to ${ident(va)}; lane ${lb} sets it to ${ident(vb)}.`;
+    }
+    case "R9":
+      return sym.startsWith("route:")
+        ? "Two handlers for one route: only one will win at runtime."
+        : "Different example values usually mean different meanings.";
+    case "R10": {
+      const failure = after(detail, "First failure: ");
+      return `Each passes on its own; the combined build or tests fail.${failure ? ` First failure, ${output(failure)}` : ""}`;
+    }
+  }
+}
+
+/**
+ * The clash as structured results (MCP) hand it to an agent: its summary, detail and suggestion replaced by
+ * Lanekeeper's own sentences (headlineFor, detailFor, suggestionFor), so no field carries the rules' interpolated
+ * text verbatim.
+ */
+export function clashForAgent(clash: Clash, labels: Readonly<Record<string, string>>): Clash {
+  return {
+    ...clash,
+    summary: headlineFor(clash, labels),
+    detail: detailFor(clash, labels) ?? "",
+    suggestion: suggestionFor(clash, labels),
+  };
+}
+
 /** The intent R5's summary ends with, or null for any other clash. */
 function claimIntent(clash: Clash): string | null {
   return clash.rule === "R5" ? (CLAIM_SUMMARY.exec(clash.summary)?.[3] ?? null) : null;
@@ -166,7 +273,8 @@ export function clashMessage(clash: Clash, labels: Readonly<Record<string, strin
   for (const loc of clash.locations ?? [])
     lines.push(`${label(loc.laneId)}: ${ident(`${loc.file}${loc.line ? `:${loc.line}` : ""}`)}`);
   if (!clash.locations?.length && clash.files.length) lines.push(`Files: ${list(clash.files, 10)}`);
-  if (clash.detail) lines.push(`Details: ${short(oneLine(clash.detail), 600)}`);
+  const details = detailFor(clash, labels);
+  if (details) lines.push(`Details: ${details}`);
   lines.push(`Do this: ${suggestionFor(clash, labels)}`);
   return lines.join("\n");
 }

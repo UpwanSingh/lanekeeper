@@ -1,5 +1,6 @@
 // Drives the Lanekeeper MCP server through the official SDK client over stdio, as Cursor or Codex would.
 import { fileURLToPath } from "node:url";
+import type { Clash } from "@lanekeeper/protocol";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { afterEach, describe, expect, it } from "vitest";
@@ -97,7 +98,15 @@ describe("lanekeeper mcp", () => {
       },
     });
     expect(text(r)).toMatch(/R2 SIGNATURE_BREAK/);
-    expect((r.structuredContent as { decision: string; introduced: unknown[] }).introduced).toHaveLength(1);
+    const structured = r.structuredContent as { decision: string; introduced: Clash[] };
+    expect(structured.introduced).toHaveLength(1);
+    // The structured clash carries the agent-facing sentences, not the rules' interpolated summary and detail
+    // (their names, paths and values can be teammates' free text).
+    const [clash] = structured.introduced as [Clash];
+    expect(text(r)).toContain(`Lanekeeper: ${clash.summary}`);
+    expect(text(r)).toContain(`Do this: ${clash.suggestion}`);
+    expect(clash.summary).toMatch(/`login`/);
+    expect(clash.detail).not.toMatch(/^Lane \S+ changes ts:/);
     const ok = await client.callTool({
       name: "lanekeeper_check_change",
       arguments: { file: `${berlin.dir}/src/notes.ts`, newContent: "export const n = 1;\n" },

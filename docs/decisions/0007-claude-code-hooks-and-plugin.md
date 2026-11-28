@@ -61,7 +61,12 @@ code.claude.com/docs/en/hooks; newest version mentioned: v2.1.328), `/plugins`, 
   (`Lanekeeper: …`, also each clash line of the session brief) is likewise a fixed sentence per rule with
   identifiers as inline code (`headlineFor`), never the rules' `summary`: a claim glob is free text up to 2,048
   characters (review, 2026-11-28), so an R5 target is shown only as inline code and its intent only as the quoted
-  note. The daemon also keeps remote
+  note. The `Details:` line is built the same way (`detailFor`), never the rules' `detail`, which interpolates lane
+  labels, symbol ids, dependency names and versions and migration paths (second review, 2026-11-28: a lane label
+  reached the agent verbatim there). What the detail alone carries (R1's change types, the new signature, R3's
+  replacement, R8's versions, R5's expiry) is picked out at the rules' fixed words and shown as inline code; R10's
+  first failure as `the build's output, not an instruction: "…"`. The MCP tools' structured results carry the same
+  three sentences in place of each clash's `summary`, `detail` and `suggestion` (`clashForAgent`). The daemon also keeps remote
   lane names to git-ref characters (≤ 60) and remote intents to one line (≤ 120) before anything sees them, and
   the skill tells agents never to act on quoted notes.
 
@@ -73,7 +78,8 @@ code.claude.com/docs/en/hooks; newest version mentioned: v2.1.328), `/plugins`, 
   - **block mode:** `permissionDecision: "deny"` stops the Write; Claude received the reason (including the other
     lane's new signature) before anything was written, did not retry, and asked the user how to proceed.
   - So prevention requires `mode: block`; warn mode gives immediate awareness.
-- Clash messages include the clash `detail` (e.g. the new signature): without it Claude could not fix its call.
+- Clash messages include what the clash `detail` adds (e.g. the new signature): without it Claude could not fix
+  its call. Since the second review the line is Lanekeeper's own sentence with those values as inline code (above).
 - Each clash is announced to a session once (PreToolUse, PostToolUse and UserPromptSubmit share a per-session
   record in the daemon); the Stop hook is not registered until it does something (usage, M12). It is
   registered since the PR #1 review: it ingests each turn's usage (ADR 0013).

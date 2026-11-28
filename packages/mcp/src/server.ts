@@ -7,13 +7,20 @@ import { callDaemon, spawnDaemonProcess } from "@lanekeeper/daemon/client";
 import {
   checkEditReply,
   claimLine,
+  clashForAgent,
   clashMessages,
   DATA_NOTICE,
   ident,
   laneLine,
   note,
 } from "@lanekeeper/hooks/messages";
-import { type AgentKind, claimTargetText, type IpcMethod, type IpcParamsOf } from "@lanekeeper/protocol";
+import {
+  type AgentKind,
+  type Clash,
+  claimTargetText,
+  type IpcMethod,
+  type IpcParamsOf,
+} from "@lanekeeper/protocol";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -45,6 +52,12 @@ const ok = (text: string, structured?: object): Result => ({
   content: [{ type: "text", text }],
   ...(structured ? { structuredContent: structured as Record<string, unknown> } : {}),
 });
+/**
+ * Clashes as structured results carry them: with Lanekeeper's own sentences in place of the rules' summary, detail
+ * and suggestion, which interpolate teammates' lane names, paths and values (the text results never show those).
+ */
+const forAgent = (clashes: readonly Clash[], labels: Readonly<Record<string, string>>) =>
+  clashes.map((c) => clashForAgent(c, labels));
 const fail = (text: string): Result => ({ content: [{ type: "text", text }], isError: true });
 const unavailable = (err: unknown) =>
   `Lanekeeper is unavailable: ${err instanceof Error ? err.message : String(err)}`;
@@ -117,7 +130,13 @@ function buildServer(opts: McpOptions): { server: McpServer; endSession(): Promi
       safe(async () => {
         await sessionId();
         const s = await call("status", { cwd: opts.cwd });
-        return ok(statusText(s), { laneId: s.laneId, lanes: s.lanes, clashes: s.clashes, claims: s.claims });
+        const labels = Object.fromEntries([...s.lanes, ...s.remoteLanes].map((l) => [l.id, l.label]));
+        return ok(statusText(s), {
+          laneId: s.laneId,
+          lanes: s.lanes,
+          clashes: forAgent(s.clashes, labels),
+          claims: s.claims,
+        });
       }),
   );
 
@@ -149,8 +168,8 @@ function buildServer(opts: McpOptions): { server: McpServer; endSession(): Promi
           );
           const structured = {
             decision: r.decision.kind,
-            introduced: r.introduced,
-            clashes: r.clashes,
+            introduced: forAgent(r.introduced, r.labels),
+            clashes: forAgent(r.clashes, r.labels),
             policy: r.policy,
           };
           // The same text the Claude Code hook shows, so a policy deny or warning reaches MCP agents too.
@@ -163,8 +182,9 @@ function buildServer(opts: McpOptions): { server: McpServer; endSession(): Promi
           { cwd: dirname(path), file: path, ...(symbol ? { symbol } : {}) },
           dirname(path),
         );
+        const touching = { ...t, clashes: forAgent(t.clashes, t.labels) };
         if (t.lanes.length === 0 && t.clashes.length === 0)
-          return ok(`No other lane is changing ${file}${symbol ? ` (${symbol})` : ""}.`, t);
+          return ok(`No other lane is changing ${file}${symbol ? ` (${symbol})` : ""}.`, touching);
         const lines = t.lanes.map((l) => {
           const what = l.symbols.length
             ? l.symbols.map((s) => `${ident(s.symbolId)} (${s.changeType.replace("_", " ")})`).join(", ")
@@ -177,7 +197,7 @@ function buildServer(opts: McpOptions): { server: McpServer; endSession(): Promi
             ...lines,
             ...(t.clashes.length ? ["", clashMessages(t.clashes, t.labels)] : []),
           ].join("\n"),
-          t,
+          touching,
         );
       }),
   );
@@ -287,9 +307,7 @@ function buildServer(opts: McpOptions): { server: McpServer; endSession(): Promi
         });
         return ok(
           r.clashes.length ? clashMessages(r.clashes, r.labels) : "No open clashes involving this lane.",
-          {
-            clashes: r.clashes,
-          },
+          { clashes: forAgent(r.clashes, r.labels) },
         );
       }),
   );
