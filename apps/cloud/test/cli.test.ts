@@ -88,7 +88,7 @@ describe("lk login and lk sync", () => {
     );
     expect(readFileSync(join(repo.dir, ".lanekeeper/sync.key"), "utf8")).toMatch(/^[0-9a-f]{64}\n$/);
     expect(readFileSync(join(repo.dir, ".lanekeeper/config.yml"), "utf8")).toMatch(
-      /sync:\n {2}hashedSymbols: true\n {2}enabled: true/,
+      /sync:\n {2}enabled: true\n {2}hashedSymbols: true/,
     );
     expect(lk(repo.dir, "sync", "key")).toBe(
       "This repository already has a sync key (.lanekeeper/sync.key).\n",

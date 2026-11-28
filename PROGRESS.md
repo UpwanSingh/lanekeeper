@@ -33,6 +33,22 @@ script; the audit script fails on a missing hash, a thin or duplicate descriptio
 doesn't match the sitemap, or JSON-LD that doesn't parse. No CSS or layout change, so the DESIGN.md §11 review from
 M9 stands; the audit ran with screenshots at all four widths and they were looked at again (home, docs on a phone).
 
+## PR #1 review fixes (2026-11-28)
+
+A multi-reviewer code review of PR #1 (11 lenses plus a cross-model peer) left 25 actionable findings; all were
+fixed with regression tests, in small commits. Security: dev sign-in now also requires a loopback client address
+(the self-host e2e signs in from inside the container), and the Slack OAuth state is bound to the installing
+browser. Correctness: Paddle retries apply after a failed billing write; the Action's `ci` token can read the repo
+list and org policy it needs; MCP `check_change` reports policy denies and warnings (shared reply builder with the
+hook); Cursor warn-mode clashes are no longer marked heard before the edit; `lk mcp --agent codex` registers the
+agent; the Stop hook is registered; the room probe returns 403/404 before 400; ignored paths never become R4;
+projections subtract references lane-wide; recursive glob claims overlap; refused or failed hellos reconnect;
+`lk sync` edits config.yml through the YAML parser; switching org shows loading, not stale data. Also: query/form
+errors in the API's shape, batched room audits, a bounded parse cache, single-read index rebuilds, blob-id keys for
+projected parses, and logged catches. Not done: building the new base context outside the engine's serial queue
+(the second half of the index-rebuild finding); it changes ordering and wants its own measurement. `pnpm check`,
+`pnpm bench` (numbers unchanged) and `node scripts/selfhost-e2e.ts` pass.
+
 ## Environment (build machine)
 
 - macOS 26.7 arm64, Node 26.12.1, pnpm 12.23 (installed globally via npm; no corepack in Node 26), git 2.56.
