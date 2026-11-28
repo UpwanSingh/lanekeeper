@@ -36,6 +36,8 @@ export class RepoRoom extends DurableObject<AppEnv> {
   override async fetch(request: Request): Promise<Response> {
     const attachment = this.core.accept(request.headers);
     if (!attachment) return new Response("expected an authenticated WebSocket upgrade", { status: 400 });
+    const refusal = this.core.refusal(attachment);
+    if (refusal) return Response.json({ error: { code: "rate_limited", message: refusal } }, { status: 429 });
     const { 0: client, 1: server } = new WebSocketPair();
     this.ctx.acceptWebSocket(server, [attachment.userId]);
     server.serializeAttachment(attachment);
