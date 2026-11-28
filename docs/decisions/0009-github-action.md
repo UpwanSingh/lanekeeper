@@ -55,13 +55,18 @@ issue comments, check runs, pagination, rate limits; "checking out pull requests
   runs in its own process group, so `command-timeout-minutes` kills everything it started.
 - Their environment is an **allowlist** (analyze.ts `commandEnv`, security review 2026-11-28; it used to be a
   denylist that passed `GITHUB_ENV`, `GITHUB_PATH`, `GITHUB_OUTPUT`, `GITHUB_WORKSPACE` and most `ACTIONS_*`):
-  `PATH`, `HOME`, `CI`, locale, temp dirs, `RUNNER_OS`/`RUNNER_TEMP`, read-only metadata (`GITHUB_REPOSITORY`,
-  base/head ref names) and toolchain locations (`NODE_*`, `npm_config_*`, `PNPM_*`, `JAVA_HOME*`, Go, Rust,
-  Python, .NET), minus any name that looks like a credential (`TOKEN`, `SECRET`, `PASSWORD`, `AUTH`, `*_KEY`, …).
-  So the job's tokens aren't in their environment, and they can't write the workflow-command files that set
-  later steps' environment, `PATH` or outputs.
+  `PATH`, `HOME`, `CI`, locale, `RUNNER_OS`, read-only metadata (`GITHUB_REPOSITORY`, base/head ref names) and
+  toolchain locations (`NODE_*`, `npm_config_*`, `PNPM_*`, `JAVA_HOME*`, Go, Rust, Python, .NET), minus any name
+  that looks like a credential (`TOKEN`, `SECRET`, `PASSWORD`, `AUTH`, `*_KEY`, …). `RUNNER_TEMP` is not passed
+  (review, 2026-11-28: hosted runners keep `GITHUB_ENV` and the other workflow-command files under
+  `$RUNNER_TEMP/_runner_file_commands/`): `TMPDIR`/`TEMP`/`TMP` point at the commands' own temp dir next to the
+  throwaway clone, removed with it. So the job's tokens aren't in their environment, and they aren't told where
+  the workflow-command files that set later steps' environment, `PATH` or outputs are. They are not prevented
+  from writing them: the files belong to the job's OS user, and their location on a hosted runner is
+  predictable (the clone itself lives under `RUNNER_TEMP`).
 - **What this does not give** (stated in the docs, not hidden): it is not a sandbox. The commands run as the
-  job's OS user, so another same-repository pull request's build can still read what that user can — the
+  job's OS user, so another same-repository pull request's build can still write what that user can (including
+  the workflow-command files, if it looks for them) and read what that user can — the
   workspace (including `.git/config`, which holds the checkout token unless `persist-credentials: false`; the
   clone's `objects/info/alternates` names its path) and `/proc/<pid>/environ` of the Action's own process, which
   holds `INPUT_TOKEN`, `INPUT_CLOUD-TOKEN` and the runner's tokens. That code was pushed by someone with write

@@ -1,7 +1,15 @@
 // The Action end to end on a GitHub-like fixture: real git (bare origin, refs/pull/N/head, shallow checkout),
 // the real REST client against a local fake API, real build/test commands for the combined check.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -274,12 +282,14 @@ describe("Lanekeeper GitHub Action", () => {
   it("never gives build commands the job's tokens, workspace or workflow-command files", async () => {
     const { gh, root } = await setup();
     const dump = join(root, "command-env.json");
+    // Written with forward slashes, which Node takes on Windows too; the build also uses its temp dir.
+    const script = `const fs = require('fs'), os = require('os'), path = require('path'); fs.writeFileSync(path.join(os.tmpdir(), 'probe'), ''); fs.writeFileSync('${dump.replaceAll("\\", "/")}', JSON.stringify({ env: process.env, cwd: process.cwd(), tmp: fs.realpathSync(os.tmpdir()) }))`;
     const r = await action(
       gh,
       root,
       prEvent(gh, 4),
       {
-        "test-command": `node -e "require('fs').writeFileSync(process.env.RUNNER_TEMP + '/command-env.json', JSON.stringify({ env: process.env, cwd: process.cwd() }))" && node check.js`,
+        "test-command": `node -e "${script}" && node check.js`,
         "cloud-token": "lk_ci_secret",
       },
       {
@@ -300,7 +310,11 @@ describe("Lanekeeper GitHub Action", () => {
     // The combined check still runs and finds the pair.
     expect(gh.comments.get(4)![0]!.body).toContain("R10 COMBINED_FAILURE");
     expect(r.code).toBe(1);
-    const seen = JSON.parse(readFileSync(dump, "utf8")) as { env: Record<string, string>; cwd: string };
+    const seen = JSON.parse(readFileSync(dump, "utf8")) as {
+      env: Record<string, string>;
+      cwd: string;
+      tmp: string;
+    };
     const names = Object.keys(seen.env);
     for (const name of [
       "GITHUB_ENV",
@@ -312,12 +326,20 @@ describe("Lanekeeper GitHub Action", () => {
       "GITHUB_EVENT_PATH",
       "GITHUB_TOKEN",
       "NODE_AUTH_TOKEN",
+      // Hosted runners keep GITHUB_ENV and the other workflow-command files under RUNNER_TEMP.
+      "RUNNER_TEMP",
     ])
       expect(names).not.toContain(name);
     expect(names.filter((n) => n.startsWith("ACTIONS_") || n.startsWith("INPUT_"))).toEqual([]);
     expect(JSON.stringify(seen.env)).not.toMatch(/secret|test-token/);
-    expect(seen.env).toMatchObject({ CI: "true", GITHUB_REPOSITORY: "acme/app", RUNNER_TEMP: root });
+    expect(seen.env).toMatchObject({ CI: "true", GITHUB_REPOSITORY: "acme/app" });
     expect(seen.env.PATH).toBeTruthy();
+    // Their temp dir is their own, next to the throwaway clone, and is removed with it.
+    expect(seen.env.TMPDIR).toBe(seen.env.TEMP);
+    expect(seen.env.TMPDIR).toBe(seen.env.TMP);
+    expect(dirname(seen.tmp)).toBe(dirname(seen.cwd));
+    expect(Object.values(seen.env)).not.toContain(root);
+    expect(existsSync(seen.tmp)).toBe(false);
     expect(relative(gh.workspace, seen.cwd).startsWith("..")).toBe(true);
   });
 
@@ -395,7 +417,6 @@ describe("commandEnv", () => {
       LC_ALL: "C",
       TMPDIR: "/tmp",
       RUNNER_OS: "Linux",
-      RUNNER_TEMP: "/home/runner/work/_temp",
       NODE_OPTIONS: "--max-old-space-size=4096",
       PNPM_HOME: "/home/runner/setup-pnpm",
       JAVA_HOME_17_X64: "/opt/java",

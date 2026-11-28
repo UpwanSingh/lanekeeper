@@ -2,7 +2,7 @@
 // the heads, clash rules pairwise, git merge-tree for real conflicts, and for the riskiest pairs a combined
 // build/test run that reports R10 only when the pair fails together but each passes alone.
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import {
@@ -245,7 +245,6 @@ const COMMAND_ENV = new Set([
   "GITHUB_HEAD_REF",
   "RUNNER_OS",
   "RUNNER_ARCH",
-  "RUNNER_TEMP",
   "RUNNER_TOOL_CACHE",
   "ImageOS",
   "ImageVersion",
@@ -291,9 +290,10 @@ const SECRET_NAME = /TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH|PRIVATE|_KEY$|
 
 /**
  * Environment for build/test commands (and git in their checkout): an allowlist, so the Action's inputs and
- * token, the runner's internal tokens (ACTIONS_*), the workspace path and the workflow-command files
- * (GITHUB_ENV, GITHUB_PATH, GITHUB_OUTPUT, GITHUB_STATE, GITHUB_STEP_SUMMARY) never reach code from another pull
- * request. That code still runs as the job's OS user (ADR 0009).
+ * token, the runner's internal tokens (ACTIONS_*), the workspace path and the paths of the workflow-command files
+ * (GITHUB_ENV, GITHUB_PATH, GITHUB_OUTPUT, GITHUB_STATE, GITHUB_STEP_SUMMARY, and RUNNER_TEMP, under which hosted
+ * runners keep them) never reach code from another pull request. Builds get their own temp dir instead (runAt).
+ * That code still runs as the job's OS user, so it can write any file that user can if it finds it (ADR 0009).
  */
 export function commandEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = {};
@@ -341,10 +341,14 @@ function buildGit(
  * a sandbox: they run as the job's OS user, which can read the workspace and its parent process (ADR 0009).
  */
 async function runAt(o: AnalyzeOptions, commit: string, commands: readonly string[]): Promise<CommandResult> {
-  const env = commandEnv(o.env ?? process.env);
-  const temp = env.RUNNER_TEMP ?? tmpdir();
+  const temp = (o.env ?? process.env).RUNNER_TEMP ?? tmpdir();
   const inWorkspace = !relative(resolve(o.repoDir), resolve(temp)).startsWith("..");
-  const dir = mkdtempSync(join(inWorkspace ? tmpdir() : temp, "lanekeeper-"));
+  const base = mkdtempSync(join(inWorkspace ? tmpdir() : temp, "lanekeeper-"));
+  const dir = join(base, "checkout");
+  // The commands' own temp dir next to the clone, so they never learn RUNNER_TEMP (see commandEnv).
+  const scratch = join(base, "tmp");
+  mkdirSync(scratch);
+  const env = { ...commandEnv(o.env ?? process.env), TMPDIR: scratch, TEMP: scratch, TMP: scratch };
   try {
     const gitTimeout = Math.max(o.timeoutMs, 60_000);
     await buildGit(
@@ -360,7 +364,7 @@ async function runAt(o: AnalyzeOptions, commit: string, commands: readonly strin
     }
     return { ok: true };
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(base, { recursive: true, force: true });
   }
 }
 
