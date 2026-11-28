@@ -23,6 +23,10 @@ showed that one member of an org (any GitHub account can start a trial org) coul
 - Each due socket cost 4 D1 queries per message, failures kept the socket, and sockets were unbounded (AV-9). The
   rate limit counted messages, not bytes (AV-10). A failed send was logged and the client silently missed a
   version (AV-12). Turning on enforced SSO did not close room sockets opened before (AUTHZ-7).
+- A review of those fixes found: the caps were room-wide only, and lanes aged by the client's `lastActivityAt`, so
+  one member's four hellos with lanes dated 2099 filled the room for good (a removed member's lanes were never
+  dropped); a change set over the per-lane cap was refused, leaving the lane's stale one in the room; the self-host
+  closed sockets during ordinary reconnect bursts; a user's old machines with lanes blocked new ones for 14 days.
 
 Platform facts relied on (developers.cloudflare.com/durable-objects/platform/limits/, retrieved 2026-11-28):
 received WebSocket messages up to 32 MiB (the page lists no limit for sent ones); 30 s default CPU per request for
@@ -49,13 +53,24 @@ segments (`GlobSchema`); a claim target is one plain line of at most 2,048 chara
 64 segments. Synced hunks are collapsed, not refused: past 1,000 per file and 20,000 per change set, touching
 hunks merge first (no line lost), then the closest neighbours, so R4 may over-report for such an edit but never
 miss one. Existing caps stay: 20,000 files, 20,000 symbol changes, 50,000 references, 1.5 MB per message.
+The per-lane change set cap (`MAX_CHANGE_SET_BYTES`, 1,000,000 serialized characters) and `shrinkChangeSet` live
+here too, so the daemon can trim before sending.
 
-**Room limits** (`packages/room`): 200 machines, 10 machines per user (a new one replaces that user's least
-recently seen machine without lanes; never another user's), 50 lanes per machine, 200 lanes, 20 claims per lane,
-100 claims, 1,000,000 bytes per change set, 10,000,000 bytes of lanes, change sets and claims; over a cap the
-message is refused with `bad_message` and a sentence naming the cap. Clashes: at most 20 per rule per lane pair, 20
-uses or files listed in one, 500 per room (most severe kept). Lanes quiet for 14 days leave the room; machines
-without lanes unseen for 14 days are forgotten (also in storage). A change recomputes only what it can affect:
+**Room limits** (`packages/room`): 200 machines, 10 machines per user, 50 lanes per machine, 200 lanes, 20 claims
+per lane, 100 claims, 10,000,000 bytes of lanes, change sets and claims. Each member's machines together hold at
+most a quarter of the room: 50 lanes, 25 claims, 2,500,000 bytes, so one member can't fill a room on their own.
+Over a cap the message is refused with `bad_message` and a sentence naming the cap. A new
+machine past the user's 10 replaces that user's least recently seen machine without lanes, or else their least
+recently seen machine with lanes unseen for an hour (an old devcontainer; its lanes and claims leave with it);
+never another user's machine with lanes. A change set over the per-lane cap is not refused: the room stores and
+broadcasts `shrinkChangeSet`'s copy (every file with its hunks, collapsed to 100, 10, then 1 per file if needed,
+then the files that fit; then special changes and uses as far as they fit; symbol changes all or none, since a
+partial list could read as a removal) and replies with a `warning` (`change_set_trimmed`, naming what was left
+out) before the ack. Refusing kept the lane's previous change set, so teammates silently missed the new edits'
+clashes. Clashes: at most 20 per rule per lane pair, 20 uses or files listed in one, 500 per room (most severe
+kept). A lane's `lastActivityAt` is the client's only if it is not later than the room's receive time (otherwise
+the receive time), so a client can't postpone ageing or forgetting by dating lanes in the future. Lanes quiet for
+14 days leave the room; machines without lanes unseen for 14 days are forgotten (also in storage). A change recomputes only what it can affect:
 pairs with the changed lanes, new or removed claims, and every claim of a lane that left, was relabeled or changed
 key. A property test checks after every step of random sessions that a full recompute would change nothing.
 
@@ -70,7 +85,9 @@ key. A property test checks after every step of random sessions that a full reco
   with 4001, owners exempt, as `requireSsoIfEnforced` rules on the API. At most 20 due sockets are re-checked per
   message or alarm (oldest first); the rest keep receiving until their turn, which comes with the next messages.
   A re-check that can't reach the database keeps the socket once (availability), and closes it after three in a
-  row (1011), since a reconnect goes through the API's full check.
+  row (1011), since a reconnect goes through the API's full check. The same query reads membership as the outer
+  row: a user no longer in the org has every machine dropped from the room (lanes and claims with them, stored and
+  broadcast) and their other sockets closed; a revoked token or ended session drops only that socket's machine.
 - Sends: a send that throws, or a message over 30 MB, closes that socket (1011) so it reconnects and resyncs; the
   others still get the message.
 - Clash history and audit: clash changes go to a `clash_log` table in the room's own storage in the same
@@ -79,8 +96,12 @@ key. A property test checks after every step of random sessions that a full reco
   safe to repeat), then the audit events. A clash that opened and resolved between flushes leaves no record; one
   that resolved and reopened is not audited again. At most 5 Slack alerts per message or alarm.
 
-**Self-host** (`apps/server/src/room.ts`): a socket may have 32 messages or 12 MB waiting for its room; while any
-wait the socket is paused (TCP backpressure), and past either bound it is closed with 1008. A file-backed room with
+**Self-host** (`apps/server/src/room.ts`): a socket may have 12 MB of messages waiting for its room; past that it
+is closed with 1008. Past 256 waiting messages (above the room's burst of 200) each further message is answered
+with `rate_limited` and its id, unapplied, as the Workers room answers a client past its rate limit, and the socket
+stays open. While any message waits the socket is paused, which stops `ws` reading from TCP but not delivering
+frames it has already read, so it bounds nothing by itself (a reconnect burst of 33 small messages used to close
+the socket under the old 32-message bound). Messages left for a socket that closed are skipped. A file-backed room with
 no sockets and no work for 10 minutes is closed with its SQLite handle and reopened from its file on the next
 request, which first runs the alarm to catch up.
 
@@ -109,8 +130,14 @@ Apple M-series, Node 24, the real `Room` and `ClientMessageSchema` (scripts in t
   110 ms per message here, slower on Workers). Plan the team-sync launch on Workers Paid, or measure in workerd
   first. The account-wide D1 and DO write quotas of the free plan can still be used up by ordinary-looking traffic
   at the rate limits (a few rows per message); only a paid plan or per-org quotas remove that.
-- A member can still slow their own team's room within the caps; an owner removing them stops new messages, and
-  their lanes leave after 14 days. A "reset room" action for owners needs an API route (not built here).
+- A member can still slow their own team's room within the caps, and four members together can fill its 200 lanes.
+  Removing a member drops their lanes and claims at the next re-check of one of their sockets (within a minute
+  while one is open); with none open, the lanes leave after 14 quiet days. A "reset room" action for owners needs
+  an API route (not built here).
+- A legitimate member with more than 50 lanes, 25 claims or 2.5 MB across their machines is refused past it (the
+  hello of an extra machine, or the extra lane). A trimmed change set finds fewer clashes (symbol-level rules lose
+  the dropped detail; R4 may over-report on collapsed hunks); the sender's daemon gets the warning, but daemons
+  before this change log it as a message they can't parse.
 - Re-checks beyond 20 per message lag: a revoked socket in a room with many due sockets may receive a few more
   deltas before its turn. Up to two failed re-checks in a row keep a socket (fail open), the third closes it.
 - Clash history and the audit log are coalesced per minute: a clash that flaps inside a minute is not recorded,

@@ -93,12 +93,30 @@ machines after 14 quiet days, and recomputes only what a change touches (a prope
 would change nothing). The room core re-checks access in one query that includes enforced SSO, at most 20 sockets
 per message, closing after three failed checks; limits each user's messages and bytes across machines; caps
 connections; sends the room state once per socket; closes a socket a send fails on; batches clash history and
-audit writes once a minute. The self-host bounds each socket's queue with backpressure and closes idle rooms.
+audit writes once a minute. The self-host bounds each socket's queue and closes idle rooms.
 Measured: the auditor's 24,000-hunk case 3,043 ms → 4 ms, a typical room's update 0.26 ms, hostile rooms at the
 caps 31–107 ms, the 45-character glob 440 ms → < 1 ms. Also: remote URLs normalize without a quadratic regex, and
 `sync.shareIntents` is described as the per-developer opt-in it now is. `pnpm check` (698 unit + 8 e2e) and
 `pnpm bench` (numbers unchanged) pass. Not measured in workerd: the DO memory and CPU limits, the WebSocket send
 limit and D1 subrequest accounting (see ADR 0025, Consequences).
+
+## Review fixes: team room (2026-11-28)
+
+ADR 0025 updated. One member could lock a team's room: caps were room-wide and lanes aged by the client's
+`lastActivityAt`, so four hellos with lanes dated 2099 filled it for good. Now each member's machines hold at most
+50 lanes, 25 claims and 2.5 MB (a quarter of the room), a lane is never dated later than the room received it, and
+the access re-check (membership now the outer row of the same query) drops a removed member's machines, lanes and
+claims and closes their other sockets; a revoked token drops only its machine. The review's `roomfill.ts` no
+longer reproduces (one machine's 50 lanes taken, three refused, the teammate accepted, all gone 30 days later). A
+change set over the 1,000,000-byte per-lane cap is no longer refused (which kept the stale one): the room stores
+and broadcasts a trimmed copy (`shrinkChangeSet` in `@lanekeeper/protocol`, with the cap: files and hunks kept,
+collapsed if needed, symbol detail dropped first) and warns the sender (`warning`, `change_set_trimmed`). A user at
+10 machines can replace their own machine with lanes unseen for an hour. The self-host closes a socket only past
+12 MB waiting and answers `rate_limited` past 256 waiting messages (`selfhost-burst.ts`: 40 pings, 40 pongs, no
+close); its daily job runs at most 200 batches per run. Each fix has a regression test that fails without it.
+`pnpm check` (766 unit, 1 skipped as before, + 8 e2e) and `pnpm bench` (same three known differences) pass. Not
+done here (daemon's area): the daemon doesn't yet handle the `warning` message (it logs it as unparseable) or
+pre-shrink with `shrinkChangeSet`.
 
 ## Environment (build machine)
 
@@ -143,7 +161,8 @@ limit and D1 subrequest accounting (see ADR 0025, Consequences).
 - Team sync's plan (ADR 0025): a hostile member can still make each room message cost ~100 ms within the caps,
   over the free plan's 10 ms CPU, and ordinary traffic at the rate limits can use up the free plan's account-wide
   D1/DO daily write quotas. Launch team sync on Workers Paid, or measure in workerd and add per-org quotas first.
-  An owner "reset room" action needs an API route.
+  An owner "reset room" action needs an API route. The per-member shares (50 lanes, 25 claims, 2.5 MB) are a
+  choice: four members at their share still fill a room's 200 lanes.
 
 ## Unverified in this environment
 
