@@ -435,4 +435,46 @@ describe("dashboard", () => {
     expect(report.body).not.toContain("from=email");
     await quiet.close();
   });
+
+  it("approves a device code from a link only after the user confirms they started lk login", async () => {
+    // Anyone can start a device sign-in and send the link; the signed-in victim must not approve it on one click.
+    const res = await fetch(`${cloud.url}/v1/auth/device/start`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ clientName: "lanekeeper test" }),
+    });
+    const start = (await res.json()) as {
+      device_code: string;
+      user_code: string;
+      verification_uri_complete: string;
+    };
+    await page.goto(start.verification_uri_complete);
+    await page.getByRole("heading", { name: "Confirm a device" }).waitFor();
+    const code = page.getByLabel("Code from your terminal");
+    expect(await code.inputValue()).toBe(start.user_code);
+    await page
+      .getByRole("note")
+      .getByText(/Only approve if you just ran/)
+      .waitFor();
+    const approve = page.getByRole("button", { name: "Approve device" });
+    expect(await approve.isDisabled()).toBe(true);
+    await audit("device");
+    // Enter in the code field doesn't submit either.
+    await code.press("Enter");
+    await page.waitForTimeout(300);
+    expect(await page.getByRole("heading", { name: "Device signed in" }).count()).toBe(0);
+
+    await page.getByLabel("I just ran lk login myself and this code matches my terminal").check();
+    expect(await approve.isEnabled()).toBe(true);
+    await approve.click();
+    await page.getByRole("heading", { name: "Device signed in" }).waitFor();
+    const poll = await fetch(`${cloud.url}/v1/auth/device/poll`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ deviceCode: start.device_code }),
+    });
+    expect(poll.status).toBe(200);
+    expect(((await poll.json()) as { token?: string }).token).toBeTruthy();
+    expect(violations).toEqual([]);
+  });
 });
