@@ -71,7 +71,9 @@ const ld = jsonLd.map((o) => JSON.stringify(o).replaceAll("<", "\\u003c"));
       // Light by default (DESIGN.md §3); the toggle's choice is remembered. Runs before paint: no flash.
       try {
         if (localStorage.getItem("theme") === "dark") document.documentElement.dataset.theme = "dark";
-      } catch (_) {}
+      } catch (e) {
+        console.warn("theme: could not read the saved choice", e);
+      }
     </script>
   </head>
   <body>

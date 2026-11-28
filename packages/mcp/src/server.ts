@@ -80,6 +80,7 @@ function buildServer(opts: McpOptions): { server: McpServer; endSession(): Promi
     return session;
   };
   const endSession = async () => {
+    // A session that failed to start was already reported to the tool call that tried; there is nothing to end.
     const id = await session?.catch(() => undefined);
     if (!id) return;
     await call("sessionEnd", { cwd: opts.cwd, sessionId: id }).catch((err: unknown) =>

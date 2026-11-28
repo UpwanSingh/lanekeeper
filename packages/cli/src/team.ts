@@ -1,13 +1,14 @@
 // `lk login`, `lk logout`, `lk whoami`, `lk sync on|off|status`: signing in to the team service (device flow) and
 // linking this repository so the daemon syncs lanes with teammates' machines.
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { repoLocation } from "@lanekeeper/analysis";
 import {
   apiUrl,
   callDaemon,
+  DaemonUnavailable,
   readCredentials,
   readLink,
   removeLink,
@@ -20,6 +21,7 @@ import {
 import { z } from "zod";
 import { type CommandDef, type Ctx, EXIT, JSON_OPTION } from "./commands.ts";
 import { c, print, printJson } from "./output.ts";
+import { enableInConfig, hashedInConfig } from "./sync-config.ts";
 
 const SERVER_OPTION: CommandDef["options"] extends (infer O)[] | undefined ? O : never = {
   name: "server",
@@ -174,7 +176,13 @@ export const teamCommands = (VERSION: string): CommandDef[] => [
       const { root, commonDir } = await repoLocation(ctx.cwd);
       // The daemon reads these settings when it starts, so a running one is stopped; the next command starts a
       // fresh one (stopDaemon waits for the old one to let go, or the new one would exit during start-up).
-      const restart = () => stopDaemon(ctx.cwd).catch(() => undefined);
+      // A daemon that can't be stopped keeps its old settings: still fail open, but say so.
+      const restart = () =>
+        stopDaemon(ctx.cwd).catch((err: unknown) => {
+          process.stderr.write(
+            `lanekeeper: could not restart the daemon (${err instanceof Error ? err.message : String(err)}); the new setting applies once it restarts. Run lk daemon stop.\n`,
+          );
+        });
       if (action === "on") {
         const org = ctx.values.org;
         if (typeof org !== "string") {
@@ -237,7 +245,13 @@ export const teamCommands = (VERSION: string): CommandDef[] => [
       }
       if (action === "status") {
         const link = readLink(commonDir);
-        const status = await callDaemon(ctx.cwd, "syncStatus", {}, { timeoutMs: 10_000 }).catch(() => null);
+        // Only "no daemon" means not running; any other failure is reported as itself.
+        const status = await callDaemon(ctx.cwd, "syncStatus", {}, { timeoutMs: 10_000 }).catch(
+          (err: unknown) => {
+            if (err instanceof DaemonUnavailable) return null;
+            throw err;
+          },
+        );
         if (ctx.json) printJson({ link, status });
         else if (status)
           print(
@@ -256,35 +270,3 @@ export const teamCommands = (VERSION: string): CommandDef[] => [
     },
   },
 ];
-
-/** Turns `sync.hashedSymbols` on in .lanekeeper/config.yml; says what it did. */
-function hashedInConfig(root: string): string {
-  const file = join(root, ".lanekeeper", "config.yml");
-  const byHand = "Set sync.hashedSymbols: true in .lanekeeper/config.yml and commit it with the key.";
-  if (!existsSync(file)) return `${byHand} (Run lk init first.)`;
-  const text = readFileSync(file, "utf8");
-  if (/^\s+hashedSymbols:\s*true\s*(#.*)?$/m.test(text)) return "";
-  let next: string;
-  if (/^\s+hashedSymbols:/m.test(text))
-    next = text.replace(/^(\s+)hashedSymbols:.*$/m, "$1hashedSymbols: true");
-  else if (/^sync:\s*(#.*)?$/m.test(text))
-    next = text.replace(/^sync:.*$/m, (line) => `${line}\n  hashedSymbols: true`);
-  // A `sync:` written another way (`sync: {enabled: true}`) is left to the user rather than risk breaking it.
-  else if (/^sync:/m.test(text)) return byHand;
-  else next = `${text.endsWith("\n") ? text : `${text}\n`}sync:\n  hashedSymbols: true\n`;
-  writeFileSync(file, next);
-  return "Turned on sync.hashedSymbols in .lanekeeper/config.yml: commit it with the key.";
-}
-
-/** Turns `sync.enabled` on in .lanekeeper/config.yml when the file doesn't decide yet; says what it did. */
-function enableInConfig(root: string): string {
-  const file = join(root, ".lanekeeper", "config.yml");
-  if (!existsSync(file)) return "Set sync.enabled: true in .lanekeeper/config.yml (run lk init first).";
-  const text = readFileSync(file, "utf8");
-  if (/^sync:/m.test(text))
-    return /^\s+enabled:\s*true/m.test(text)
-      ? ""
-      : "Set sync.enabled: true in .lanekeeper/config.yml to start syncing.";
-  writeFileSync(file, `${text.endsWith("\n") ? text : `${text}\n`}sync:\n  enabled: true\n`);
-  return "Turned on sync.enabled in .lanekeeper/config.yml: commit it so teammates sync too.";
-}

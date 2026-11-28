@@ -38,7 +38,9 @@ const links = [
       else delete document.documentElement.dataset.theme;
       try {
         localStorage.setItem("theme", dark ? "dark" : "light");
-      } catch (_) {}
+      } catch (e) {
+        console.warn("theme: could not save the choice", e);
+      }
       label();
     });
   }
