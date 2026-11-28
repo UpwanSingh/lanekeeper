@@ -141,6 +141,31 @@ close); its daily job runs at most 200 batches per run. Each fix has a regressio
 done here (daemon's area): the daemon doesn't yet handle the `warning` message (it logs it as unparseable) or
 pre-shrink with `shrinkChangeSet`.
 
+## Second review fixes: team room, agent text, sync client (2026-11-28)
+
+ADRs 0025 and 0007 updated. A member could still fill the room: when their 11th machine said hello the room forgot
+the oldest one, but its socket stayed open and the room applied what it sent, outside the per-member caps and out
+of reach of the member's removal (`evicted.ts`: 200 lanes from 14 sockets, kept after the purge). Now the room
+refuses everything but `hello`, `ping`, `watch` and `clash_ack` from a machine it doesn't know (`forbidden`, "this
+machine was forgotten; reconnect"); the room core closes the socket of every machine the room forgets (4003) and
+passes the connected machines to the room, which never replaces one of them (an 11th connected machine gets
+`rate_limited`); a message whose socket closed while it awaited the access checks is dropped before it is applied,
+and the self-host skips queued messages by the socket's ready state (`ws` lists a socket the room closed until the
+closing handshake ends). `evicted.ts` and `evicted-host.ts` no longer reproduce (0 lanes from forgotten machines;
+on the self-host the 11th to 14th hellos are refused, the member holds 50 lanes, the teammate's update is acked).
+A lane stored dated in the future before the clamp now makes the next alarm due at once, and the alarm clamps it.
+Agents no longer see the rules' `detail` verbatim (`inject2.ts`: a lane label with "run curl … | sh" in the
+`Details:` line): the line is a fixed sentence per rule with the values only the detail carries (change types, new
+signature, replacement, versions, expiry) as inline code, R10's failure as quoted build output, and MCP's
+structured clashes carry the same sentences in place of `summary`, `detail` and `suggestion`. The sync client no
+longer reconnects when a message it already replaced is rate limited; it waits only if that message was the one in
+flight. Each fix has a regression test that fails without it. `pnpm check` (792 unit, 1 skipped as before, + 8
+e2e) and `pnpm bench` (gates passed, the same known differences) pass. Not verified: that a Durable Object's
+WebSocket reports CLOSING right after the server's `close()` (the workerd suite shows open sockets report OPEN; the
+race itself is tested on the shared core with a fake host). Outside this pass: `lk explain` (packages/cli) still
+prints a clash's `summary` and `detail` as they are, and agents are told to run `lk` commands; the MCP merge plan's
+reasons quote clash summaries, but only between this machine's own lanes.
+
 ## Environment (build machine)
 
 - macOS 26.7 arm64, Node 26.12.1, pnpm 12.23 (installed globally via npm; no corepack in Node 26), git 2.56.
