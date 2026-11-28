@@ -39,9 +39,11 @@ export interface DetectOptions {
   previous?: readonly Clash[];
   /**
    * Compare only what involves these lanes (the team room recomputes after a change): lane pairs with one of
-   * `lanes`, and claims held by `lanes` or `claimLanes` (or touching an edit in `lanes`).
+   * `lanes`, claims against the edits of `lanes`, and the claims held by `claimLanes` against every lane (an R5
+   * clash depends on the claim and the other lane's edits, not on the claiming lane's own edits), and the claims
+   * with an id in `claims` against every lane.
    */
-  only?: { lanes: ReadonlySet<string>; claimLanes?: ReadonlySet<string> };
+  only?: { lanes: ReadonlySet<string>; claimLanes?: ReadonlySet<string>; claims?: ReadonlySet<string> };
   /** Most clashes each rule reports for one lane pair (the room bounds its state; unbounded by default). */
   maxPerPair?: number;
   /** Most uses, files and locations a clash lists (the room bounds message sizes; unbounded by default). */
@@ -130,8 +132,8 @@ export function detectClashes(
   }
   const inScope = (claim: Claim, set: LaneChangeSet) =>
     !opts.only ||
-    opts.only.lanes.has(claim.laneId) ||
     opts.only.lanes.has(set.laneId) ||
+    (opts.only.claims?.has(claim.id) ?? false) ||
     (opts.only.claimLanes?.has(claim.laneId) ?? false);
   drafts.push(...claimConflicts(sets, claims, now, ctx, inScope));
   return finalize(drafts, config, now, opts.previous ?? []);

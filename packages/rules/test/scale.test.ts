@@ -1,5 +1,5 @@
 import type { Claim, Hunk, LaneChangeSet, SymbolChange } from "@lanekeeper/protocol";
-import { DEFAULT_CONFIG } from "@lanekeeper/protocol";
+import { clashId, DEFAULT_CONFIG } from "@lanekeeper/protocol";
 import { describe, expect, it } from "vitest";
 import { detectClashes, rulesConfigFrom } from "../src/index.ts";
 
@@ -20,6 +20,7 @@ function cs(laneId: string, parts: Partial<LaneChangeSet> = {}): LaneChangeSet {
 }
 
 const hunk = (oldStart: number, oldLines = 0): Hunk => ({ oldStart, oldLines, newStart: 1, newLines: 0 });
+const r5Id = (claim: Claim, editor: string) => clashId("R5", [claim.laneId, editor], [claim.id]);
 
 function rng(seed: number) {
   let s = seed;
@@ -167,10 +168,22 @@ describe("partial recomputes", () => {
       const full = detectClashes(sets, claims, cfg, { now: NOW });
       const scope = new Set(lanes.filter(() => pick(3) === 0));
       const claimLanes = new Set(lanes.filter(() => pick(3) === 0));
-      const part = detectClashes(sets, claims, cfg, { now: NOW, only: { lanes: scope, claimLanes } });
-      const expected = full.filter(
-        (c) =>
-          scope.has(c.lanes[0]) || scope.has(c.lanes[1]) || (c.rule === "R5" && claimLanes.has(c.lanes[0])),
+      const claimIds = new Set(claims.filter(() => pick(3) === 0).map((c) => c.id));
+      const part = detectClashes(sets, claims, cfg, {
+        now: NOW,
+        only: { lanes: scope, claimLanes, claims: claimIds },
+      });
+      // A pair is in scope with either lane; an R5 clash (lanes: claimer, editor) with its editor, its claim, or
+      // its claimer's claims.
+      const ofClaim = new Map(
+        claims.map((c) => [c.id, full.filter((x) => x.rule === "R5" && x.id === r5Id(c, x.lanes[1]))]),
+      );
+      const expected = full.filter((c) =>
+        c.rule === "R5"
+          ? scope.has(c.lanes[1]) ||
+            claimLanes.has(c.lanes[0]) ||
+            [...claimIds].some((id) => ofClaim.get(id)?.includes(c))
+          : scope.has(c.lanes[0]) || scope.has(c.lanes[1]),
       );
       expect(part).toEqual(expected);
     }
