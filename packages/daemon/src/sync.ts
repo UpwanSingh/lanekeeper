@@ -340,6 +340,10 @@ export class SyncClient {
         // A refused hello keeps this machine out until it's fixed: say why.
         if (parsed.code === "unsupported_version" || parsed.id === this.helloId)
           this.lastError = parsed.message;
+        // The room couldn't store the message, or is full: reconnect with backoff, which replays the outbox
+        // (the room ignores ids it already applied). Waiting on an open socket would retry nothing until it drops.
+        if (parsed.code === "internal" || parsed.code === "rate_limited")
+          this.ws?.close(4000, "retrying after a room error");
         return;
       case "pong":
         return;

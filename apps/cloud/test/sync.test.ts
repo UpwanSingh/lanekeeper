@@ -193,7 +193,35 @@ describe("team sync across two machines", () => {
     expect(r2(b.engine)?.summary).toContain("login");
     expect(JSON.stringify(r2(b.engine))).toContain("src/auth.ts");
 
-    // What the room holds: hashes, never the names, paths or lane names.
+    // Claims leave hashed too (target and intent), and the room still arbitrates them: B reads the conflict in
+    // plain names. A glob with a wildcard inside a name can't be hashed, so it stays on A's machine.
+    const mine = await a.engine.claim({
+      cwd: a.lanePath,
+      target: { type: "path", glob: "src/**" },
+      intent: "sessions rework",
+      mode: "exclusive",
+    });
+    expect(mine.ok).toBe(true);
+    const local = await a.engine.claim({
+      cwd: a.lanePath,
+      target: { type: "path", glob: "src/au*th.ts" },
+      intent: "private plan",
+      mode: "soft",
+    });
+    expect(local.ok).toBe(true);
+    const theirs = await b.engine.claim({
+      cwd: b.lanePath,
+      target: { type: "symbol", symbolId: "ts:src/auth.ts#login" },
+      intent: "also",
+      mode: "exclusive",
+    });
+    // (A's lane name is hashed, and B doesn't know it, so the conflict names the lane by its hash.)
+    expect(theirs).toMatchObject({
+      ok: false,
+      conflict: { laneLabel: expect.stringMatching(/^~[0-9a-f]{16}$/) },
+    });
+
+    // What the room holds: hashes, never the names, paths, intents or lane names.
     const ws = new WebSocket(`${cloud.url.replace(/^http/, "ws")}/v1/repos/${hashedRepoId}/room`, {
       headers: { Authorization: `Bearer ${token}` },
     } as never);
@@ -209,7 +237,13 @@ describe("team sync across two machines", () => {
     expect(state).toMatch(/"rule":"R2"/);
     expect(state).toMatch(/~[0-9a-f]{16}/);
     // (The signed-in owner is `{"login":"ana"}`; that key is the only "login" the room may hold.)
-    expect(state.replaceAll('"login":"ana"', "")).not.toMatch(/login|auth|report|remember|moscow|berlin/);
+    expect(state.replaceAll('"login":"ana"', "")).not.toMatch(
+      /login|auth|report|remember|moscow|berlin|sessions|private plan|src/,
+    );
+    expect(JSON.parse(state).claims).toHaveLength(1);
+    // Done with claims: release them (and let the room hear it) so they don't add R5s below.
+    a.engine.release({ cwd: a.lanePath, all: true });
+    await until("A's release reached the room", () => a.engine.store.peekOutbox(10).length === 0);
 
     // A machine that hasn't touched login is warned before its first call to it: the pending edit's names are
     // learned before other machines' hashed change sets are read back.
