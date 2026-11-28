@@ -222,6 +222,71 @@ describe("access re-checks", () => {
     expect(viaSso.closed).toBeNull();
   });
 
+  it("drops a removed member's machines, lanes and claims, closes their sockets and tells the room", async () => {
+    const owner = h.connect("ana", "t-ana");
+    const laptop = h.connect("bea", "t-bea");
+    const desktop = h.connect("bea", "t-bea");
+    await h.send(owner, hello("mac-ana", [lane("A", "mac-ana")]));
+    await h.send(laptop, hello("bea-1", [lane("B1", "bea-1")]));
+    await h.send(desktop, hello("bea-2", [lane("B2", "bea-2")]));
+    await h.send(laptop, {
+      id: id(),
+      type: "claim_create",
+      laneId: "B1",
+      target: { type: "path", glob: "src/**" },
+      intent: "work",
+      mode: "exclusive",
+      ttlMinutes: 60,
+    });
+    expect(h.core.summary().lanes).toBe(3);
+    await h.db.prepare("DELETE FROM memberships WHERE user_id = 'bea'").bind().run();
+    owner.inbox.length = 0;
+    await h.send(owner, { id: id(), type: "ping" });
+    expect(laptop.closed?.code).toBe(4001);
+    expect(desktop.closed?.code).toBe(4001);
+    const removed = owner.inbox.flatMap((m) => (m.type === "delta" ? (m.delta.removedLanes ?? []) : []));
+    expect(removed.sort()).toEqual(["B1", "B2"]);
+    expect(h.core.summary().lanes).toBe(1);
+    // The owner can now claim what the removed member held.
+    owner.inbox.length = 0;
+    await h.send(owner, {
+      id: id(),
+      type: "claim_create",
+      laneId: "A",
+      target: { type: "path", glob: "src/**" },
+      intent: "work",
+      mode: "exclusive",
+      ttlMinutes: 60,
+    });
+    expect(owner.inbox.find((m) => m.type === "claim_result")).toMatchObject({ ok: true });
+  });
+
+  it("drops only the machine behind a revoked token while the member's other machines stay", async () => {
+    await h.db
+      .prepare(
+        "INSERT INTO api_tokens (id, user_id, org_id, name, token_hash, scopes, created_at) VALUES ('t-bea2', 'bea', ?, 't', 'hash-bea2', 'sync', ?)",
+      )
+      .bind(ORG, new Date().toISOString())
+      .run();
+    const owner = h.connect("ana", "t-ana");
+    const laptop = h.connect("bea", "t-bea");
+    const desktop = h.connect("bea", "t-bea2");
+    await h.send(owner, hello("mac-ana"));
+    await h.send(laptop, hello("bea-1", [lane("B1", "bea-1")]));
+    await h.send(desktop, hello("bea-2", [lane("B2", "bea-2")]));
+    await h.db
+      .prepare("UPDATE api_tokens SET revoked_at = ? WHERE id = 't-bea'")
+      .bind(new Date().toISOString())
+      .run();
+    owner.inbox.length = 0;
+    await h.send(owner, { id: id(), type: "ping" });
+    expect(laptop.closed?.code).toBe(4001);
+    expect(desktop.closed).toBeNull();
+    const removed = owner.inbox.flatMap((m) => (m.type === "delta" ? (m.delta.removedLanes ?? []) : []));
+    expect(removed).toEqual(["B1"]);
+    expect(h.core.summary().lanes).toBe(1);
+  });
+
   it("keeps a socket through one failed re-check but closes it after three in a row", async () => {
     const watcher = h.connect("bea", "t-bea");
     const sender = h.connect("ana", "t-ana");
