@@ -1,6 +1,6 @@
 # 0021 — Hardening: API and dashboard headers, flood limits, live access, CI supply chain
 
-- Status: accepted
+- Status: accepted (the pre-launch audit's API fixes are ADR 0024)
 - Date: 2026-11-28
 - Milestone: follow-up to M10, M11, M13 and ADR 0020 (website)
 

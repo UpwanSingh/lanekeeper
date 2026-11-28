@@ -106,22 +106,32 @@ The site runs free on Cloudflare Pages at `https://lanekeeper.pages.dev` until t
 
 ### Third-party secrets (apps/cloud)
 
-- `SECRETS_KEY`: 32+ random characters, used to encrypt stored Slack bot tokens and to sign Slack OAuth `state`.
-  `wrangler secret put SECRETS_KEY --env production` (e.g. `openssl rand -base64 32`). Without it, Slack is disabled.
+- `SECRETS_KEY`: 32+ random characters, e.g. `openssl rand -base64 32`, set with
+  `wrangler secret put SECRETS_KEY --env production`. Separate keys are derived from it (HKDF) to encrypt stored
+  Slack bot tokens and IdP client secrets, to sign Slack's OAuth `state` and to sign the SSO cookie (ADR 0024).
+  Without it, or with a weak one (shorter than 32 characters, or a short phrase repeated), Slack and SSO are off and
+  the Worker logs an error. Changing it makes stored Slack installs and SSO connections unreadable: reconnect them.
 
 ### Billing — Paddle (apps/cloud)
 
 1. A Paddle Billing account (sandbox first). Create the **Team** product with a monthly and a yearly price; put the
-   price ids in `wrangler.jsonc` as `PADDLE_PRICE_TEAM_MONTH` / `PADDLE_PRICE_TEAM_YEAR` (vars, not secrets).
+   price ids in `wrangler.jsonc` as `PADDLE_PRICE_TEAM_MONTH` / `PADDLE_PRICE_TEAM_YEAR` (vars, not secrets) for each
+   environment. An Enterprise contract's price ids go in `PADDLE_PRICE_ENTERPRISE` (comma-separated). A
+   subscription with any other price is ignored (logged as an error), never treated as a paid plan; while no Team
+   price is set, webhooks answer 500 and Paddle retries them (ADR 0024).
 2. Approve a **default payment link** in Paddle (Checkout settings) — `POST /transactions` only returns a checkout URL
    once one exists.
-3. Secrets: `wrangler secret put PADDLE_API_KEY --env production` and `PADDLE_WEBHOOK_SECRET`. Set `PADDLE_API_URL`
-   (var) to `https://api.paddle.com` for production (the default is the sandbox).
+3. Secrets: `wrangler secret put PADDLE_API_KEY --env production` and `PADDLE_WEBHOOK_SECRET`. `PADDLE_API_URL` (var)
+   has no default: `wrangler.jsonc` sets `https://sandbox-api.paddle.com` for staging and `https://api.paddle.com`
+   for production. Use sandbox keys only with the sandbox URL; a self-hosted server must set it too.
 4. Add a webhook destination pointing at `https://api.lanekeeper.dev/v1/webhooks/paddle`, subscribed to
    `subscription.*`, `transaction.completed` and `transaction.payment_failed`. The notification secret it shows is
-   `PADDLE_WEBHOOK_SECRET`.
-5. Billing is optional: with `PADDLE_API_KEY`/`PADDLE_WEBHOOK_SECRET` unset, orgs keep their 14-day trial and the
-   checkout/portal buttons report "not configured" instead of failing.
+   `PADDLE_WEBHOOK_SECRET`. Subscriptions must be started from the dashboard's checkout: a subscription belongs to
+   the org whose checkout created it, and one created any other way (another price page, the Paddle dashboard) is
+   ignored even if its `custom_data.org_id` names an org.
+5. Billing is optional: with `PADDLE_API_URL`, `PADDLE_API_KEY` or `PADDLE_WEBHOOK_SECRET` unset, orgs keep their
+   trial and the checkout/portal buttons report "not configured" instead of failing. A person's first org gets
+   the 14-day Team trial; their later orgs start on Free, and nobody owns more than five orgs.
 
 ### Slack (apps/cloud)
 
@@ -147,8 +157,9 @@ linking with `lk sync on`, and seeing each other's clash.
    origin, for CORS and the `Origin` the dashboard needs), `DATABASE_PATH` (default `./lanekeeper.sqlite`),
    `PORT` (default 8080) and `HOST` (default `127.0.0.1`; use `0.0.0.0` inside a container).
    Optional: `GITHUB_CLIENT_ID`/`GITHUB_CLIENT_SECRET` for web sign-in; `SECRETS_KEY` (32+ random chars) to
-   enable Slack; `PADDLE_*` to enable billing; `DEV_LOGIN=1` **only** on a local host (dev sign-in then
-   answers only loopback clients; in Docker, sign in with `docker compose exec server ...`).
+   enable Slack and SSO; `PADDLE_*` (including `PADDLE_API_URL`) to enable billing; `DEV_LOGIN=1` **only** on a
+   local host (dev sign-in then answers only loopback clients; in Docker, sign in with
+   `docker compose exec server ...`). The server refuses to start with both `DEV_LOGIN=1` and `TRUST_PROXY=1`.
 3. Put it behind a TLS reverse proxy and set `TRUST_PROXY=1`, so the rate limiter on `/auth/device/*`,
    `/tokens` and the Slack callback keys on each client (the last `x-forwarded-for` entry, which the proxy
    appends). Without `TRUST_PROXY` the socket address is used and `x-forwarded-for` is ignored — correct when
@@ -165,7 +176,8 @@ Needs `SECRETS_KEY` on the API (client secrets are stored encrypted). Then, per 
    application: authorization code flow, client authentication `client_secret_basic`, scopes `openid email
    profile`, and the redirect URI shown in the dashboard's Settings → Single sign-on
    (`<API_URL>/v1/auth/sso/callback`).
-2. In Settings → Single sign-on, an owner or admin enters the issuer URL (https; its
+2. In Settings → Single sign-on, an owner (SSO, verified domains and SCIM are owner-only) enters the issuer URL
+   (https; its
    `/.well-known/openid-configuration` must name the same issuer), the client id, the client secret, and the
    email domains allowed to join (for example `acme.com`). Only people whose email is in one of those domains,
    and not marked unverified by the IdP, can sign in — even if the IdP lets others sign up.
@@ -185,7 +197,10 @@ Needs `SECRETS_KEY` on the API (client secrets are stored encrypted). Then, per 
 7. Verified domains: Settings → Verified domains gives a TXT record to publish at `_lanekeeper.<domain>` in the
    domain's DNS; then people can start SSO with their work email.
 8. SCIM: Settings → Directory sync creates a token; in the IdP's provisioning settings enter the base URL
-   (`<API_URL>/v1/scim/v2`) and the token as a bearer token.
+   (`<API_URL>/v1/scim/v2`) and the token as a bearer token. A provisioned person's first SSO sign-in links to
+   their account only through the SSO connection the org had when they were provisioned (or its first connection,
+   if SSO came later). After switching the org to another identity provider, people provisioned under the old one
+   are refused until the directory deprovisions and provisions them again (ADR 0024).
 
 Not yet: mapping IdP groups to roles, and a plan gate.
 
