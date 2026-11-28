@@ -47,7 +47,8 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      # This job holds a write token (in .git/config, for changesets): no dependency install script runs here.
+      - run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Version pull request
         id: changesets
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'

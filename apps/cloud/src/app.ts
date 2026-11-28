@@ -52,7 +52,7 @@ import {
 import { d1 } from "./db.ts";
 import { addDomain, type DomainRow, orgForEmail, recordFor, verifyDomain } from "./domains.ts";
 import { inBackground, reportError } from "./errors.ts";
-import { clientKey, edgeRateLimit, rateLimit, tokenBucket } from "./ratelimit.ts";
+import { clientKey, edgeRateLimit, isLoopback, rateLimit, tokenBucket } from "./ratelimit.ts";
 import { createScimToken, scim, scimUserByEmail } from "./scim.ts";
 import { ciBreakMessage, notify, parseSettings, SLACK_SCOPES, slackApi } from "./slack.ts";
 import {
@@ -103,7 +103,7 @@ import {
   revokeInvite,
   revokeToken,
   roleIn,
-  SESSION_DAYS,
+  SESSION_MAX_DAYS,
   saveBilling,
   saveSsoConnection,
   setMemberRole,
@@ -291,8 +291,6 @@ const STATE_COOKIE = "lk_oauth_state";
 /** A server whose own URL is local; with DEV_LOGIN=1 it allows dev sign-in and plain-http loopback SSO issuers. */
 const LOCAL_URL = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 const localDev = (c: Context<App>) => c.env.DEV_LOGIN === "1" && LOCAL_URL.test(c.env.API_URL);
-/** A loopback client address (IPv4, IPv6, or IPv4-mapped IPv6). */
-const LOOPBACK_IP = /^(127\.\d+\.\d+\.\d+|::1|::ffff:127\.\d+\.\d+\.\d+)$/i;
 
 function github(c: Context<App>): GitHub | null {
   const { GITHUB_CLIENT_ID: id, GITHUB_CLIENT_SECRET: secret } = c.env;
@@ -308,7 +306,8 @@ async function startSession(c: Context<App>, userId: string, ssoOrgId: string | 
     secure: secure(c),
     sameSite: "Lax",
     path: "/",
-    maxAge: SESSION_DAYS * 86_400,
+    // The server ends the session (30 days unused, 90 after sign-in); the cookie only has to outlive it.
+    maxAge: SESSION_MAX_DAYS * 86_400,
   });
   return s;
 }
@@ -372,7 +371,7 @@ app.post(
     // host vouches for the caller's address (the self-host), that address must be loopback too: a server bound
     // to 0.0.0.0 would otherwise sign anyone on the network in who sends `Host: localhost`.
     const local = LOCAL_URL.test(c.env.API_URL);
-    const loopbackCaller = c.env.CLIENT_IP === undefined || LOOPBACK_IP.test(c.env.CLIENT_IP);
+    const loopbackCaller = c.env.CLIENT_IP === undefined || isLoopback(c.env.CLIENT_IP);
     if (c.env.DEV_LOGIN !== "1" || !local || !loopbackCaller || !["localhost", "127.0.0.1"].includes(host))
       return apiError(c, 404, "not_found", "No route for POST /v1/auth/dev-login.");
     const { githubId, login } = c.req.valid("json");

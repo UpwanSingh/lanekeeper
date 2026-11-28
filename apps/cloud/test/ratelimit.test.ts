@@ -3,7 +3,7 @@
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
 import type { App } from "../src/auth.ts";
-import { edgeRateLimit, ipBucket, tokenBucket } from "../src/ratelimit.ts";
+import { edgeRateLimit, ipBucket, isLoopback, tokenBucket } from "../src/ratelimit.ts";
 import { startCloud } from "./harness.ts";
 
 describe("tokenBucket", () => {
@@ -104,5 +104,22 @@ describe("edgeRateLimit", () => {
     expect((await appWith().request("/v1/x/webhooks/paddle", {}, deny)).status).toBe(429);
     expect((await appWith().request("/v1/me/webhooks/paddle", { method: "POST" }, deny)).status).toBe(429);
     expect((await appWith().request("/v1/webhooks/paddle", {}, deny)).status).toBe(429);
+  });
+});
+
+describe("isLoopback", () => {
+  it("accepts IPv4, IPv6 and IPv4-mapped loopback, and nothing else", () => {
+    for (const ip of ["127.0.0.1", "127.1.2.3", "::1", "::ffff:127.0.0.1", "::FFFF:127.0.0.1"])
+      expect(isLoopback(ip)).toBe(true);
+    for (const ip of [
+      "203.0.113.7",
+      "::ffff:10.0.0.5",
+      "10.0.0.1",
+      "::2",
+      "0:0:0:0:0:0:0:2",
+      "127.0.0.1.evil",
+      "",
+    ])
+      expect(isLoopback(ip)).toBe(false);
   });
 });

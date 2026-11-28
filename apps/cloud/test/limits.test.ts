@@ -23,6 +23,15 @@ const orgIdOf = async (slug: string) =>
   (await db.first<{ id: string }>("SELECT id FROM orgs WHERE slug = ?", slug))!.id;
 
 describe("sessions and tokens (AUTHZ-5, CONFIG-4)", () => {
+  it("gives the session cookie the session's longest life, so an active user isn't signed out at day 30", async () => {
+    const res = await fetch(`${cloud.url}/v1/auth/dev-login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ githubId: 7301, login: "cookie-check" }),
+    });
+    expect(res.headers.get("set-cookie")).toMatch(/Max-Age=7776000/);
+  });
+
   it("moves a session's expiry at most once a day, and ends it 90 days after sign-in however often it's used", async () => {
     const s = await cloud.signIn(7101, "sess");
     const row = () =>

@@ -57,7 +57,8 @@ Paddle `POST /transactions` (response `data.id`, `data.checkout.url`); WebCrypto
 - **Invites**: accepting needs a GitHub account (positive `github_id`) with the invited login, and the inviter must
   still be an owner or admin. `DELETE /orgs/:org/invites/:id` (owners and admins, audited as
   `member.invite_revoke`) withdraws one; the dashboard lists pending invites with a Withdraw button.
-- **Sessions** last 30 days from last use and at most 90 days from sign-in; the expiry moves forward at most once
+- **Sessions** last 30 days from last use and at most 90 days from sign-in (the server decides; the cookie lives 90
+  days); the expiry moves forward at most once
   a day. API and SCIM tokens record `last_used_at` at most hourly.
 - **Billing fails closed.** A subscription is Team when every line is a configured Team price, Enterprise when
   every line is a Team or listed `PADDLE_PRICE_ENTERPRISE` price, and otherwise ignored with an error log. With no

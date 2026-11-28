@@ -61,6 +61,11 @@ export function clientKey(c: Context<App>): string {
   return ipBucket(c.env.CLIENT_IP ?? c.req.header("cf-connecting-ip") ?? "unknown");
 }
 
+/** Whether an address is loopback (IPv4, IPv6, or IPv4-mapped IPv6); dev sign-in answers only these. */
+export function isLoopback(ip: string): boolean {
+  return /^(127\.\d+\.\d+\.\d+|::1|::ffff:127\.\d+\.\d+\.\d+)$/i.test(ip);
+}
+
 /**
  * The rate-limit bucket for an address: IPv4 as is, IPv6 by its /64 prefix (one host or customer usually owns a
  * whole /64, so per-address buckets would let it rotate through 2^64 of them). IPv4-mapped IPv6 counts as IPv4.
