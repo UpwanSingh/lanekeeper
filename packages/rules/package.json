@@ -1,6 +1,6 @@
 {
   "name": "@lanekeeper/rules",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Deterministic clash rules engine, merge planner and decisions for Lanekeeper (pure TypeScript)",
   "license": "Apache-2.0",

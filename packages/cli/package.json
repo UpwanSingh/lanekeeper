@@ -1,6 +1,6 @@
 {
   "name": "lanekeeper",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Keeps every AI coding agent in its lane: detects clashes between parallel agents before they merge",
   "license": "Apache-2.0",
   "repository": {

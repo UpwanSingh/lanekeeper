@@ -36,7 +36,7 @@ import { initRepo, uninstallRepo } from "./setup.ts";
 import { teamCommands } from "./team.ts";
 import { telemetryUrl } from "./telemetry.ts";
 
-export const VERSION = "0.1.0";
+export const VERSION = "0.2.0";
 
 export interface OptionDef {
   name: string;
