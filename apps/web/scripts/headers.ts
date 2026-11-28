@@ -61,8 +61,13 @@ export function headersFile(scriptHashes: string[]): string {
     "  Referrer-Policy: strict-origin-when-cross-origin",
     "  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()",
     "  Cross-Origin-Opener-Policy: same-origin",
+    // no-transform: Cloudflare injects nothing into the pages (its analytics beacon, which the CSP would block and
+    // the privacy policy rules out). max-age=0 + must-revalidate keeps HTML fresh, as the host's default does.
+    "  Cache-Control: public, max-age=0, must-revalidate, no-transform",
     "/_astro/*",
-    "  Cache-Control: public, max-age=31536000, immutable",
+    // Fingerprinted files never change: replace the rule above's value (Cloudflare would join the two).
+    "  ! Cache-Control",
+    "  Cache-Control: public, max-age=31536000, immutable, no-transform",
     "/*.md",
     "  Content-Type: text/markdown; charset=utf-8",
     "  X-Robots-Tag: noindex",
