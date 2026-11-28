@@ -61,8 +61,9 @@ unless a later step needs it (zizmor: 0 high/medium, was 39/9). Website: `/.well
 advisory overridden (osv-scanner clean), two titles made descriptive. Scans: gitleaks over the history (296 hits,
 all fake keys in test fixtures), semgrep registry rulesets (only the action-tag findings, now fixed, and two
 localhost URLs in audit scripts), osv-scanner, zizmor, actionlint. Windows CI: the hook replay e2e runs its
-decision test with a 2 s hook deadline, and on win32 the 100 ms p95 gate is measured above the runner's bare Node
-start-up (see Unverified).
+decision test with a 2 s hook deadline (it checks decisions; latency has its own test). The 100 ms p95 gate is
+unchanged everywhere and now also prints the machine's bare Node start-up; on the GitHub Windows runner it still
+fails (see Unverified and Open questions).
 
 ## Environment (build machine)
 
@@ -100,16 +101,18 @@ start-up (see Unverified).
 
 ## Open questions
 
-- None blocking yet.
+- Windows hook latency (needs the owner): the hook misses the 100 ms p95 budget on the GitHub Windows runner
+  because starting Node there takes several hundred ms. The test is not relaxed (CLAUDE.md rule 3). Options: make
+  the Windows CI job non-blocking for that one test by decision, measure on a real Windows machine, or make the
+  Windows hook path cheaper (for example the compiled Bun binary).
 
 ## Unverified in this environment
 
 - M14: nothing was published (no npm account, GHCR push, GitHub Release, tap or Action repository) and neither workflow has run on GitHub. The release signature in the dry run uses an ephemeral key; keyless Sigstore signing happens only in CI. The darwin-x64 and windows-x64 binaries were compiled but never run (no Rosetta, no Windows here). linux-x64 doesn't run under Docker's qemu emulation on this arm64 Mac: the default build aborts and the baseline build hangs. The release workflow's native smoke jobs are their first real run. Binaries are 114–140 MB. Advisory GHSA-px8p-9vwx-vf98 (fflate, build-time only via satori) is now overridden to the fixed 0.7.5.
 
 - Hook latency on Windows: on the GitHub Windows runner a bare `node -e 0` takes several hundred ms and the hook's
-  pre-edit p95 was 624 ms (macOS 53 ms, Ubuntu 49 ms). There the e2e gate checks the hook's own time above that
-  machine's Node start-up; the absolute 100 ms budget is verified on macOS and Linux only. A real Windows machine
-  hasn't been measured.
+  pre-edit p95 was 624 ms (macOS 53 ms, Ubuntu 49 ms), so `check (windows-latest)` fails the 100 ms gate. The
+  budget is verified on macOS and Linux only; a real Windows machine hasn't been measured.
 - The dashboard's and the API's new headers, the edge rate limiter, `security.txt` and the zone settings in
   SETUP.md have not run on Cloudflare (no account). The CSP was checked in Chrome against a local static server.
 

@@ -34,17 +34,19 @@ JavaScript, Node, secrets, GitHub Actions, Dockerfile), gitleaks over the full h
 
 - **Dashboard headers** (`apps/dashboard/headers.ts`, a Vite plugin): the build hashes the one inline script in
   `index.html` and writes `dist/_headers`. The CSP allows `'self'` plus that hash for scripts, connects only to
-  `VITE_API_URL` (HTTPS and its WebSocket origin) and to Sentry/PostHog when they are switched on, posts forms only
-  to the API (SSO start), and forbids framing (`frame-ancestors 'none'`, `X-Frame-Options: DENY`). It also sends
-  HSTS, `nosniff`, `Referrer-Policy: no-referrer`, a closed `Permissions-Policy`, COOP and
-  `X-Robots-Tag: noindex, nofollow`. Styles allow `'unsafe-inline'` because React sets style attributes for the
+  `VITE_API_URL` (HTTPS and its WebSocket origin) and to Sentry/PostHog when they are switched on, and forbids
+  framing (`frame-ancestors 'none'`, `X-Frame-Options: DENY`). `form-action` is `'self'`, the API and `https:`:
+  the SSO form posts to the API, which redirects to the org's own identity provider, and browsers check that
+  redirect against `form-action` too. It also sends HSTS, `nosniff`, `Referrer-Policy:
+  strict-origin-when-cross-origin` (not `no-referrer`, under which the SSO form post carries `Origin: null` and the
+  API refuses it), a closed `Permissions-Policy`, COOP and `X-Robots-Tag: noindex, nofollow`. Styles allow `'unsafe-inline'` because React sets style attributes for the
   lane map; scripts never do. Verified by loading the built dashboard in Chrome under that header: it renders, the
   theme script runs, no CSP violations.
 - **API headers and body limit** (`apps/cloud/src/app.ts`): every answer except a WebSocket upgrade gets
   `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; base-uri 'none'`, `nosniff`,
   `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cross-Origin-Resource-Policy: same-site`,
-  `Cache-Control: no-store` unless a route set one, and HSTS when the API is served over HTTPS. Request bodies are
-  capped at 1 MiB (`MAX_BODY_BYTES`) before they are read; the largest legitimate body, a usage upload at its
+  `Cache-Control: no-store` unless a route set one, and HSTS when the API is served over HTTPS. CORS runs before the
+  limits below, so the dashboard can read their 413 and 429 answers. Request bodies are capped at 1 MiB (`MAX_BODY_BYTES`) before they are read; the largest legitimate body, a usage upload at its
   schema's 2,000 rows, is well under it. Same code on Workers and the self-host.
 - **Edge flood guard** (`edgeRateLimit` in `ratelimit.ts`): on staging and production the `EDGE_LIMITER` binding
   allows 600 requests a minute per client address per Cloudflare location, in front of every route except Paddle's
@@ -54,16 +56,22 @@ JavaScript, Node, secrets, GitHub Actions, Dockerfile), gitleaks over the full h
 - **Room message limit** (`room-core.ts`): 200 messages at once, then 20 a second, per user and machine. Past it the
   socket gets `rate_limited` with the message id; the sync client keeps the message in its outbox and reconnects with
   backoff (review fix #26), so nothing is lost.
-- **Live access is re-checked before every broadcast**: the API passes the dashboard session's hash to the room
-  (`X-LK-Session`, set only by the API like the other identity headers), and before the room broadcasts, each
-  socket whose last check is older than 60 s is re-checked (membership, token or session, plan) and closed with
-  4001/4002 if it no longer qualifies. A signed-out or removed user stops receiving updates before the next one is
-  sent. `ROOM_RECHECK_MS` exists only so the test doesn't wait a minute.
+- **Live access is re-checked before every change**: the API passes the dashboard session's hash to the room
+  (`X-LK-Session`, set only by the API like the other identity headers). Before the room applies a message or an
+  alarm, every socket whose last check is older than 60 s is re-checked in parallel (membership, token or session,
+  plan) and closed with 4001/4002 if it no longer qualifies, so a signed-out or removed user is gone before the
+  broadcast. The check runs before applying, never between apply and broadcast: on a Durable Object an await there
+  would let another message's delta overtake this one. A failed check is logged and the socket kept until the next
+  check (fail open). `ROOM_RECHECK_MS` exists only so the test doesn't wait a minute.
 - **CI supply chain**: every third-party action is pinned to a full commit SHA with its version as a comment (latest
   release of the major already in use), Dependabot (`.github/dependabot.yml`) proposes pin updates weekly, and
   checkouts set `persist-credentials: false` except the two that need the token afterwards (the dogfood Action
   fetches other PRs' heads from origin; changesets pushes the version branch), each marked with the reason and a
   zizmor ignore. zizmor: 0 high or medium findings (was 39 high, 9 medium).
+- **Reviewed before push** by an independent reviewer, which found that `no-referrer` and a narrow `form-action`
+  broke SSO sign-in in Chrome (reproduced with a form-post probe), that re-checking sockets between apply and
+  broadcast could reorder deltas or drop a broadcast on a D1 error, and that the limits answered without CORS
+  headers. All four are fixed as described above.
 - **Website** (ADR 0020 additions): `/.well-known/security.txt` (RFC 9116) built with `Expires` a year after each
   build, checked by the site audit; `browsing-topics=()` added to `Permissions-Policy`; two short titles made
   descriptive. The vulnerable `fflate` 0.7.3 (GHSA-px8p-9vwx-vf98, build-time only, via satori) is overridden to
