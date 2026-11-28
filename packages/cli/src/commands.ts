@@ -19,6 +19,7 @@ import {
   type StatusResult,
   spawnDaemonProcess,
   startDaemon,
+  stopDaemon,
 } from "@lanekeeper/daemon";
 import { claimTargetText, type IpcMethod, type IpcParamsOf, parseDuration } from "@lanekeeper/protocol";
 import { z } from "zod";
@@ -443,16 +444,7 @@ const daemonStop: CommandDef = {
   summary: "Stop the daemon for this repository.",
   group: "Daemon",
   async run(ctx) {
-    try {
-      await callDaemon(ctx.cwd, "shutdown", {}, { timeoutMs: 2000 });
-    } catch (err) {
-      if (!(err instanceof DaemonUnavailable)) throw err;
-      print("Daemon not running.");
-      return EXIT.ok;
-    }
-    const { pidFile } = await repoPaths(ctx.cwd);
-    for (let i = 0; i < 50 && existsSync(pidFile); i++) await new Promise((r) => setTimeout(r, 100));
-    print("Daemon stopped.");
+    print((await stopDaemon(ctx.cwd)) ? "Daemon stopped." : "Daemon not running.");
     return EXIT.ok;
   },
 };

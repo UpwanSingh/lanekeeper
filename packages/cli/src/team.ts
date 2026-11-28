@@ -14,6 +14,7 @@ import {
   removeToken,
   repoKey,
   saveToken,
+  stopDaemon,
   writeLink,
 } from "@lanekeeper/daemon";
 import { z } from "zod";
@@ -171,7 +172,9 @@ export const teamCommands = (VERSION: string): CommandDef[] => [
     async run(ctx: Ctx): Promise<number> {
       const action = ctx.positionals[0] ?? "status";
       const { root, commonDir } = await repoLocation(ctx.cwd);
-      const restart = () => callDaemon(ctx.cwd, "shutdown", {}, { timeoutMs: 2000 }).catch(() => undefined);
+      // The daemon reads these settings when it starts, so a running one is stopped; the next command starts a
+      // fresh one (stopDaemon waits for the old one to let go, or the new one would exit during start-up).
+      const restart = () => stopDaemon(ctx.cwd).catch(() => undefined);
       if (action === "on") {
         const org = ctx.values.org;
         if (typeof org !== "string") {

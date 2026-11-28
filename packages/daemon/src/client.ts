@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { connect } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { realPath, repoLocation } from "@lanekeeper/analysis/git";
@@ -174,4 +174,23 @@ export async function callDaemon<M extends IpcMethod>(
       await sleep(Math.min(100, Math.max(1, deadline - Date.now())));
     }
   }
+}
+
+/**
+ * Asks the repository's daemon to shut down and waits (up to 5 s) until it has let go of its pid and lock files,
+ * so a command that starts a daemon right after finds the way clear. On Windows the old process holds its files
+ * for a moment after answering; a daemon started in that gap exits during start-up. Returns false when no daemon
+ * was running.
+ */
+export async function stopDaemon(cwd: string): Promise<boolean> {
+  try {
+    await callDaemon(cwd, "shutdown", {}, { timeoutMs: 2000 });
+  } catch (err) {
+    if (err instanceof DaemonUnavailable) return false;
+    throw err;
+  }
+  const { commonDir } = findRepoFast(cwd) ?? (await repoLocation(cwd));
+  const { pidFile, lockFile } = daemonPaths(commonDir);
+  for (let i = 0; i < 50 && (existsSync(pidFile) || existsSync(lockFile)); i++) await sleep(100);
+  return true;
 }

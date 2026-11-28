@@ -178,6 +178,22 @@ describe("lk on a three-worktree repository", () => {
   });
 });
 
+describe("lk sync off", () => {
+  it("restarts the daemon, and the very next command finds a fresh one", () => {
+    // `lk sync on|key|plain|off` stop the daemon so it rereads its settings. The next command starts a new one;
+    // it must not start while the old one still holds its lock (Windows keeps files a moment after the answer).
+    const { repo, berlin } = fixture();
+    expect(lk(berlin.dir, "status").code).toBe(0);
+    const before = pidOf(repo);
+    expect(lk(berlin.dir, "sync", "off").out).toMatch(/wasn't linked/);
+    const status = lk(berlin.dir, "status");
+    expect(status.err).toBe("");
+    expect(status.code).toBe(0);
+    expect(status.out).toMatch(/moscow/);
+    expect(pidOf(repo)).not.toBe(before);
+  });
+});
+
 describe("lk check paths", () => {
   it("resolves the path argument against the current directory", () => {
     const { berlin } = fixture();
