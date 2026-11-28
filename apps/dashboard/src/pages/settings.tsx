@@ -1,4 +1,5 @@
 // Settings: members and invites, API tokens, single sign-on, Slack, billing. Owners and admins manage; members see.
+// Single sign-on, verified domains and SCIM decide who can sign in as whom, so only owners change them.
 import { useState } from "react";
 import { z } from "zod";
 import { API_URL, api, Billing, errorText, Invite, Member, Ok, type Org, Slack, Sso, Token } from "../api.ts";
@@ -68,9 +69,9 @@ export function SettingsPage({ org }: { org: Org }) {
       </div>
       <Members org={org} manage={manage} />
       <Tokens org={org} />
-      <SsoSettings org={org} manage={manage} />
-      {manage ? <DomainSettings org={org} /> : null}
-      {manage ? <ScimSettings org={org} /> : null}
+      <SsoSettings org={org} manage={org.role === "owner"} />
+      {org.role === "owner" ? <DomainSettings org={org} /> : null}
+      {org.role === "owner" ? <ScimSettings org={org} /> : null}
       <SlackSettings org={org} manage={manage} />
       <BillingSettings org={org} manage={manage} />
     </>
@@ -175,7 +176,7 @@ function Members({ org, manage }: { org: Org; manage: boolean }) {
                       )}
                     </td>
                     <td style={{ textAlign: "right" }}>
-                      {manage || m.id === me.user.id ? (
+                      {(manage && (org.role === "owner" || m.role !== "owner")) || m.id === me.user.id ? (
                         <Action
                           label={m.id === me.user.id ? "Leave" : "Remove"}
                           className="btn btn-small btn-danger"
@@ -262,6 +263,9 @@ function Members({ org, manage }: { org: Org; manage: boolean }) {
                     <th scope="col">Invited</th>
                     <th scope="col">Role</th>
                     <th scope="col">Expires</th>
+                    <th scope="col">
+                      <span className="visually-hidden">Actions</span>
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -271,6 +275,17 @@ function Members({ org, manage }: { org: Org; manage: boolean }) {
                       <td>{i.role}</td>
                       <td className="small">
                         <Ago at={i.expires_at} />
+                      </td>
+                      <td style={{ textAlign: "right" }}>
+                        <Action
+                          label="Withdraw"
+                          className="btn btn-small btn-danger"
+                          confirm={`Withdraw the invite for ${i.github_login}? The link stops working.`}
+                          run={async () => {
+                            await api(Ok, `/orgs/${org.slug}/invites/${i.id}`, { method: "DELETE" });
+                            invites.reload();
+                          }}
+                        />
                       </td>
                     </tr>
                   ))}
@@ -536,7 +551,7 @@ const ScimStatus = z.object({
   lastUsedAt: z.string().nullable(),
 });
 
-/** SCIM directory sync: the base URL and a token for the IdP's provisioning settings (owners and admins). */
+/** SCIM directory sync: the base URL and a token for the IdP's provisioning settings (owners only). */
 function ScimSettings({ org }: { org: Org }) {
   const status = useResource(() => api(ScimStatus, `/orgs/${org.slug}/scim`), [org.slug]);
   const [token, setToken] = useState<string | null>(null);
@@ -637,7 +652,11 @@ function SsoSettings({ org, manage }: { org: Org; manage: boolean }) {
                   "Not configured."
                 )}
               </p>
-              {manage ? <SsoForm org={org} s={s} reload={sso.reload} /> : null}
+              {manage ? (
+                <SsoForm org={org} s={s} reload={sso.reload} />
+              ) : (
+                <p className="muted">Only owners change single sign-on.</p>
+              )}
             </div>
           )
         }
