@@ -104,7 +104,8 @@ jobs:
       # npm tarball (+ publish --dry-run), Action bundle, binaries, repository SBOM, SHA256SUMS. The image is built
       # multi-arch in its own job.
       - run: node scripts/release/dry-run.ts --skip-docker
-      - run: node scripts/release/homebrew.ts "$VERSION" dist-release/SHA256SUMS dist-release/lanekeeper.rb
+      # The formula's binaries come from this repository's releases.
+      - run: node scripts/release/homebrew.ts "$VERSION" dist-release/SHA256SUMS dist-release/lanekeeper.rb "$GITHUB_REPOSITORY"
         env:
           VERSION: ${{ needs.plan.outputs.version }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -252,10 +253,12 @@ jobs:
         with:
           name: release
           path: dist-release
-      - name: Action repository (lanekeeper/action, moving v1 tag)
+      # Both repositories sit under this repository's owner (UpwanSingh/lanekeeper-action, UpwanSingh/homebrew-tap):
+      # `lk init --ci` and the docs send users there, so they must never be in a namespace someone else can claim.
+      - name: Action repository (<owner>/lanekeeper-action, moving v1 tag)
         if: env.ACTION_REPO_TOKEN != ''
         run: |
-          git clone -q "https://x-access-token:$ACTION_REPO_TOKEN@github.com/lanekeeper/action.git" action
+          git clone -q "https://x-access-token:$ACTION_REPO_TOKEN@github.com/$GITHUB_REPOSITORY_OWNER/lanekeeper-action.git" action
           tar -xzf "dist-release/action/lanekeeper-action-$VERSION.tgz" -C action
           cd action
           git config user.name "$GITHUB_REPOSITORY_OWNER"
@@ -265,10 +268,10 @@ jobs:
           git tag -f "v$VERSION"
           git tag -f v1
           git push -q origin HEAD "refs/tags/v$VERSION" && git push -q -f origin refs/tags/v1
-      - name: Homebrew tap (lanekeeper/homebrew-tap)
+      - name: Homebrew tap (<owner>/homebrew-tap)
         if: env.HOMEBREW_TAP_TOKEN != ''
         run: |
-          git clone -q "https://x-access-token:$HOMEBREW_TAP_TOKEN@github.com/lanekeeper/homebrew-tap.git" tap
+          git clone -q "https://x-access-token:$HOMEBREW_TAP_TOKEN@github.com/$GITHUB_REPOSITORY_OWNER/homebrew-tap.git" tap
           mkdir -p tap/Formula
           cp dist-release/lanekeeper.rb tap/Formula/lanekeeper.rb
           cd tap

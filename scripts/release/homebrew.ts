@@ -1,10 +1,12 @@
-// Writes the Homebrew formula for the `lanekeeper/tap` tap (PLAN.md §32; ADR 0016) from a release's SHA256SUMS:
-// one prebuilt binary per platform, installed as `lanekeeper` with an `lk` link.
+// Writes the Homebrew formula for the `upwansingh/tap` tap (repository UpwanSingh/homebrew-tap; PLAN.md §32;
+// ADR 0016, 0022) from a release's SHA256SUMS: one prebuilt binary per platform, installed as `lanekeeper` with an
+// `lk` link. The release workflow passes its own repository; the default is the project's.
 //
 //   node scripts/release/homebrew.ts <version> <SHA256SUMS> <out.rb> [owner/repo]
 import { readFileSync, writeFileSync } from "node:fs";
+import { siteUrl } from "../../apps/web/scripts/site-url.ts";
 
-const [version, sumsFile, outFile, repo = "lanekeeper/lanekeeper"] = process.argv.slice(2);
+const [version, sumsFile, outFile, repo = "UpwanSingh/lanekeeper"] = process.argv.slice(2);
 if (!version || !sumsFile || !outFile) {
   console.error("usage: node scripts/release/homebrew.ts <version> <SHA256SUMS> <out.rb> [owner/repo]");
   process.exit(2);
@@ -31,7 +33,7 @@ const binary = (platform: string, indent: string) => {
 
 const formula = `class Lanekeeper < Formula
   desc "Keeps every AI coding agent in its lane: detects clashes between parallel agents"
-  homepage "https://lanekeeper.dev"
+  homepage "${siteUrl()}"
   version "${version}"
   license "Apache-2.0"
 

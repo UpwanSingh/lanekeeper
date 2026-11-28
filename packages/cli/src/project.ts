@@ -1,4 +1,4 @@
-// Where the project lives, in one place for everything the CLI writes or prints (ADR 0023): the GitHub owner the
+// Where the project lives, in one place for everything the CLI writes or prints (ADR 0022): the GitHub owner the
 // repository, the published Action and the plugin marketplace sit under, and the website. Only an owned namespace
 // may appear here: a workflow `lk init` writes runs whatever `uses:` names, so a name anyone can register would
 // hand them every user's CI.

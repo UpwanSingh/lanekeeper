@@ -32,7 +32,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - uses: lanekeeper/action@v1
+      - uses: UpwanSingh/lanekeeper-action@v1
 ```
 
 ## What it does on a pull request

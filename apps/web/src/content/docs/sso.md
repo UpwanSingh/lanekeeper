@@ -36,7 +36,7 @@ verified by one organization only.
 ## Directory sync (SCIM)
 
 Under Settings → Directory sync, turn SCIM on to get a token, then in your identity provider's provisioning settings
-enter the base URL shown there (`https://api.lanekeeper.dev/v1/scim/v2`) and the token as a bearer token. Your
+enter the base URL shown there (your server's API URL followed by `/v1/scim/v2`) and the token as a bearer token. Your
 provider then adds people as members and removes them when they're deactivated or deleted (the last owner is never
 removed); someone deactivated can't sign in with single sign-on either. The first SSO sign-in of a provisioned
 person reaches the account the directory created for them. Groups aren't mapped yet: change roles in Settings →

@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import AxeBuilder from "@axe-core/playwright";
 import { chromium } from "playwright";
 import { inlineScriptHashes } from "./headers.ts";
-import { siteUrl } from "./site-url.ts";
+import { siteHost, siteUrl } from "./site-url.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const PORT = 4329;
@@ -59,9 +59,21 @@ function metadataProblems(): string[] {
       if (canonical !== `${siteUrl()}${path === "/" ? "/" : path}`)
         problems.push(`${path}: canonical ${canonical} doesn't match the sitemap`);
       // A link to one of the project's other hosts is a leftover from before the site moved.
-      for (const m of html.matchAll(/https:\/\/(?:www\.)?lanekeeper\.(?:dev|in|pages\.dev)(?=[/"'\s<)])/g))
+      for (const m of html.matchAll(
+        /https:\/\/(?:www\.)?(?:get)?lanekeeper\.(?:dev|in|pages\.dev)(?=[/"'\s<)])/g,
+      ))
         if (m[0] !== siteUrl()) problems.push(`${path}: links to ${m[0]}, not this site (${siteUrl()})`);
     }
+    // Nobody owns a `lanekeeper` GitHub organization (ADR 0022): whoever registered it would serve the Action,
+    // the Homebrew tap or the image a reader is told to run.
+    for (const m of html.matchAll(
+      /(?:github\.com\/lanekeeper\/|ghcr\.io\/lanekeeper\/|(?<![\w@/-])lanekeeper\/(?:action|tap|homebrew-tap|lanekeeper)(?![\w-]))/g,
+    ))
+      problems.push(`${path}: names ${m[0]}, in the unowned lanekeeper GitHub namespace`);
+    // Nor is lanekeeper.dev bought: until the site moves there, no page may send a reader, a report or a token to it.
+    if (!siteHost().endsWith("lanekeeper.dev"))
+      for (const m of html.matchAll(/(?<![\w.-])(?:[\w-]+\.)*lanekeeper\.dev(?![\w-])/g))
+        problems.push(`${path}: names ${m[0]}, a domain the project doesn't own`);
     for (const m of html.matchAll(/<script[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/g)) {
       try {
         const data = JSON.parse(m[1] ?? "") as { "@context"?: string; "@type"?: string };
@@ -82,12 +94,17 @@ function metadataProblems(): string[] {
     if (!/frame-ancestors 'none'/.test(csp) || /'unsafe-inline'/.test(csp.split("style-src")[0] ?? ""))
       problems.push("_headers: the CSP must forbid framing and inline scripts");
   }
-  // RFC 9116: a contact, and an Expires in the future (a stale file tells researchers nobody is listening).
+  // RFC 9116: a contact (an https URL or a mailbox), and an Expires in the future (a stale file tells researchers
+  // nobody is listening). The contact must be the one the security page links to, so reports can't be sent
+  // somewhere the page doesn't name (an address on a domain nobody owns, say).
   const securityTxt = join(dist, ".well-known", "security.txt");
   const sec = existsSync(securityTxt) ? readFileSync(securityTxt, "utf8") : "";
   const expires = Date.parse(/^Expires: (.*)$/m.exec(sec)?.[1] ?? "");
-  if (!/^Contact: mailto:/m.test(sec) || !(expires > Date.now()))
-    problems.push("/.well-known/security.txt needs a Contact and an Expires in the future");
+  const contact = /^Contact: ((?:https:\/\/|mailto:)\S+)$/m.exec(sec)?.[1];
+  if (!contact || !(expires > Date.now()))
+    problems.push("/.well-known/security.txt needs an https or mailto Contact and an Expires in the future");
+  else if (!readFileSync(join(dist, "security.html"), "utf8").includes(`href="${contact}"`))
+    problems.push(`/.well-known/security.txt: Contact ${contact} isn't the one the security page links to`);
   return problems;
 }
 

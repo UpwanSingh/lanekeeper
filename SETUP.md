@@ -28,10 +28,14 @@ The sections below are filled in as each milestone lands (cloud, billing, SSO, r
 
 ### GitHub
 
-- Create the GitHub org/user that will own the public repository and the Action (plan: `lanekeeper`).
+- Everything users fetch lives under the GitHub account `UpwanSingh` (ADR 0022): the repository
+  `UpwanSingh/lanekeeper`, the Action `UpwanSingh/lanekeeper-action` and the tap `UpwanSingh/homebrew-tap`.
+  Nobody owns a `lanekeeper` organization; never point users at it unless you register it first (whoever does
+  would serve the Action every `lk init --ci` workflow runs). The CLI reads the names from
+  `packages/cli/src/project.ts`; the release workflow uses the repository's own owner.
 - Push this repository; enable GitHub Actions. The CI workflow (`.github/workflows/ci.yml`) runs on macOS,
   Ubuntu and Windows and has not been run yet (pushing was not authorized during the build).
-- Publish the Action: the release workflow pushes `action.yml` + `dist/` to `lanekeeper/action` and moves its `v1`
+- Publish the Action: the release workflow pushes `action.yml` + `dist/` to `UpwanSingh/lanekeeper-action` and moves its `v1`
   tag on every release; see "Releases" below for the repository and token it needs.
 - Dogfood: `.github/workflows/lanekeeper.yml` runs the Action from this repository on its own pull requests; it
   needs the repository setting "Workflow permissions: read and write" or the permissions block it declares.
@@ -41,32 +45,42 @@ The sections below are filled in as each milestone lands (cloud, billing, SSO, r
 
 ### Website (apps/web)
 
-The site runs free on Cloudflare Pages at `https://lanekeeper.pages.dev` until there is a domain (ADR 0022).
+The site runs free on Cloudflare Pages at `https://getlanekeeper.pages.dev` until there is a domain (ADR 0022).
+`lanekeeper.pages.dev` belongs to an unrelated project, so the Pages project is named `getlanekeeper`.
 
 - First deploy, from this machine: `pnpm --filter @lanekeeper/cloud exec wrangler login` (opens the browser once;
-  a free Cloudflare account is enough), then `pnpm deploy:web`. It builds, creates the Pages project `lanekeeper`
-  if needed, and uploads `apps/web/dist`. Later deploys are `pnpm deploy:web` again; `pnpm deploy:web --branch
+  a free Cloudflare account is enough), then `pnpm deploy:web`. It builds, creates the Pages project `getlanekeeper`
+  if needed, checks that the project really serves the host in `SITE_URL` (Pages gives a suffixed subdomain when
+  the name is taken; the script then stops instead of publishing an install command for someone else's site),
+  and uploads `apps/web/dist`. Later deploys are `pnpm deploy:web` again; `pnpm deploy:web --branch
   preview` gives a preview URL. In CI, set `CLOUDFLARE_API_TOKEN` (Pages: Edit) and `CLOUDFLARE_ACCOUNT_ID`.
 - Make the repository public: the site links to `github.com/UpwanSingh/lanekeeper` (header, footer, releases, the
   plugin marketplace path) and uses its issues and private vulnerability reporting as contact addresses. In the
   repository settings turn on "Private vulnerability reporting" (Security → Code security).
 - When you buy a domain (`lanekeeper.in`): add it as a custom domain of the Pages project, deploy with
-  `SITE_URL=https://lanekeeper.in pnpm deploy:web`, update the two literal addresses (the `curl` line in
-  `apps/web/src/content/docs/quick-start.md` and the config comment in `packages/cli/src/setup.ts`), set the
+  `SITE_URL=https://lanekeeper.in pnpm deploy:web`, update the literal addresses (the `curl` line in
+  `apps/web/src/content/docs/quick-start.md` and the install script's header, `SITE_URL` in
+  `packages/cli/src/project.ts`, `homepage` in `packages/cli/package.json` and `plugin/.claude-plugin/plugin.json`,
+  and `DEFAULT_SITE_URL` in `apps/web/scripts/site-url.ts`), set the
   mailboxes (security@, privacy@, legal@, sales@) and put them back on the security, privacy, terms and pricing
-  pages, and add a redirect from `lanekeeper.pages.dev`. The build writes `dist/_headers` (security headers with a
+  pages, and add a redirect from `getlanekeeper.pages.dev`. The build writes `dist/_headers` (security headers with a
   Content-Security-Policy hashed per build; ADR 0020) and copies `public/_redirects`; Pages applies both. After the
   first deploy, verify the site in Google Search Console and Bing Webmaster Tools and submit
-  `<site>/sitemap-index.xml`; optionally decide on HSTS preload (hstspreload.org), which is not set. Check that `https://lanekeeper.dev/.well-known/security.txt`
-  is served (it names security@lanekeeper.dev, so that mailbox must exist).
+  `<site>/sitemap-index.xml`; optionally decide on HSTS preload (hstspreload.org), which is not set. Check that `<site>/.well-known/security.txt`
+  is served; its Contact is the security page's (GitHub private vulnerability reporting, `SITE.securityContact` in
+  `apps/web/src/data/site.ts`) and the audit fails if the two differ.
 - Demo video: record the 30-second demo and set `PUBLIC_DEMO_VIDEO_URL` in the Pages environment; the home page
   shows it only when set.
-- Legal: have counsel review `apps/web/src/pages/privacy.astro` and `terms.astro` before launch, and set up the
-  addresses they name (privacy@, legal@, security@, sales@lanekeeper.dev).
-- GitHub organization `lanekeeper` with the repository `lanekeeper/lanekeeper` (the plugin marketplace,
-  docs and footer link to it).
+- Legal: have counsel review `apps/web/src/pages/privacy.astro` and `terms.astro` before launch. Mailboxes
+  (privacy@, legal@, security@, sales@) come with a domain; `lanekeeper.dev` is not owned, so nothing may name it
+  until it is bought.
 
 ### Team service (apps/cloud, Cloudflare)
+
+The `api.lanekeeper.dev` / `app.lanekeeper.dev` names below are the intended ones, for once the domain is bought;
+`lanekeeper.dev` is not owned today. Until a hosted API runs on an owned domain, the CLI has no default server
+(`lk login` asks for `--server` or `LANEKEEPER_API_URL`) and sends no telemetry unless `LANEKEEPER_TELEMETRY_URL`
+is set. When it exists, give those a default again (`packages/cli/src/team.ts`, `packages/cli/src/telemetry.ts`).
 
 1. Cloudflare account on the **Workers Paid** plan (Durable Objects with SQLite storage and D1 in production).
 2. Create the D1 databases and put their ids in `apps/cloud/wrangler.jsonc` (`env.staging` and `env.production`):
@@ -139,7 +153,8 @@ API and team sync (the same room code as the cloud's Durable Object) over Node w
 `node scripts/selfhost-e2e.ts` checks a build end to end: docker compose, two machines signing in with `lk login`,
 linking with `lk sync on`, and seeing each other's clash.
 
-1. Run it with Docker: `docker compose up -d` from the repository root builds `apps/server/Dockerfile` and keeps the
+1. Run it with Docker: `docker compose up -d` from the repository root builds `apps/server/Dockerfile`, publishes
+   it on `127.0.0.1:${PORT:-8080}` only (plain HTTP must not face the network), and keeps the
    database in the `lanekeeper-data` volume (after a release, the image is also on GHCR as
    `ghcr.io/<owner>/lanekeeper-server:<version>`). Or run from source with
    `pnpm --filter @lanekeeper/server start` (Node 22.13+).
@@ -149,8 +164,10 @@ linking with `lk sync on`, and seeing each other's clash.
    Optional: `GITHUB_CLIENT_ID`/`GITHUB_CLIENT_SECRET` for web sign-in; `SECRETS_KEY` (32+ random chars) to
    enable Slack; `PADDLE_*` to enable billing; `DEV_LOGIN=1` **only** on a local host (dev sign-in then
    answers only loopback clients; in Docker, sign in with `docker compose exec server ...`).
-3. Put it behind a TLS reverse proxy and set `TRUST_PROXY=1`, so the rate limiter on `/auth/device/*`,
-   `/tokens` and the Slack callback keys on each client (the last `x-forwarded-for` entry, which the proxy
+3. Put it behind a TLS reverse proxy on the same host and set `TRUST_PROXY=1`. If the proxy runs on another
+   machine, publish the port on an address it can reach with `LANEKEEPER_BIND=0.0.0.0` (or a specific interface)
+   and firewall it to the proxy. `TRUST_PROXY=1` makes the rate limiter on `/auth/device/*`,
+   `/tokens` and the Slack callback key on each client (the last `x-forwarded-for` entry, which the proxy
    appends). Without `TRUST_PROXY` the socket address is used and `x-forwarded-for` is ignored — correct when
    clients connect directly, but behind a proxy every client would then share the proxy's bucket. Only set
    `TRUST_PROXY=1` when a proxy really is in front: otherwise clients could write the header themselves.
@@ -206,8 +223,9 @@ workflow with "dry-run" checked does the same in CI and smoke-tests each binary 
      and name, and workflow `release.yml`. Tick direct `npm publish` under allowed actions (configurations created
      after 2026-09-03 default to staged publishing only). No npm token is stored in GitHub.
    - `packages/cli/package.json` `repository.url` must name the repository that runs the workflow exactly. It says
-     `lanekeeper/lanekeeper`; change it (and the install script's `repo=`, the tap and Action URLs in
-     `release.yml`, and the site links) if the public repository lives elsewhere.
+     `UpwanSingh/lanekeeper`; change it (and the install script's `repo=`, `packages/cli/src/project.ts`, and the
+     site links) if the public repository lives elsewhere. `release.yml` derives the Action and tap repositories
+     and the formula's download URLs from the repository it runs in.
 3. **Turn releases on.** Add the repository variable `RELEASE_ENABLED` = `true`. From then on:
    - Each `pnpm changeset` entry merged to master updates the "Version packages" pull request.
    - Merging that pull request publishes the version: npm, a GitHub Release with the binaries, `SHA256SUMS`, its
@@ -215,15 +233,18 @@ workflow with "dry-run" checked does the same in CI and smoke-tests each binary 
 4. **GHCR.** Nothing to create; the workflow pushes `ghcr.io/<owner>/lanekeeper-server` with its own token. After
    the first push, set the package's visibility to public (GitHub → Packages → lanekeeper-server → Settings).
 5. **Action repository.**
-   - Create `lanekeeper/action` with a README (Marketplace listing text).
+   - Create `UpwanSingh/lanekeeper-action` with a README (Marketplace listing text). `lk init --ci` and the docs
+     already point at `UpwanSingh/lanekeeper-action@v1`.
    - Add a fine-grained token with contents read/write on that repository as the secret `ACTION_REPO_TOKEN`.
    - Each release commits `action.yml` + `dist/`, tags `v<version>` and moves `v1`.
    - Publish the listing to the Marketplace once from a release page in that repository.
-6. **Homebrew tap.** Create `lanekeeper/homebrew-tap`. Add a token with contents read/write on it as
+6. **Homebrew tap.** Create `UpwanSingh/homebrew-tap`. Add a token with contents read/write on it as
    `HOMEBREW_TAP_TOKEN`; each release writes `Formula/lanekeeper.rb`. Users run
-   `brew install lanekeeper/tap/lanekeeper`.
-7. **Install script.** `apps/web/public/install` is served by the website at `https://lanekeeper.dev/install`;
-   nothing to do beyond deploying the site.
+   `brew install upwansingh/tap/lanekeeper`.
+7. **Install script.** `apps/web/public/install` is served by the website at `https://getlanekeeper.pages.dev/install`;
+   nothing to do beyond deploying the site. It downloads over HTTPS only, and verifies `SHA256SUMS`' Sigstore
+   signature against `release.yml`'s identity when the user has cosign (otherwise it says only the checksum was
+   checked), so keep publishing `SHA256SUMS.sigstore.json` with every release.
 8. **Cloud deploy.** Create a Cloudflare API token (Workers Scripts edit, D1 edit, account read).
    - Store it as the `CLOUDFLARE_API_TOKEN` secret, with `CLOUDFLARE_ACCOUNT_ID`, in GitHub environments named
      `staging` and `production`. Add a required reviewer on `production`.
@@ -241,4 +262,5 @@ workflow with "dry-run" checked does the same in CI and smoke-tests each binary 
     - PostHog: create a project and set `VITE_POSTHOG_KEY` (its project token) and, for EU Cloud,
       `VITE_POSTHOG_HOST=https://eu.i.posthog.com` in the Pages build environment.
     - Uptime: point a monitor (Cloudflare Health Checks, Better Stack, …) at `https://api.lanekeeper.dev/v1/health`.
-    CLI telemetry is Lanekeeper's own: opt-in, anonymous, `POST /v1/telemetry`.
+    CLI telemetry is Lanekeeper's own: opt-in, anonymous, `POST /v1/telemetry`, and sent only when
+    `LANEKEEPER_TELEMETRY_URL` names a server (there is no default until the hosted API exists).

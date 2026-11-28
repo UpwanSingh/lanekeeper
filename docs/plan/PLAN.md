@@ -590,7 +590,7 @@ Resources: `lanekeeper://status` (same as status tool) for clients that read res
 
 ## 16. GitHub Action (`@lanekeeper/action`)
 
-`uses: lanekeeper/action@v1` — runs in the customer's CI; code never leaves it.
+`uses: UpwanSingh/lanekeeper-action@v1` (ADR 0022: only namespaces the owner controls) — runs in the customer's CI; code never leaves it.
 
 **Inputs:** `token` (default `${{ github.token }}`), `mode` (`comment` | `check` | `both`, default both),
 `test-command`, `build-command`, `max-pairs` (default 6), `fail-on` (`high` | `warn` | `never`, default `high`),
@@ -954,8 +954,8 @@ theme toggle.
   pattern like esbuild) with provenance.
 - Binaries: `bun build --compile` for darwin-arm64, darwin-x64, linux-x64, linux-arm64, windows-x64; attached to
   GitHub Releases with checksums + cosign signatures.
-- Homebrew tap `lanekeeper/tap`; install script `curl -fsSL https://<domain>/install | sh` (verifies checksum).
-- GitHub Action: `lanekeeper/action` repo (or subdir published via release workflow) with `v1` moving tag;
+- Homebrew tap `upwansingh/tap` (repository `UpwanSingh/homebrew-tap`); install script `curl -fsSL https://<domain>/install | sh` (verifies checksum).
+- GitHub Action: `UpwanSingh/lanekeeper-action` repo (or subdir published via release workflow) with `v1` moving tag;
   list on GitHub Marketplace.
 - Claude Code plugin marketplace in the main repo.
 - Cloud deploy: GitHub Actions → `wrangler deploy --env staging` on main, manual promote to production;

@@ -67,8 +67,9 @@ fails (see Unverified and Open questions).
 
 ## Free launch: the website on Cloudflare Pages (2026-11-28)
 
-ADR 0022. The site's origin is configurable (`SITE_URL`, default `https://lanekeeper.pages.dev`); no source file
-names the host except the `curl` install line and the `lk init` config comment, and the audit flags any built page
+ADR 0022. The site's origin is configurable (`SITE_URL`, default `https://getlanekeeper.pages.dev`, since `lanekeeper.pages.dev`
+belongs to an unrelated project); no source file names the host except the `curl` install line and the CLI's
+`project.ts`, and the audit flags any built page
 that links to another of the project's hosts. Links point at `github.com/UpwanSingh/lanekeeper`; contact goes
 through GitHub issues and private vulnerability reporting until there are mailboxes. `pnpm deploy:web` builds and
 uploads to Pages. Not done here: the upload itself needs `wrangler login` on the user's account.
