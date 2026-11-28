@@ -6,7 +6,11 @@ export function normalizeRemote(url: string): string {
   const scp = /^([^@/:]+@)?([^/:]+):(?!\/\/)(.+)$/.exec(u);
   if (scp) u = `${scp[2]}/${scp[3]}`;
   else u = u.replace(/^[a-z+]+:\/\//, "").replace(/^[^@/]+@/, "");
-  return u.replace(/(\.git)?\/*$/, "");
+  // Trailing slashes, then one trailing ".git", by hand: a regex like /(\.git)?\/*$/ is quadratic on runs of slashes.
+  let end = u.length;
+  while (end > 0 && u.charCodeAt(end - 1) === 47) end--;
+  if (u.endsWith(".git", end)) end -= 4;
+  return u.slice(0, end);
 }
 
 export function repoIdFromRemote(url: string): string {

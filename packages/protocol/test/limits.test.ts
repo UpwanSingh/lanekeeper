@@ -11,8 +11,21 @@ import {
   MAX_GLOB_SEGMENTS,
   MAX_HUNKS_PER_CHANGE_SET,
   MAX_HUNKS_PER_FILE,
+  normalizeRemote,
   SyncedChangeSetSchema,
 } from "../src/index.ts";
+
+describe("remote normalization", () => {
+  it("strips trailing slashes and then one .git, in linear time", () => {
+    expect(normalizeRemote("https://github.com/acme/web.git//")).toBe("github.com/acme/web");
+    expect(normalizeRemote("git@github.com:acme/web.git")).toBe("github.com/acme/web");
+    expect(normalizeRemote("https://github.com/acme/web.git.git/")).toBe("github.com/acme/web.git");
+    expect(normalizeRemote("https://github.com/acme/.git")).toBe("github.com/acme/");
+    const t = performance.now();
+    expect(normalizeRemote(`https://h/${"/".repeat(200_000)}x`)).toMatch(/x$/);
+    expect(performance.now() - t).toBeLessThan(100);
+  });
+});
 
 const T = "2026-01-01T00:00:00.000Z";
 const hunk = (oldStart: number, oldLines = 0): Hunk => ({ oldStart, oldLines, newStart: 1, newLines: 0 });

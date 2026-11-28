@@ -117,7 +117,9 @@ export const LanekeeperConfigSchema = z.strictObject({
       shareIntents: z
         .boolean()
         .default(false)
-        .describe("Send each session's one-line intent to the team. Off by default: intents stay local."),
+        .describe(
+          "Ignored here: sharing each session's one-line intent with the team is a per-developer opt-in, read only from the clone's own .git/lanekeeper/sync.json, so a committed config can't turn it on for everyone. Off by default: intents stay local.",
+        ),
     })
     .prefault({}),
 });
