@@ -13,7 +13,10 @@ PLAN.md §11–13. Node APIs used (docs read 2026-11-25 for Node 26): `node:net`
 ## Contract
 
 - **Transport:** newline-delimited JSON-RPC 2.0 over a unix socket (`<git-common-dir>/lanekeeper/daemon.sock`) or a
-  Windows named pipe (`\\.\pipe\lanekeeper-<hex16(commonDir)>`). Socket paths over 100 bytes (macOS limit ~104)
+  Windows named pipe (`\\.\pipe\lanekeeper-<hex16(pipeKey + commonDir)>`; `pipeKey` is 32 random bytes in the
+  user's `~/.lanekeeper/pipe.key`, so another user of the machine can't predict and pre-create the pipe; on
+  Windows clients use this name, never the endpoint record in `.git`; security review 2026-11-28, unverified on
+  Windows, PROGRESS.md). Socket paths over 100 bytes (macOS limit ~104)
   fall back to `$XDG_RUNTIME_DIR` or `<tmp>/lanekeeper-<uid>/`, created 0700 and refused unless owned by the
   user and private — a shared `/tmp` path could be pre-created by another user to receive code. That directory
   depends on the environment, which callers don't share (an MCP client may launch the server with a minimal

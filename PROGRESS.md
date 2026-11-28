@@ -132,6 +132,11 @@ blocking stays off for the website.
   budget is verified on macOS and Linux only; a real Windows machine hasn't been measured.
 - The dashboard's and the API's new headers, the edge rate limiter, `security.txt` and the zone settings in
   SETUP.md have not run on Cloudflare (no account). The CSP was checked in Chrome against a local static server.
+- Windows daemon pipe (security review LOCAL-3, 2026-11-28): the pipe name now mixes in a random per-user key
+  (`~/.lanekeeper/pipe.key`, in the user's profile) and clients ignore the endpoint record in `.git`, so another
+  user can't guess the name and squat it. Only the name derivation is tested (as platform "win32" on macOS); no
+  Windows machine ran it. Still not done: the pipe keeps libuv's default DACL and the client doesn't check the
+  server process's owner SID (needs a native helper).
 
 - Synthetic bench scenarios were written by agents that could run the tool; their perfect score is weaker evidence than it looks. Realistic upstream-derived scenarios are the less biased check.
 - Realistic scenarios are not a blind holdout either. The first 21 (Python) initially scored high P 0.83 / R 0.63; the engine was then fixed for what they exposed: Python packages below the repo root, re-exported moves, and constructor keyword breaks. Of the 12 TS/JS ones, 8 passed on first run. Then CommonJS `require('./m').name` was added and one authoring error was corrected (zod-typescript-bump omitted the R4 conflict both same-line edits cause). Expectations were otherwise not changed to fit results.

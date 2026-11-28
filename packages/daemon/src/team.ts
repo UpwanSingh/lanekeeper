@@ -1,7 +1,6 @@
 // Team sync setup shared by the CLI and the daemon: the signed-in token per server, this machine's link of a
 // repository to an org, and starting the sync client when both exist and the repository's config enables sync.
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { runGit } from "@lanekeeper/analysis/git";
 import { createHasher, type Hasher } from "@lanekeeper/protocol";
@@ -9,7 +8,7 @@ import { sha256Hex } from "@lanekeeper/protocol/hash";
 import { normalizeRemote, repoIdFromRemote } from "@lanekeeper/protocol/ids";
 import { z } from "zod";
 import { type Engine, loadConfig } from "./engine.ts";
-import { daemonPaths } from "./paths.ts";
+import { daemonPaths, lanekeeperHome } from "./paths.ts";
 import { SyncClient, type SyncLink } from "./sync.ts";
 
 export const NO_SERVER_MESSAGE =
@@ -38,9 +37,7 @@ export function trimSlashes(url: string): string {
   return url.slice(0, end);
 }
 
-function home(): string {
-  return process.env.LANEKEEPER_HOME ?? join(homedir(), ".lanekeeper");
-}
+const home = lanekeeperHome;
 
 // ---- credentials: one API token per server, in a file only the user can read
 

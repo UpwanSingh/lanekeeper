@@ -1,6 +1,7 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { randomBytes } from "node:crypto";
+import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { realPath } from "@lanekeeper/analysis/git";
 import { hex16 } from "@lanekeeper/protocol/hash";
 
@@ -34,14 +35,46 @@ function privateSocketDir(): string {
   return dir;
 }
 
+/** This user's Lanekeeper directory (credentials, the pipe key): `$LANEKEEPER_HOME`, else `~/.lanekeeper`. */
+export function lanekeeperHome(): string {
+  return process.env.LANEKEEPER_HOME ?? join(homedir(), ".lanekeeper");
+}
+
+/**
+ * A random key only this user can read (in the user's profile, created once), mixed into the Windows pipe name.
+ * Named pipes are global on Windows: a name derived from the repository path alone could be created first by
+ * another user on the same machine, who would then receive this user's hook traffic.
+ */
+export function pipeKey(): string {
+  const file = join(lanekeeperHome(), "pipe.key");
+  const read = () => {
+    const key = readFileSync(file, "utf8").trim();
+    if (!/^[0-9a-f]{64}$/.test(key)) throw new Error(`${file} is damaged; delete it and run lk again`);
+    return key;
+  };
+  try {
+    return read();
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+  }
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  try {
+    writeFileSync(file, `${randomBytes(32).toString("hex")}\n`, { mode: 0o600, flag: "wx" });
+  } catch (err) {
+    // Another process created it first: use theirs.
+    if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+  }
+  return read();
+}
+
 /** One daemon per repository, keyed by the git common dir shared by all its worktrees. */
-export function daemonPaths(gitCommonDir: string): DaemonPaths {
+export function daemonPaths(gitCommonDir: string, platform = process.platform): DaemonPaths {
   // Canonical path, so every caller (CLI, hooks, server) derives the same socket however it found the repo.
   const commonDir = existsSync(gitCommonDir) ? realPath(gitCommonDir) : gitCommonDir;
   const stateDir = join(commonDir, "lanekeeper");
   const key = hex16(commonDir);
   let socket = join(stateDir, "daemon.sock");
-  if (process.platform === "win32") socket = `\\\\.\\pipe\\lanekeeper-${key}`;
+  if (platform === "win32") socket = `\\\\.\\pipe\\lanekeeper-${hex16(`${pipeKey()}\n${commonDir}`)}`;
   else if (socket.length > MAX_SOCKET_PATH) socket = join(privateSocketDir(), `${key}.sock`);
   return {
     stateDir,
@@ -57,9 +90,11 @@ export function daemonPaths(gitCommonDir: string): DaemonPaths {
  * The socket to connect to. A long repository path puts the socket in a directory chosen from the environment
  * ($XDG_RUNTIME_DIR, $TMPDIR), and callers don't share one: an MCP client may start the server (and so the daemon)
  * with a minimal environment. So the daemon records the socket it bound, and callers use that record when there is
- * one.
+ * one. On Windows the pipe name doesn't depend on the environment, and the record (in `.git`, which other users
+ * may be able to write) is never trusted.
  */
-export function daemonSocket(paths: DaemonPaths): string {
+export function daemonSocket(paths: DaemonPaths, platform = process.platform): string {
+  if (platform === "win32") return paths.socket;
   try {
     const recorded = readFileSync(paths.endpointFile, "utf8").trim();
     if (recorded) return recorded;
