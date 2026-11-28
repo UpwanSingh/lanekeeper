@@ -1,6 +1,6 @@
 ---
 title: Audit log
-description: A tamper-evident record of what agents did, checked and were told.
+description: "A tamper-evident, hash-chained record of what agents did, what Lanekeeper checked and what they were told, with lk audit verify and lk audit export."
 availability: Local log in the CLI; the organization log on the Team plan
 ---
 

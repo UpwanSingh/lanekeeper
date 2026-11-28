@@ -1,0 +1,3 @@
+# Cloudflare Pages redirects (server-side 301s). astro.config.mjs lists the same ones for `astro preview`.
+/docs /docs/quick-start 301
+/changelog /docs/changelog 301

@@ -1,6 +1,6 @@
 ---
 title: Self-hosting
-description: Run the Lanekeeper team server inside your own network.
+description: "Run the Lanekeeper team server inside your own network with Docker Compose: sign-in, team sync, the dashboard and the API on your own hardware."
 availability: Preview
 ---
 

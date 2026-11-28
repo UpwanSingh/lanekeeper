@@ -1,6 +1,6 @@
 ---
 title: Policies
-description: Rules for what agents may touch, enforced in hooks, MCP and CI.
+description: "Rules for what agents may touch: path, symbol and agent matches, required claims and lane limits, enforced in hooks, MCP and CI or set for an organization."
 availability: Repository policies in the CLI; organization policies on the Team plan
 ---
 

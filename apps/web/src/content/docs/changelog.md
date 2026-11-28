@@ -1,6 +1,6 @@
 ---
 title: Changelog
-description: What changed in each Lanekeeper release.
+description: "What changed in each Lanekeeper release: the CLI and daemon, agent hooks and the MCP server, the GitHub Action, and the team service."
 ---
 
 ## 0.3.0 (unreleased)

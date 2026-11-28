@@ -1,6 +1,7 @@
 ---
 import overpass400 from "@fontsource/overpass/files/overpass-latin-400-normal.woff2?url";
-// Every page: SEO head (title, description, canonical, OG image), theme, skip link, header and footer.
+// Every page: SEO head (title, description, canonical, Open Graph and Twitter cards, structured data), theme,
+// skip link, header and footer.
 import overpass800 from "@fontsource/overpass/files/overpass-latin-800-normal.woff2?url";
 import { ogSlug } from "../../scripts/og.ts";
 import Footer from "../components/Footer.astro";
@@ -12,11 +13,28 @@ interface Props {
   description: string;
   /** Use the title as given instead of "<title> | Lanekeeper". */
   bareTitle?: boolean;
+  /** Open Graph type; articles also carry their publication date. */
+  type?: "website" | "article";
+  published?: Date;
+  /** Keep the page out of search results (the 404 page). */
+  noindex?: boolean;
+  /** schema.org objects for the page (src/data/site.ts), emitted as JSON-LD in the static HTML. */
+  jsonLd?: Record<string, unknown>[];
 }
-const { title, description, bareTitle = false } = Astro.props;
+const {
+  title,
+  description,
+  bareTitle = false,
+  type = "website",
+  published,
+  noindex = false,
+  jsonLd = [],
+} = Astro.props;
 const canonical = new URL(Astro.url.pathname.replace(/(\/index)?\.html$/, "") || "/", Astro.site);
 const fullTitle = bareTitle ? title : `${title} | Lanekeeper`;
 const image = new URL(`/og/${ogSlug(Astro.url.pathname)}.png`, Astro.site);
+// Inside a <script>, "<" would end the element early; JSON allows the escape.
+const ld = jsonLd.map((o) => JSON.stringify(o).replaceAll("<", "\\u003c"));
 ---
 <!doctype html>
 <html lang="en">
@@ -25,11 +43,14 @@ const image = new URL(`/og/${ogSlug(Astro.url.pathname)}.png`, Astro.site);
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{fullTitle}</title>
     <meta name="description" content={description} />
+    {noindex && <meta name="robots" content="noindex" />}
     <link rel="canonical" href={canonical} />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="sitemap" href="/sitemap-index.xml" />
+    <link rel="alternate" type="application/rss+xml" title="Lanekeeper blog" href="/blog/rss.xml" />
     <meta name="theme-color" content="#EDEAE3" />
-    <meta property="og:type" content="website" />
+    <meta property="og:type" content={type} />
+    <meta property="og:locale" content="en_US" />
     <meta property="og:site_name" content="Lanekeeper" />
     <meta property="og:title" content={fullTitle} />
     <meta property="og:description" content={description} />
@@ -37,7 +58,13 @@ const image = new URL(`/og/${ogSlug(Astro.url.pathname)}.png`, Astro.site);
     <meta property="og:image" content={image} />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content={`${title}, on lanekeeper.dev`} />
+    {published && <meta property="article:published_time" content={published.toISOString()} />}
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={fullTitle} />
+    <meta name="twitter:description" content={description} />
+    <meta name="twitter:image" content={image} />
+    {ld.map((json) => <script is:inline type="application/ld+json" set:html={json} />)}
     <link rel="preload" href={overpass400} as="font" type="font/woff2" crossorigin />
     <link rel="preload" href={overpass800} as="font" type="font/woff2" crossorigin />
     <script is:inline>

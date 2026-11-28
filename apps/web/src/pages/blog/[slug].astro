@@ -1,5 +1,6 @@
 ---
 import { getCollection, render } from "astro:content";
+import { blogPosting, breadcrumbs, SITE } from "../../data/site.ts";
 import Base from "../../layouts/Base.astro";
 
 export async function getStaticPaths() {
@@ -14,8 +15,17 @@ const fmt = new Intl.DateTimeFormat("en", {
   day: "numeric",
   timeZone: "UTC",
 });
+const url = `${SITE.url}/blog/${entry.id}`;
+const jsonLd = [
+  blogPosting({ ...entry.data, url, image: `${SITE.url}/og/blog-${entry.id}.png` }),
+  breadcrumbs([
+    { name: "Lanekeeper", path: "/" },
+    { name: "Blog", path: "/blog" },
+    { name: entry.data.title },
+  ]),
+];
 ---
-<Base title={entry.data.title} description={entry.data.description}>
+<Base title={entry.data.title} description={entry.data.description} type="article" published={entry.data.date} jsonLd={jsonLd}>
   <article class="wrap post">
     <header>
       <p class="meta muted"><time datetime={entry.data.date.toISOString().slice(0, 10)}>{fmt.format(entry.data.date)}</time>, {entry.data.author}</p>

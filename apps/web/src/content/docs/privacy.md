@@ -1,6 +1,6 @@
 ---
 title: Privacy and data
-description: What stays on your machine, what Team sync sends, and what we never collect.
+description: "What stays on your machine, what Team sync sends and how hashed sync hides even names, what the GitHub Action reports, and what usage stats contain."
 ---
 
 Lanekeeper is built so your source code never has to leave your machine or your CI.

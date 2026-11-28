@@ -1,6 +1,7 @@
 ---
 import { DOCS_NAV } from "../data/docs-nav.ts";
 import { docTitles } from "../data/docs-titles.ts";
+import { breadcrumbs } from "../data/site.ts";
 import Base from "./Base.astro";
 
 interface Props {
@@ -15,8 +16,13 @@ const order = DOCS_NAV.flatMap((g) => g.items);
 const i = order.indexOf(slug);
 const prev = i > 0 ? order[i - 1] : undefined;
 const next = i >= 0 && i < order.length - 1 ? order[i + 1] : undefined;
+const crumbs = breadcrumbs([
+  { name: "Lanekeeper", path: "/" },
+  { name: "Docs", path: "/docs/quick-start" },
+  { name: title },
+]);
 ---
-<Base title={title} description={description}>
+<Base title={title} description={description} jsonLd={[crumbs]}>
   <div class="wrap docs">
     <details class="sidebar" open>
       <summary>Docs menu</summary>

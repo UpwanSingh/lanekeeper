@@ -1,0 +1,43 @@
+// /llms.txt (llmstxt.org): the site's pages with their descriptions, for agents and language models that read
+// documentation. Built from the same front matter as the pages, so it can't drift from them.
+import { getCollection } from "astro:content";
+import type { APIRoute } from "astro";
+import { DOCS_NAV } from "../data/docs-nav.ts";
+import { GENERATED_DOCS } from "../data/generated-docs.ts";
+import { SITE } from "../data/site.ts";
+
+export const GET: APIRoute = async ({ site }) => {
+  const docs = await getCollection("docs");
+  const meta: Record<string, { title: string; description: string }> = {
+    ...Object.fromEntries(docs.map((d) => [d.id, d.data])),
+    ...GENERATED_DOCS,
+  };
+  const posts = (await getCollection("blog")).sort((a, b) => b.data.date.getTime() - a.data.date.getTime());
+  const link = (path: string, title: string, description: string) =>
+    `- [${title}](${new URL(path, site)}): ${description}`;
+  const lines = [
+    `# ${SITE.name}`,
+    "",
+    `> ${SITE.tagline} It detects when parallel AI coding agents' changes collide, warns them before they write breaking code, and checks their pull requests together in CI. The analysis runs on your machine; source code never leaves it.`,
+    "",
+    "## Docs",
+    "",
+    ...DOCS_NAV.flatMap((group) =>
+      group.items.map((slug) =>
+        link(`/docs/${slug}`, meta[slug]?.title ?? slug, meta[slug]?.description ?? ""),
+      ),
+    ),
+    "",
+    "## Blog",
+    "",
+    ...posts.map((p) => link(`/blog/${p.id}`, p.data.title, p.data.description)),
+    "",
+    "## Optional",
+    "",
+    link("/pricing", "Pricing", "Free on your own machine; Team and Enterprise plans."),
+    link("/security", "Security", "How to report a vulnerability."),
+    link("/privacy", "Privacy policy", "What is collected and what never is."),
+    "",
+  ];
+  return new Response(lines.join("\n"), { headers: { "Content-Type": "text/plain; charset=utf-8" } });
+};

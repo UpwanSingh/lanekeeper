@@ -39,7 +39,11 @@ The sections below are filled in as each milestone lands (cloud, billing, SSO, r
 
 - Domain: register `lanekeeper.dev` (or change `site` in `apps/web/astro.config.mjs` and the URLs in the docs).
 - Cloudflare Pages: create a project from the repository, build command `pnpm --filter web build`, output
-  directory `apps/web/dist`, Node version from `.nvmrc`.
+  directory `apps/web/dist`, Node version from `.nvmrc`. The build writes `dist/_headers` (security headers with a
+  Content-Security-Policy hashed per build; ADR 0020) and copies `public/_redirects`; Pages applies both. On another
+  static host, apply the same headers from its configuration. After the first deploy, verify the site in Google
+  Search Console and Bing Webmaster Tools and submit `https://lanekeeper.dev/sitemap-index.xml`; optionally decide
+  on HSTS preload (hstspreload.org), which is not set.
 - Demo video: record the 30-second demo and set `PUBLIC_DEMO_VIDEO_URL` in the Pages environment; the home page
   shows it only when set.
 - Legal: have counsel review `apps/web/src/pages/privacy.astro` and `terms.astro` before launch, and set up the

@@ -2,14 +2,18 @@
 // - axe (WCAG 2.2 AA rules) on every page in the light and dark themes;
 // - full-page screenshots of every page at 375, 768, 1280 and 1920 px into screenshots/;
 // - no request leaves the site (fonts self-hosted, no trackers);
-// - every internal link resolves.
-// Exits 1 on any axe violation or external request.
+// - every internal link resolves;
+// - search metadata (ADR 0020): one h1, a unique title and a description of display length on every indexable
+//   page, a canonical that matches the sitemap, structured data that parses, and a `_headers` file whose
+//   Content-Security-Policy hashes every inline script the build produced.
+// Exits 1 on any axe violation, external request or metadata problem.
 import { type ChildProcess, spawn } from "node:child_process";
-import { mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import AxeBuilder from "@axe-core/playwright";
 import { chromium } from "playwright";
+import { inlineScriptHashes } from "./headers.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const PORT = 4329;
@@ -22,6 +26,59 @@ function pages(): string[] {
   const xml = readFileSync(join(root, "dist/sitemap-0.xml"), "utf8");
   const paths = [...xml.matchAll(/<loc>https:\/\/lanekeeper\.dev([^<]*)<\/loc>/g)].map((m) => m[1] || "/");
   return [...new Set([...paths, "/404"])];
+}
+
+/** Static checks on the built HTML; the browser checks below need a server. */
+function metadataProblems(): string[] {
+  const dist = join(root, "dist");
+  const problems: string[] = [];
+  const titles = new Map<string, string>();
+  const descriptions = new Map<string, string>();
+  const attr = (html: string, re: RegExp) =>
+    re.exec(html)?.[1]?.replaceAll("&amp;", "&").replaceAll("&#39;", "'").replaceAll("&quot;", '"');
+  for (const path of pages()) {
+    const file = join(dist, path === "/" ? "index.html" : `${path.slice(1)}.html`);
+    const html = readFileSync(file, "utf8");
+    const noindex = /name="robots" content="[^"]*noindex/.test(html);
+    const title = attr(html, /<title>([^<]*)<\/title>/) ?? "";
+    const description = attr(html, /<meta name="description" content="([^"]*)"/) ?? "";
+    const canonical = attr(html, /<link rel="canonical" href="([^"]*)"/);
+    const h1s = html.match(/<h1[\s>]/g)?.length ?? 0;
+    if (h1s !== 1) problems.push(`${path}: ${h1s} h1 elements`);
+    if (!title || title.length > 70)
+      problems.push(`${path}: title missing or over 70 characters (${title.length})`);
+    if (!noindex) {
+      if (titles.has(title)) problems.push(`${path}: same title as ${titles.get(title)}`);
+      titles.set(title, path);
+      if (description.length < 70 || description.length > 160)
+        problems.push(`${path}: description is ${description.length} characters (70–160 shows in full)`);
+      if (descriptions.has(description))
+        problems.push(`${path}: same description as ${descriptions.get(description)}`);
+      descriptions.set(description, path);
+      if (canonical !== `https://lanekeeper.dev${path === "/" ? "/" : path}`)
+        problems.push(`${path}: canonical ${canonical} doesn't match the sitemap`);
+    }
+    for (const m of html.matchAll(/<script[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/g)) {
+      try {
+        const data = JSON.parse(m[1] ?? "") as { "@context"?: string; "@type"?: string };
+        if (data["@context"] !== "https://schema.org" || !data["@type"])
+          problems.push(`${path}: structured data without @context/@type`);
+      } catch {
+        problems.push(`${path}: structured data isn't valid JSON`);
+      }
+    }
+  }
+  const headersFile = join(dist, "_headers");
+  if (!existsSync(headersFile)) problems.push("dist/_headers is missing (scripts/headers.ts didn't run)");
+  else {
+    const csp = /Content-Security-Policy: ([^\n]*)/.exec(readFileSync(headersFile, "utf8"))?.[1] ?? "";
+    for (const hash of inlineScriptHashes(dist))
+      if (!csp.includes(`'sha256-${hash}'`))
+        problems.push(`_headers: an inline script's hash ${hash} is not in the CSP`);
+    if (!/frame-ancestors 'none'/.test(csp) || /'unsafe-inline'/.test(csp.split("style-src")[0] ?? ""))
+      problems.push("_headers: the CSP must forbid framing and inline scripts");
+  }
+  return problems;
 }
 
 async function serve(): Promise<ChildProcess> {
@@ -41,6 +98,12 @@ async function serve(): Promise<ChildProcess> {
   throw new Error("astro preview did not start");
 }
 
+const metadata = metadataProblems();
+if (metadata.length) {
+  console.error(metadata.join("\n"));
+  console.error(`\n${metadata.length} metadata problem(s)`);
+  process.exit(1);
+}
 const server = await serve();
 // The installed Chrome when there is one (CI images and dev machines have it); Playwright's own build otherwise.
 const browser = await chromium.launch({ channel: "chrome" }).catch(() => chromium.launch());
@@ -105,5 +168,5 @@ if (failures.length) {
   process.exit(1);
 }
 console.log(
-  `audit passed: ${pages().length} pages, light and dark, axe clean, ${checked.size} internal links ok${shots.length ? `, screenshots at ${shots.join("/")} px` : ""}`,
+  `audit passed: ${pages().length} pages, metadata and headers ok, light and dark, axe clean, ${checked.size} internal links ok${shots.length ? `, screenshots at ${shots.join("/")} px` : ""}`,
 );

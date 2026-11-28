@@ -3,11 +3,14 @@ import Install from "../components/Install.astro";
 import Road from "../components/Road.astro";
 import { PLANS } from "../data/plans.ts";
 import { RULES } from "../data/rules.ts";
+import { organization, softwareApplication, website } from "../data/site.ts";
 import bench from "../generated/bench.json";
 import example from "../generated/example.json";
 import Base from "../layouts/Base.astro";
 
 const DEMO_VIDEO = import.meta.env.PUBLIC_DEMO_VIDEO_URL as string | undefined;
+const DESCRIPTION =
+  "Lanekeeper keeps every AI coding agent in its lane: it warns agents before they write code that breaks another lane, and checks their pull requests together.";
 
 const steps = [
   {
@@ -62,9 +65,10 @@ const faq = [
 ];
 ---
 <Base
-  title="Your agents write correct code. Together, they break it."
-  description="Lanekeeper keeps every AI coding agent in its lane: it warns agents before they write code that breaks another lane, and checks their pull requests together before they merge."
+  title="Lanekeeper: keep every AI coding agent in its lane"
+  description={DESCRIPTION}
   bareTitle
+  jsonLd={[organization(), website(), softwareApplication(DESCRIPTION)]}
 >
   <section class="hero" aria-labelledby="hero-title">
     <div class="wrap">

@@ -13,6 +13,7 @@
     "lighthouse": "node scripts/lighthouse.ts"
   },
   "dependencies": {
+    "@astrojs/rss": "^4.0.19",
     "@astrojs/sitemap": "3.7.6",
     "@fontsource/overpass": "5.3.0",
     "@fontsource/overpass-mono": "5.3.0",

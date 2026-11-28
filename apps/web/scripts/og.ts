@@ -11,7 +11,6 @@ import { GENERATED_DOCS } from "../src/data/generated-docs.ts";
 export const PAGE_TITLES: Record<string, string> = {
   index: "Your agents write correct code. Together, they break it.",
   pricing: "Pricing",
-  changelog: "Changelog",
   privacy: "Privacy policy",
   terms: "Terms of service",
   security: "Security",

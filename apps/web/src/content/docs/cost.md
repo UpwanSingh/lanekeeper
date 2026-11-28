@@ -1,6 +1,6 @@
 ---
 title: Cost tracking
-description: Estimated model cost per session, lane, agent, day and model.
+description: "Estimated model cost from agent transcripts and reported usage, per session, lane, agent, day and model, with your own rates and team budgets."
 availability: CLI; team rollups and budgets on the Team plan
 ---
 
