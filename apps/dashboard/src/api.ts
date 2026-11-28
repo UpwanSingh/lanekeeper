@@ -260,4 +260,6 @@ export const AuditVerdict = z.object({
   lastSeq: z.number(),
   brokenAt: z.number().optional(),
   reason: z.string().optional(),
+  /** More to check: the API verifies a page per request, continuing from here. */
+  next: z.object({ after: z.number(), hash: z.string() }).optional(),
 });

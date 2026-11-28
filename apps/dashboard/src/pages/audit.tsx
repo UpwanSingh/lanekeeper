@@ -10,6 +10,7 @@ import { Empty, Load, SkeletonRows } from "../ui/states.tsx";
 /** Plain-language names for event types; anything new falls back to the type itself. */
 const WHAT: Record<string, string> = {
   "member.invite": "Invited a member",
+  "member.invite_revoke": "Withdrew an invite",
   "member.join": "Joined",
   "member.remove": "Removed a member",
   "token.create": "Created a token",
@@ -29,6 +30,17 @@ const WHAT: Record<string, string> = {
   "audit.retention": "Changed audit retention",
 };
 
+/** The whole chain's verdict: the API checks a page per request, so follow `next` to the end, adding up the counts. */
+async function verifyAll(slug: string): Promise<z.infer<typeof AuditVerdict>> {
+  let v = await api(AuditVerdict, `/orgs/${slug}/audit/verify`);
+  let count = v.count;
+  while (v.ok && v.next) {
+    v = await api(AuditVerdict, `/orgs/${slug}/audit/verify?after=${v.next.after}&hash=${v.next.hash}`);
+    count += v.count;
+  }
+  return { ...v, count };
+}
+
 const details = (data: Record<string, unknown>) =>
   Object.entries(data)
     .map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`)
@@ -37,7 +49,7 @@ const details = (data: Record<string, unknown>) =>
 export function AuditPage({ org }: { org: Org }) {
   const manage = org.role === "owner" || org.role === "admin";
   const list = useResource(() => api(AuditList, `/orgs/${org.slug}/audit?limit=500`), [org.slug]);
-  const verdict = useResource(() => api(AuditVerdict, `/orgs/${org.slug}/audit/verify`), [org.slug]);
+  const verdict = useResource(() => verifyAll(org.slug), [org.slug]);
   if (!manage)
     return (
       <>
@@ -123,8 +135,10 @@ export function AuditPage({ org }: { org: Org }) {
   );
 }
 
+/** Downloads the log; a long one comes in parts (the API's X-Next-After), one per click. */
 function Download({ org, format }: { org: Org; format: "jsonl" | "csv" }) {
   const [error, setError] = useState<string | null>(null);
+  const [after, setAfter] = useState<number | null>(null);
   return (
     <>
       <button
@@ -133,22 +147,25 @@ function Download({ org, format }: { org: Org; format: "jsonl" | "csv" }) {
         onClick={async () => {
           setError(null);
           try {
-            const res = await fetch(`${API_URL}/v1/orgs/${org.slug}/audit/export?format=${format}`, {
+            const from = after ? `&after=${after}` : "";
+            const res = await fetch(`${API_URL}/v1/orgs/${org.slug}/audit/export?format=${format}${from}`, {
               credentials: "include",
             });
             if (!res.ok) throw new ApiError(res.status, "http", `The API answered ${res.status}.`);
             const url = URL.createObjectURL(await res.blob());
             const a = document.createElement("a");
             a.href = url;
-            a.download = `lanekeeper-audit-${org.slug}.${format}`;
+            a.download = `lanekeeper-audit-${org.slug}${after ? `-after-${after}` : ""}.${format}`;
             a.click();
             URL.revokeObjectURL(url);
+            const next = res.headers.get("X-Next-After");
+            setAfter(next ? Number(next) : null);
           } catch (err) {
             setError(errorText(err));
           }
         }}
       >
-        Export {format.toUpperCase()}
+        {after ? `Export ${format.toUpperCase()}, from event ${after + 1}` : `Export ${format.toUpperCase()}`}
       </button>
       {error ? (
         <span className="form-error" role="alert">
