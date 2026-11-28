@@ -5,9 +5,10 @@ import { d1 } from "./db.ts";
 import { activeDevCount, activeSubscriptions, setSeats } from "./store.ts";
 
 export async function syncSeats(env: AppEnv, now = new Date()): Promise<number> {
-  if (!env.PADDLE_API_KEY) return 0;
+  // No default API URL (see billingProvider in app.ts): without one, billing isn't configured.
+  if (!env.PADDLE_API_KEY || !env.PADDLE_API_URL) return 0;
   const provider = paddle({
-    apiUrl: env.PADDLE_API_URL ?? "https://sandbox-api.paddle.com",
+    apiUrl: env.PADDLE_API_URL,
     apiKey: env.PADDLE_API_KEY,
     webhookSecret: env.PADDLE_WEBHOOK_SECRET ?? "",
     prices: { teamMonth: env.PADDLE_PRICE_TEAM_MONTH, teamYear: env.PADDLE_PRICE_TEAM_YEAR },

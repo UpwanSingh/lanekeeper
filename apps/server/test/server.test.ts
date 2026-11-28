@@ -260,30 +260,39 @@ describe("self-hosted Lanekeeper server", () => {
     }
   });
 
-  it("refuses dev sign-in from a non-loopback client even with a local Host", async () => {
+  it("won't start with dev sign-in behind a trusted proxy, where x-forwarded-for could claim loopback", async () => {
+    // Dev sign-in trusts a loopback caller; behind TRUST_PROXY the caller's address is whatever x-forwarded-for
+    // says, so any client could send `x-forwarded-for: 127.0.0.1` and sign in as anyone.
     const port = await freePort();
-    const proxied = await startServer({
+    await expect(
+      startServer({
+        port,
+        databasePath: ":memory:",
+        apiUrl: `http://127.0.0.1:${port}`,
+        appUrl: "http://localhost:4321",
+        env: { DEV_LOGIN: "1" },
+        trustProxy: true,
+        seatSyncIntervalMs: 0,
+      }),
+    ).rejects.toThrow(/DEV_LOGIN=1 and TRUST_PROXY=1/);
+    // Without the proxy setting, a forged x-forwarded-for is ignored: the socket address decides.
+    const local = await startServer({
       port,
       databasePath: ":memory:",
       apiUrl: `http://127.0.0.1:${port}`,
       appUrl: "http://localhost:4321",
       env: { DEV_LOGIN: "1" },
-      trustProxy: true,
       seatSyncIntervalMs: 0,
     });
     try {
-      const devLogin = (client: string) =>
-        fetch(`${proxied.url}/v1/auth/dev-login`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "x-forwarded-for": client },
-          body: JSON.stringify({ githubId: 4242, login: "mallory" }),
-        });
-      expect((await devLogin("203.0.113.7")).status).toBe(404);
-      expect((await devLogin("::ffff:10.0.0.5")).status).toBe(404);
-      expect((await devLogin("127.0.0.1")).status).toBe(200);
-      expect((await devLogin("::1")).status).toBe(200);
+      const r = await fetch(`${local.url}/v1/auth/dev-login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-forwarded-for": "203.0.113.7" },
+        body: JSON.stringify({ githubId: 4242, login: "mallory" }),
+      });
+      expect(r.status).toBe(200);
     } finally {
-      await proxied.close();
+      await local.close();
     }
   });
 

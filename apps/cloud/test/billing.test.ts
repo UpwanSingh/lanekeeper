@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { pricesConfigured, translatePaddleEvent } from "../src/billing/paddle.ts";
 import {
   applyBillingEvent,
   type Billing,
@@ -56,5 +57,47 @@ describe("subscription state", () => {
     expect(planAllows("enterprise", "team")).toBe(true);
     expect(planAllows("team", "enterprise")).toBe(false);
     expect(planAllows("free", "free")).toBe(true);
+  });
+});
+
+describe("Paddle plan from prices", () => {
+  const event = (...prices: string[]) => ({
+    event_id: "evt_1",
+    event_type: "subscription.created",
+    occurred_at: T0,
+    data: {
+      id: "sub_1",
+      status: "active",
+      custom_data: { org_id: "org1" },
+      transaction_id: "txn_1",
+      items: prices.map((id) => ({ quantity: 2, price: { id } })),
+    },
+  });
+  const prices = { teamMonth: "pri_team_m", teamYear: "pri_team_y", enterprise: ["pri_ent"] };
+  const planOf = (...ids: string[]) => {
+    const t = translatePaddleEvent(event(...ids), { prices });
+    return t?.event.kind === "subscription" ? t.event.plan : null;
+  };
+
+  it("classifies only configured prices, and fails closed on any other", () => {
+    expect(planOf("pri_team_m")).toBe("team");
+    expect(planOf("pri_team_y", "pri_team_m")).toBe("team");
+    expect(planOf("pri_ent")).toBe("enterprise");
+    expect(planOf("pri_ent", "pri_team_m")).toBe("enterprise");
+    // Anything that isn't a configured price is no paid plan at all (it used to be recorded as Enterprise).
+    expect(planOf("pri_unknown")).toBeNull();
+    expect(planOf("pri_team_m", "pri_unknown")).toBeNull();
+    expect(planOf()).toBeNull();
+  });
+
+  it("knows which checkout created a subscription, and classifies nothing without price ids", () => {
+    expect(translatePaddleEvent(event("pri_team_m"), { prices })).toMatchObject({
+      transactionId: "txn_1",
+      created: true,
+    });
+    expect(pricesConfigured({})).toBe(false);
+    expect(pricesConfigured({ enterprise: ["pri_ent"] })).toBe(false);
+    expect(pricesConfigured({ teamMonth: "pri_team_m" })).toBe(true);
+    expect(translatePaddleEvent(event("pri_team_m"), { prices: {} })).toBeNull();
   });
 });

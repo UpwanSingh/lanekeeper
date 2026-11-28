@@ -77,7 +77,8 @@ beforeAll(async () => {
   });
   const state = new URL(install.headers.get("location")!).searchParams.get("state")!;
   await fetch(`${cloud.url}/v1/slack/oauth/callback?code=c&state=${encodeURIComponent(state)}`, {
-    headers: { Cookie: (install.headers.get("set-cookie") ?? "").split(";")[0]! },
+    // The browser that finishes the install sends its session along with the state cookie.
+    headers: { Cookie: `${(install.headers.get("set-cookie") ?? "").split(";")[0]!}; ${owner.cookie}` },
     redirect: "manual",
   });
   await owner.call("PATCH", "/v1/orgs/acme/slack", { channel: { id: "C1", name: "eng" } });

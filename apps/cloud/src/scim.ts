@@ -8,7 +8,7 @@ import { appendAudit } from "./audit.ts";
 import type { App } from "./auth.ts";
 import { newId, newSecret, sha256Hex } from "./crypto.ts";
 import { type Db, d1 } from "./db.ts";
-import { removeMember } from "./store.ts";
+import { lastUsedStale, removeMember } from "./store.ts";
 
 const USER_SCHEMA = "urn:ietf:params:scim:schemas:core:2.0:User";
 const LIST = "urn:ietf:params:scim:api:messages:2.0:ListResponse";
@@ -213,18 +213,19 @@ scim.use("*", async (c, next) => {
   if (!token || !TOKEN_RE.test(token))
     return scimError(401, "Send the organization's SCIM token as a bearer token.");
   const db = d1(c.env.DB);
-  const row = await db.first<{ org_id: string }>(
-    "SELECT org_id FROM scim_tokens WHERE token_hash = ?",
+  const row = await db.first<{ org_id: string; last_used_at: string | null }>(
+    "SELECT org_id, last_used_at FROM scim_tokens WHERE token_hash = ?",
     await sha256Hex(token),
   );
   if (!row) return scimError(401, "This SCIM token isn't valid (it may have been replaced).");
   c.set("scimOrg", row.org_id);
   c.set("orgId", row.org_id);
-  await db.run(
-    "UPDATE scim_tokens SET last_used_at = ? WHERE org_id = ?",
-    new Date().toISOString(),
-    row.org_id,
-  );
+  if (lastUsedStale(row.last_used_at))
+    await db.run(
+      "UPDATE scim_tokens SET last_used_at = ? WHERE org_id = ?",
+      new Date().toISOString(),
+      row.org_id,
+    );
   await next();
 });
 
@@ -320,6 +321,11 @@ scim.post("/Users", async (c) => {
   };
   const name =
     body.displayName ?? ([body.name?.givenName, body.name?.familyName].filter(Boolean).join(" ") || null);
+  // The person may first sign in only through the org's SSO connection as it is now (see scimUserByEmail).
+  const conn = await db.first<{ issuer: string }>(
+    "SELECT issuer FROM sso_connections WHERE org_id = ?",
+    orgId,
+  );
   await db.batch([
     {
       // Like SSO users: no GitHub account, so a negative synthetic github_id, and the user name as the login.
@@ -334,8 +340,8 @@ scim.post("/Users", async (c) => {
       ],
     },
     {
-      sql: `INSERT INTO scim_users (org_id, id, user_id, user_name, external_id, active, resource_json, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      sql: `INSERT INTO scim_users (org_id, id, user_id, user_name, external_id, active, resource_json, created_at, updated_at, sso_issuer)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       params: [
         orgId,
         row.id,
@@ -346,6 +352,7 @@ scim.post("/Users", async (c) => {
         row.resource_json,
         now,
         now,
+        conn?.issuer ?? null,
       ],
     },
   ]);
@@ -415,17 +422,19 @@ scim.delete("/Users/:id", async (c) => {
 
 /**
  * For SSO sign-in: the provisioned person with this email in the org, if any (so their first SSO sign-in reaches
- * the same Lanekeeper user, and a deactivated person can't come back through just-in-time membership).
+ * the same Lanekeeper user, and a deactivated person can't come back through just-in-time membership). `ssoIssuer`
+ * is the only issuer allowed to link a first sign-in to them: the org's connection when they were provisioned, or
+ * its first connection if it had none yet (null until then).
  */
 export async function scimUserByEmail(
   db: Db,
   orgId: string,
   email: string,
-): Promise<{ userId: string; active: boolean } | null> {
-  const row = await db.first<{ user_id: string; active: number }>(
-    "SELECT user_id, active FROM scim_users WHERE org_id = ? AND user_name = ?",
+): Promise<{ userId: string; active: boolean; ssoIssuer: string | null } | null> {
+  const row = await db.first<{ user_id: string; active: number; sso_issuer: string | null }>(
+    "SELECT user_id, active, sso_issuer FROM scim_users WHERE org_id = ? AND user_name = ?",
     orgId,
     email.toLowerCase(),
   );
-  return row ? { userId: row.user_id, active: row.active === 1 } : null;
+  return row ? { userId: row.user_id, active: row.active === 1, ssoIssuer: row.sso_issuer } : null;
 }

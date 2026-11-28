@@ -24,6 +24,7 @@ const OPTIONAL_KEYS = [
   "PADDLE_WEBHOOK_SECRET",
   "PADDLE_PRICE_TEAM_MONTH",
   "PADDLE_PRICE_TEAM_YEAR",
+  "PADDLE_PRICE_ENTERPRISE",
   "SLACK_CLIENT_ID",
   "SLACK_CLIENT_SECRET",
   "SLACK_API_URL",
@@ -91,6 +92,12 @@ function clientAddress(incoming: IncomingMessage, trustProxy: boolean): string {
 
 /** Starts the server; the returned handle stops the HTTP listener, closes the DB, and clears the timer. */
 export async function startServer(opts: ServerOptions): Promise<RunningServer> {
+  // Dev sign-in trusts a loopback caller, and behind a trusted proxy the caller's address comes from
+  // x-forwarded-for: together, anyone who can reach the server could claim to be 127.0.0.1 and sign in as anyone.
+  if (opts.trustProxy && opts.env?.DEV_LOGIN === "1")
+    throw new Error(
+      "DEV_LOGIN=1 and TRUST_PROXY=1 can't be used together: dev sign-in is for a local server without a proxy.",
+    );
   const port = opts.port ?? Number(process.env.PORT ?? 8080);
   const hostname = opts.hostname ?? process.env.HOST ?? "127.0.0.1";
   const { db, close: closeDb } = await openServerDb(opts.databasePath);
@@ -122,7 +129,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   if (seatTimer > 0)
     timer = setInterval(() => {
       if (env.PADDLE_API_KEY) void syncSeats(env).catch((err) => console.error("seat sync", err));
-      void auditDaily(d1(db), env.AUDIT_ARCHIVE).catch((err) => console.error("audit daily", err));
+      // No subrequest limit here: run the bounded batches back to back until every org is done.
+      void (async () => {
+        while ((await auditDaily(d1(db), env.AUDIT_ARCHIVE)).remaining);
+      })().catch((err) => console.error("audit daily", err));
     }, seatTimer);
 
   const trustProxy = opts.trustProxy ?? false;
