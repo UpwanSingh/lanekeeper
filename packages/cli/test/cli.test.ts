@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { mockServer } from "../../../apps/cloud/test/mock-server.ts";
 import { type FixtureRepo, makeRepo } from "../../../e2e/fixtures/make-repo.ts";
+import { sendTelemetry, telemetryEvent, telemetryUrl } from "../src/telemetry.ts";
 
 const BIN = fileURLToPath(new URL("../src/bin.ts", import.meta.url));
 const AUTH = "export function login(user: string): boolean {\n  return user.length > 0;\n}\n";
@@ -257,6 +258,62 @@ describe("lk telemetry", () => {
       expect(endpoint.requests).toHaveLength(2);
     } finally {
       await endpoint.close();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("sends nothing when no endpoint is configured, and says so", async () => {
+    const saved = process.env.LANEKEEPER_TELEMETRY_URL;
+    delete process.env.LANEKEEPER_TELEMETRY_URL;
+    try {
+      expect(telemetryUrl()).toBeNull();
+      const calls: unknown[] = [];
+      const event = telemetryEvent("doctor", 12, 0, "0.0.0");
+      expect(event).not.toBeNull();
+      await sendTelemetry(event!, async (...args) => {
+        calls.push(args);
+        return new Response("{}");
+      });
+      expect(calls).toHaveLength(0);
+    } finally {
+      if (saved !== undefined) process.env.LANEKEEPER_TELEMETRY_URL = saved;
+    }
+    const home = mkdtempSync(join(tmpdir(), "lk-home-"));
+    try {
+      const r = spawnSync(process.execPath, [BIN, "telemetry", "on"], {
+        encoding: "utf8",
+        env: { ...withoutEndpoints(), NO_COLOR: "1", LANEKEEPER_HOME: home },
+        timeout: 60_000,
+      });
+      expect(r.status).toBe(0);
+      expect(r.stdout).toContain("No telemetry server is configured");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
+/** This process's environment without any configured Lanekeeper server or telemetry endpoint. */
+function withoutEndpoints(): NodeJS.ProcessEnv {
+  const { LANEKEEPER_API_URL: _api, LANEKEEPER_TELEMETRY_URL: _telemetry, ...env } = process.env;
+  return env;
+}
+
+describe("team commands without a server", () => {
+  it("refuse to sign in anywhere when no server is configured, instead of a built-in default", () => {
+    const home = mkdtempSync(join(tmpdir(), "lk-home-"));
+    try {
+      for (const args of [["login"], ["whoami"], ["logout"]]) {
+        const r = spawnSync(process.execPath, [BIN, ...args], {
+          encoding: "utf8",
+          env: { ...withoutEndpoints(), NO_COLOR: "1", LANEKEEPER_HOME: home },
+          timeout: 60_000,
+        });
+        expect(r.status, args.join(" ")).toBe(2);
+        expect(r.stderr).toContain("No team server is configured");
+        expect(r.stdout).not.toContain("Open ");
+      }
+    } finally {
       rmSync(home, { recursive: true, force: true });
     }
   });

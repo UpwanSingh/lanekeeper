@@ -13,9 +13,12 @@ your team's room, so a lane on a colleague's laptop clashes with yours exactly l
 ## Turning it on
 
 ```sh
-lk login                     # confirm the code in the browser
+lk login --server <url>      # confirm the code in the browser
 lk sync on --org acme        # link this repository to your team
 ```
+
+Until the hosted service exists there is no default server: pass your own with `--server` (or set
+`LANEKEEPER_API_URL`), and `lk login` says so when neither is set.
 
 `lk sync on` links the repository on this machine and sets `sync.enabled: true` in `.lanekeeper/config.yml` if
 the file doesn't say otherwise; commit that so teammates sync too. `lk sync status` shows the connection, and

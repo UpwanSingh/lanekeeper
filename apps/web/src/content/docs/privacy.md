@@ -45,8 +45,9 @@ Off by default. After `lk telemetry on`, each command you run sends one anonymou
 - the Lanekeeper version, the OS and the CPU architecture.
 
 The event has no id, so it can't be tied to you, your machine or a repository. It never includes paths, symbol names
-or code. Agent hooks never send events. `DO_NOT_TRACK=1` stops events even when telemetry is on. Events go to
-`https://api.lanekeeper.dev/v1/telemetry`, which logs them and stores nothing else.
+or code. Agent hooks never send events. `DO_NOT_TRACK=1` stops events even when telemetry is on. There is no hosted
+endpoint yet, so events are sent only when `LANEKEEPER_TELEMETRY_URL` names a server (its `/v1/telemetry`, which
+logs them and stores nothing else); without it nothing leaves your machine, and `lk telemetry` says so.
 
 ## The dashboard and the team service
 

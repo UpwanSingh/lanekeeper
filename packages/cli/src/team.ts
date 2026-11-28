@@ -26,7 +26,7 @@ import { enableInConfig, hashedInConfig } from "./sync-config.ts";
 const SERVER_OPTION: CommandDef["options"] extends (infer O)[] | undefined ? O : never = {
   name: "server",
   type: "string",
-  description: "Team server URL (default https://api.lanekeeper.dev, or LANEKEEPER_API_URL).",
+  description: "Team server URL (or LANEKEEPER_API_URL). There is no hosted server yet, so one is required.",
 };
 
 const ApiError = z.object({ error: z.object({ code: z.string(), message: z.string() }) });
@@ -74,8 +74,19 @@ function signedIn(server: string): { token: string; login: string } {
   return creds;
 }
 
-/** The --server option's value, or the default server. */
-const serverOf = (ctx: Ctx) => apiUrl(typeof ctx.values.server === "string" ? ctx.values.server : undefined);
+/**
+ * The --server option's value, or LANEKEEPER_API_URL. There is no built-in default: no hosted service exists yet,
+ * and a default on a domain the project doesn't own would send sign-ins and lane data to whoever registers it.
+ */
+function serverOf(ctx: Ctx): string {
+  const given = typeof ctx.values.server === "string" ? ctx.values.server : process.env.LANEKEEPER_API_URL;
+  if (!given)
+    throw new TeamError(
+      "no_server",
+      "No team server is configured: there is no hosted Lanekeeper service yet. Pass --server <url> (or set LANEKEEPER_API_URL) for a self-hosted server.",
+    );
+  return apiUrl(given);
+}
 
 export const teamCommands = (VERSION: string): CommandDef[] => [
   {

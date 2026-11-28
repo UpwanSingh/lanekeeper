@@ -30,8 +30,10 @@ import {
 } from "@lanekeeper/protocol";
 import { z } from "zod";
 import { ago, c, clashLine, print, printJson, ruleLabel, severityLabel, table, until } from "./output.ts";
+import { REPO } from "./project.ts";
 import { initRepo, uninstallRepo } from "./setup.ts";
 import { teamCommands } from "./team.ts";
+import { telemetryUrl } from "./telemetry.ts";
 
 export const VERSION = "0.1.0";
 
@@ -575,7 +577,15 @@ const doctor: CommandDef = {
       );
     }
     add("team sync", true, "off (local only)");
-    add("telemetry", true, readSettings().telemetry ? "on (anonymous)" : "off");
+    add(
+      "telemetry",
+      true,
+      !readSettings().telemetry
+        ? "off"
+        : telemetryUrl()
+          ? "on (anonymous)"
+          : "on, but no server is configured",
+    );
     if (ctx.json) printJson(checks);
     else
       for (const ch of checks)
@@ -603,6 +613,10 @@ const telemetry: CommandDef = {
       return EXIT.error;
     }
     print(`Telemetry is ${settings.telemetry ? "on" : "off"}.`);
+    if (settings.telemetry && !telemetryUrl())
+      print(
+        "No telemetry server is configured (there is no hosted one yet), so nothing is sent. Set LANEKEEPER_TELEMETRY_URL to send events to your own.",
+      );
     return EXIT.ok;
   },
 };
@@ -645,7 +659,7 @@ const init: CommandDef = {
     for (const r of report) print(`  ${r.action.padEnd(9)} ${r.path}${r.note ? c.dim(` (${r.note})`) : ""}`);
     if (ctx.values.plugin)
       print(
-        "\nClaude Code: install the plugin in a session:\n  /plugin marketplace add UpwanSingh/lanekeeper\n  /plugin install lanekeeper@lanekeeper",
+        `\nClaude Code: install the plugin in a session:\n  /plugin marketplace add ${REPO}\n  /plugin install lanekeeper@lanekeeper`,
       );
     print(
       '\nCodex reads AGENTS.md. For its MCP server, add to ~/.codex/config.toml:\n  [mcp_servers.lanekeeper]\n  command = "lanekeeper"\n  args = ["mcp", "--agent", "codex"]',

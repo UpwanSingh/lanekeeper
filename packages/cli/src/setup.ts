@@ -8,6 +8,7 @@ import { isDeepStrictEqual } from "node:util";
 import { daemonPaths } from "@lanekeeper/daemon";
 import { hex16 } from "@lanekeeper/protocol/hash";
 import { z } from "zod";
+import { ACTION_REPO, SITE_URL } from "./project.ts";
 
 export type Action = "created" | "updated" | "unchanged" | "skipped" | "removed" | "restored";
 
@@ -67,7 +68,7 @@ Lanekeeper's hooks tell you, before and after each edit, when your change collid
 - Before a large refactor run \`lk claim "<path-or-file#symbol>" -m "what you are doing"\`; \`lk status\` shows
   what other lanes are doing.`;
 
-const CONFIG = `# Lanekeeper configuration: https://lanekeeper.pages.dev/docs/config
+const CONFIG = `# Lanekeeper configuration: ${SITE_URL}/docs/config
 # base: origin/main   # branch lanes are compared against (auto-detected when unset)
 mode: warn            # warn: tell agents about clashes; block: deny edits that would break another lane
 ignore: []            # globs left out of analysis, e.g. ["**/*.generated.ts"]
@@ -100,7 +101,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - uses: lanekeeper/action@v1
+      - uses: ${ACTION_REPO}@v1
 `;
 
 const hook = (event: string) => ({

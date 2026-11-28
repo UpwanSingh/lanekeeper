@@ -74,8 +74,13 @@ describe("lk init / lk uninstall", () => {
     expect(readFileSync(join(repo.dir, ".cursor/rules/lanekeeper.mdc"), "utf8")).toMatch(
       /^---\ndescription: .+\nalwaysApply: true\n---\n/,
     );
-    expect(readFileSync(join(repo.dir, ".github/workflows/lanekeeper.yml"), "utf8")).toContain(
-      "lanekeeper/action@v1",
+    // The Action comes from the owner's account; nobody owns a `lanekeeper` organization, and whoever registered
+    // it would run code in every CI that `lk init --ci` set up.
+    const workflow = readFileSync(join(repo.dir, ".github/workflows/lanekeeper.yml"), "utf8");
+    expect(workflow).toContain("      - uses: UpwanSingh/lanekeeper-action@v1\n");
+    expect(workflow).not.toMatch(/uses: lanekeeper\//);
+    expect(readFileSync(join(repo.dir, ".lanekeeper/config.yml"), "utf8")).toMatch(
+      /^# Lanekeeper configuration: https:\/\/getlanekeeper\.pages\.dev\/docs\/config\n/,
     );
   });
 

@@ -8,7 +8,7 @@
     "url": "git+https://github.com/UpwanSingh/lanekeeper.git",
     "directory": "packages/cli"
   },
-  "homepage": "https://lanekeeper.pages.dev",
+  "homepage": "https://getlanekeeper.pages.dev",
   "type": "module",
   "bin": {
     "lanekeeper": "./src/bin.ts",
