@@ -8,6 +8,7 @@ import {
   clashId,
   type Delta,
   type LaneChangeSet,
+  MAX_CHANGE_SET_BYTES,
   MIN_PROTOCOL_VERSION,
   PROTOCOL_VERSION,
   type RoomState,
@@ -15,9 +16,12 @@ import {
   type ServerMessage,
   type SyncedChangeSet,
   type SyncedLane,
+  shrinkChangeSet,
   syncClaimId,
 } from "@lanekeeper/protocol";
 import { claimTargetsOverlap, detectClashes, type RulesConfig } from "@lanekeeper/rules";
+
+export { MAX_CHANGE_SET_BYTES } from "@lanekeeper/protocol";
 
 /** A lane with no update for this long is idle, then stale (PLAN.md §18). */
 export const IDLE_AFTER_MS = 15 * 60_000;
@@ -36,14 +40,20 @@ export const MAX_LANES_PER_MACHINE = 50;
 export const MAX_LANES = 200;
 export const MAX_CLAIMS_PER_LANE = 20;
 export const MAX_CLAIMS = 100;
-/** Serialized size of one lane's change set, and of every lane, change set and claim together. */
-export const MAX_CHANGE_SET_BYTES = 1_000_000;
+/**
+ * Serialized size of every lane, change set and claim together (one change set is trimmed to
+ * MAX_CHANGE_SET_BYTES, from @lanekeeper/protocol, rather than refused).
+ */
 export const MAX_ROOM_BYTES = 10_000_000;
+/** What one member's machines may hold together: a quarter of the room, so no member can fill it alone. */
+export const MAX_LANES_PER_USER = 50;
+export const MAX_CLAIMS_PER_USER = 25;
+export const MAX_USER_BYTES = MAX_ROOM_BYTES / 4;
 /** Clashes the room keeps (most severe first), each rule's per lane pair, and the uses or files one lists. */
 export const MAX_CLASHES = 500;
 export const MAX_CLASHES_PER_PAIR = 20;
 const MAX_LISTED = 20;
-/** A machine seen this recently is never forgotten to make room for another. */
+/** A machine seen this recently is never forgotten to make room for another (save its own user's without lanes). */
 const EVICT_UNSEEN_MS = 60 * 60_000;
 /** Claim answers remembered so a replayed claim_create gets the same answer. */
 const CLAIM_RESULTS = 1000;
@@ -105,6 +115,16 @@ function refuse(
   message: string,
 ): RoomOutput {
   return { ...NONE, reply: [{ type: "error", id, code, message }] };
+}
+
+/** The refusal for a member over their share of the room. */
+function tooMany(what: string): string {
+  return `one member's machines may hold at most ${what} in this room; remove some first`;
+}
+
+/** A lane as the room keeps it: active no later than the room received it (a client's clock can't keep it alive). */
+function received(lane: SyncedLane, now: string): SyncedLane {
+  return Date.parse(lane.lastActivityAt) > Date.parse(now) ? { ...lane, lastActivityAt: now } : lane;
 }
 
 export class Room {
@@ -294,25 +314,58 @@ export class Room {
     this.seen.delete(machineId);
   }
 
+  /** The machines of `userId` the room knows. */
+  machinesOf(userId: string): string[] {
+    return [...this.machines].filter(([, u]) => u === userId).map(([m]) => m);
+  }
+
   /**
-   * Makes room for a new machine of `userId`: past MAX_MACHINES_PER_USER (or MAX_MACHINES in the room), the least
-   * recently seen machine without lanes goes, the user's own first. Returns the forgotten machine, null when none
-   * could go (every candidate has lanes), or undefined when there was room anyway.
+   * Removes machines with their lanes and claims (the host calls it when their user left the org or their
+   * credential was revoked). Returns the broadcast, nothing when none of them was in the room.
    */
-  private makeRoomFor(userId: string, now: string): string | null | undefined {
-    const mine = [...this.machines].filter(([, u]) => u === userId).map(([m]) => m);
-    const full = this.machines.size >= MAX_MACHINES;
-    if (mine.length < MAX_MACHINES_PER_USER && !full) return undefined;
+  removeMachines(machineIds: Iterable<string>, now: string, config: RulesConfig): RoomOutput {
+    const ids = new Set(machineIds);
+    const lanes = [...this.lanes.values()].filter((l) => ids.has(l.machineId)).map((l) => l.id);
+    const forgotten = [...ids].filter((m) => this.machines.has(m));
+    for (const m of forgotten) this.forget(m);
+    const delta: Delta = {};
+    if (lanes.length) delta.removedLanes = lanes.flatMap((id) => this.removeLane(id));
+    const out = lanes.length ? this.changed(delta, { now, config }, new Set(lanes)) : this.changed(delta);
+    if (forgotten.length) out.forgottenMachines = forgotten;
+    return out;
+  }
+
+  /**
+   * The machine to forget so a new machine of `userId` fits: past MAX_MACHINES_PER_USER (or MAX_MACHINES in the
+   * room), the least recently seen machine without lanes, the user's own first; a user at their cap may also
+   * replace their own machine with lanes unseen for EVICT_UNSEEN_MS (an old devcontainer), whose lanes then
+   * leave. Never another user's machine with lanes. Returns null when none can go, undefined when there is room.
+   */
+  private victimFor(userId: string, now: string): string | null | undefined {
+    const mine = this.machinesOf(userId);
+    const atCap = mine.length >= MAX_MACHINES_PER_USER;
+    if (!atCap && this.machines.size < MAX_MACHINES) return undefined;
     const withLanes = new Set([...this.lanes.values()].map((l) => l.machineId));
     const recent = Date.parse(now) - EVICT_UNSEEN_MS;
-    const candidates = (mine.length >= MAX_MACHINES_PER_USER ? mine : [...this.machines.keys()])
+    const unseen = (m: string) => Date.parse(this.machineSeen.get(m) ?? now) < recent;
+    const bySeen = (a: string, b: string) =>
+      (this.machineSeen.get(a) ?? "").localeCompare(this.machineSeen.get(b) ?? "");
+    const candidates = (atCap ? mine : [...this.machines.keys()])
       .filter((m) => !withLanes.has(m))
-      .filter((m) => mine.includes(m) || Date.parse(this.machineSeen.get(m) ?? now) < recent)
-      .sort((a, b) => (this.machineSeen.get(a) ?? "").localeCompare(this.machineSeen.get(b) ?? ""));
-    const victim = candidates[0];
-    if (!victim) return null;
-    this.forget(victim);
-    return victim;
+      .filter((m) => mine.includes(m) || unseen(m))
+      .sort(bySeen);
+    if (!candidates.length && atCap) candidates.push(...mine.filter(unseen).sort(bySeen));
+    return candidates[0] ?? null;
+  }
+
+  /** The lanes of `userId`'s machines. */
+  private userLanes(userId: string): SyncedLane[] {
+    return [...this.lanes.values()].filter((l) => this.machines.get(l.machineId) === userId);
+  }
+
+  /** Serialized size of `userId`'s lanes with their change sets and claims (bounded by MAX_USER_BYTES). */
+  private userBytes(userId: string): number {
+    return this.userLanes(userId).reduce((n, l) => n + this.laneBytes(l.id), 0);
   }
 
   // ---------------------------------------------------------------------------------------------------------
@@ -334,17 +387,40 @@ export class Room {
     // Checked before the machine is registered, so a refused hello leaves nothing behind.
     if (msg.lanes.length > MAX_LANES_PER_MACHINE)
       return refuse(msg.id, "bad_message", `at most ${MAX_LANES_PER_MACHINE} lanes per machine`);
+    const victim = this.machines.has(ctx.machineId) ? undefined : this.victimFor(ctx.userId, ctx.now);
+    if (victim === null)
+      return refuse(
+        msg.id,
+        "rate_limited",
+        this.machines.size >= MAX_MACHINES
+          ? `this room already has ${MAX_MACHINES} machines`
+          : `you already have ${MAX_MACHINES_PER_USER} machines with lanes in this room; remove lanes from one first`,
+      );
     const reported = new Set(msg.lanes.map((l) => l.id));
-    // Lanes this machine no longer has (worktrees removed while it was offline) leave the room.
-    const gone = [...this.lanes.values()].filter((l) => l.machineId === ctx.machineId && !reported.has(l.id));
+    // Lanes this machine no longer has (worktrees removed while it was offline) leave the room, as do those of
+    // the machine it replaces.
+    const gone = [...this.lanes.values()].filter(
+      (l) => (l.machineId === ctx.machineId && !reported.has(l.id)) || l.machineId === victim,
+    );
+    const goneIds = new Set(gone.map((l) => l.id));
     // A machine reports only its own lanes; ids another machine already holds are not taken over.
-    const lanes = msg.lanes.filter((l) => {
-      const held = this.lanes.get(l.id);
-      return l.machineId === ctx.machineId && (!held || held.machineId === ctx.machineId);
-    });
+    const lanes = msg.lanes
+      .filter((l) => {
+        const held = this.lanes.get(l.id);
+        return l.machineId === ctx.machineId && (!held || held.machineId === ctx.machineId);
+      })
+      .map((l) => received(l, ctx.now));
     const added = lanes.filter((l) => !this.lanes.has(l.id)).length;
     if (this.lanes.size - gone.length + added > MAX_LANES)
       return refuse(msg.id, "bad_message", `this room is full: it keeps at most ${MAX_LANES} lanes`);
+    // The user's lanes that stay, on this machine and their others.
+    const kept = [...this.lanes.values()].filter(
+      (l) =>
+        !goneIds.has(l.id) &&
+        (l.machineId === ctx.machineId || this.machines.get(l.machineId) === ctx.userId),
+    );
+    if (kept.length + added > MAX_LANES_PER_USER)
+      return refuse(msg.id, "bad_message", tooMany(`${MAX_LANES_PER_USER} lanes`));
     const goneBytes = gone.reduce((n, l) => n + this.laneBytes(l.id), 0);
     const grows = lanes.reduce((n, l) => {
       const held = this.lanes.get(l.id);
@@ -352,18 +428,14 @@ export class Room {
     }, 0);
     if (this.bytes() - goneBytes + grows > MAX_ROOM_BYTES)
       return refuse(msg.id, "bad_message", `this room is full: it keeps at most ${MAX_ROOM_BYTES} bytes`);
+    if (kept.reduce((n, l) => n + this.laneBytes(l.id), 0) + grows > MAX_USER_BYTES)
+      return refuse(msg.id, "bad_message", tooMany(`${MAX_USER_BYTES} bytes`));
     const forgottenMachines: string[] = [];
     if (!this.machines.has(ctx.machineId)) {
-      const forgotten = this.makeRoomFor(ctx.userId, ctx.now);
-      if (forgotten === null)
-        return refuse(
-          msg.id,
-          "rate_limited",
-          this.machines.size >= MAX_MACHINES
-            ? `this room already has ${MAX_MACHINES} machines`
-            : `you already have ${MAX_MACHINES_PER_USER} machines with lanes in this room; remove lanes from one first`,
-        );
-      if (forgotten) forgottenMachines.push(forgotten);
+      if (victim) {
+        this.forget(victim);
+        forgottenMachines.push(victim);
+      }
       this.machines.set(ctx.machineId, ctx.userId);
     }
     this.machineSeen.set(ctx.machineId, ctx.now);
@@ -440,21 +512,31 @@ export class Room {
           };
         if (!this.lanes.has(msg.lane.id) && this.lanes.size >= MAX_LANES)
           return refuse(msg.id, "bad_message", `this room is full: it keeps at most ${MAX_LANES} lanes`);
-        const size = sizeOf(msg.changeSet);
-        if (size > MAX_CHANGE_SET_BYTES)
-          return refuse(
-            msg.id,
-            "bad_message",
-            `this change set is ${size} bytes; the room keeps at most ${MAX_CHANGE_SET_BYTES} per lane`,
-          );
-        const held = this.lanes.get(msg.lane.id);
-        const old = this.changeSets.get(msg.lane.id);
+        if (!this.lanes.has(msg.lane.id) && this.userLanes(ctx.userId).length >= MAX_LANES_PER_USER)
+          return refuse(msg.id, "bad_message", tooMany(`${MAX_LANES_PER_USER} lanes`));
+        // Over the cap, a trimmed copy replaces the lane's change set: refusing would leave the old one, and
+        // teammates would miss every clash the new edits make.
+        const { changeSet, trimmed } = shrinkChangeSet(msg.changeSet);
+        const lane = received(msg.lane, ctx.now);
+        const size = sizeOf(changeSet);
+        const held = this.lanes.get(lane.id);
+        const old = this.changeSets.get(lane.id);
         const was = (held ? sizeOf(held) : 0) + (old ? sizeOf(old) : 0);
-        if (this.bytes() - was + sizeOf(msg.lane) + size > MAX_ROOM_BYTES)
+        if (this.bytes() - was + sizeOf(lane) + size > MAX_ROOM_BYTES)
           return refuse(msg.id, "bad_message", `this room is full: it keeps at most ${MAX_ROOM_BYTES} bytes`);
-        this.lanes.set(msg.lane.id, msg.lane);
-        this.changeSets.set(msg.lane.id, msg.changeSet);
-        return this.changed({ lanes: [msg.lane], changeSets: [msg.changeSet] }, ctx);
+        if (this.userBytes(ctx.userId) - was + sizeOf(lane) + size > MAX_USER_BYTES)
+          return refuse(msg.id, "bad_message", tooMany(`${MAX_USER_BYTES} bytes`));
+        this.lanes.set(lane.id, lane);
+        this.changeSets.set(lane.id, changeSet);
+        const out = this.changed({ lanes: [lane], changeSets: [changeSet] }, ctx);
+        if (trimmed.length)
+          out.reply.push({
+            type: "warning",
+            id: msg.id,
+            code: "change_set_trimmed",
+            message: `this change set is ${sizeOf(msg.changeSet)} bytes; the room keeps at most ${MAX_CHANGE_SET_BYTES} per lane, so it ${trimmed.join(", ")}`,
+          });
+        return out;
       }
       case "lane_remove": {
         if (!this.lanes.has(msg.laneId)) return notFound(`lane ${msg.laneId}`);
@@ -487,14 +569,17 @@ export class Room {
             };
         }
         const held = [...this.claims.values()].filter((c) => c.laneId === msg.laneId).length;
-        if (held >= MAX_CLAIMS_PER_LANE || this.claims.size >= MAX_CLAIMS)
+        if (held >= MAX_CLAIMS_PER_LANE)
           return refuse(
             msg.id,
             "bad_message",
-            held >= MAX_CLAIMS_PER_LANE
-              ? `a lane holds at most ${MAX_CLAIMS_PER_LANE} claims; release one first`
-              : `this room is full: it keeps at most ${MAX_CLAIMS} claims`,
+            `a lane holds at most ${MAX_CLAIMS_PER_LANE} claims; release one first`,
           );
+        if (this.claims.size >= MAX_CLAIMS)
+          return refuse(msg.id, "bad_message", `this room is full: it keeps at most ${MAX_CLAIMS} claims`);
+        const mine = new Set(this.userLanes(ctx.userId).map((l) => l.id));
+        if ([...this.claims.values()].filter((c) => mine.has(c.laneId)).length >= MAX_CLAIMS_PER_USER)
+          return refuse(msg.id, "bad_message", tooMany(`${MAX_CLAIMS_PER_USER} claims`));
         const claim: Claim = {
           id: syncClaimId(ctx.machineId, msg.id),
           laneId: msg.laneId,
@@ -507,6 +592,8 @@ export class Room {
         };
         if (this.bytes() + sizeOf(claim) > MAX_ROOM_BYTES)
           return refuse(msg.id, "bad_message", `this room is full: it keeps at most ${MAX_ROOM_BYTES} bytes`);
+        if (this.userBytes(ctx.userId) + sizeOf(claim) > MAX_USER_BYTES)
+          return refuse(msg.id, "bad_message", tooMany(`${MAX_USER_BYTES} bytes`));
         this.claims.set(claim.id, claim);
         const out = this.changed({ claims: [claim] }, ctx);
         out.reply.push({ type: "claim_result", id: msg.id, ok: true, claim });

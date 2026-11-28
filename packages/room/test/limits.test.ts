@@ -7,11 +7,14 @@ import {
   MAX_CHANGE_SET_BYTES,
   MAX_CLAIMS,
   MAX_CLAIMS_PER_LANE,
+  MAX_CLAIMS_PER_USER,
   MAX_CLASHES,
   MAX_CLASHES_PER_PAIR,
   MAX_LANES,
+  MAX_LANES_PER_USER,
   MAX_MACHINES_PER_USER,
   MAX_ROOM_BYTES,
+  MAX_USER_BYTES,
   Room,
   type RoomOutput,
 } from "../src/index.ts";
@@ -97,16 +100,17 @@ describe("room bounds", () => {
     );
   });
 
-  it("refuses a change set over MAX_CHANGE_SET_BYTES and keeps the room within MAX_ROOM_BYTES", () => {
+  it("trims a change set over MAX_CHANGE_SET_BYTES and keeps the room within MAX_ROOM_BYTES", () => {
     const room = new Room();
     const files = (n: number, tag: string) =>
       added(Array.from({ length: n }, (_, i) => `src/${tag}/${i}.ts`));
     apply(room, "mac-a", hello("mac-a"));
     const huge = changeSet("A", { files: files(40_000, "a") });
-    expect(error(apply(room, "mac-a", update(lane("A", "mac-a"), huge)))?.message).toMatch(
-      /at most 1000000 per lane/,
-    );
+    const out = apply(room, "mac-a", update(lane("A", "mac-a"), huge));
+    expect(error(out)).toBeUndefined();
+    expect(out.reply.find((m) => m.type === "warning")?.message).toMatch(/at most 1000000 per lane/);
     expect(JSON.stringify(huge).length).toBeGreaterThan(MAX_CHANGE_SET_BYTES);
+    expect(JSON.stringify(room.state().changeSets[0]).length).toBeLessThanOrEqual(MAX_CHANGE_SET_BYTES);
     let refused: string | undefined;
     for (let i = 0; i < 20 && !refused; i++) {
       const machine = `mac-${i % 5}`;
@@ -163,7 +167,162 @@ describe("room bounds", () => {
   });
 });
 
+describe("fair shares", () => {
+  const FUTURE = "2099-01-01T00:00:00.000Z";
+  const many = (machineId: string, n: number, extra: Partial<SyncedLane> = {}) =>
+    Array.from({ length: n }, (_, i) => lane(`${machineId}-L${i}`, machineId, extra));
+
+  it("keeps one member from filling the room with lanes dated in the future", () => {
+    // The review's roomfill scenario: one member, four machine ids, 50 lanes each, dated 2099.
+    const room = new Room();
+    const refused: string[] = [];
+    for (const m of ["m1", "m2", "m3", "m4"]) {
+      const e = error(apply(room, m, hello(m, many(m, 50, { lastActivityAt: FUTURE })), T0, "mallory"));
+      if (e) refused.push(e.message);
+    }
+    expect(room.state().lanes).toHaveLength(MAX_LANES_PER_USER);
+    expect(refused).toHaveLength(3);
+    expect(refused[0]).toMatch(`${MAX_LANES_PER_USER} lanes`);
+    // The room keeps its own receive time, not the client's.
+    expect(new Set(room.state().lanes.map((l) => l.lastActivityAt))).toEqual(new Set([T0]));
+    // A teammate still gets in.
+    expect(error(apply(room, "ana1", hello("ana1", [lane("ana-L", "ana1")]), T0, "ana"))).toBeUndefined();
+    // Updates can't push a lane into the future either.
+    apply(room, "m1", update(lane("m1-L0", "m1", { lastActivityAt: FUTURE })), at(1), "mallory");
+    expect(room.state().lanes.find((l) => l.id === "m1-L0")?.lastActivityAt).toBe(at(1));
+    // Thirty days later the member's lanes have left the room.
+    const later = new Date(Date.parse(T0) + 30 * 24 * 60 * 60_000).toISOString();
+    room.tick(later, config);
+    expect(room.state().lanes.filter((l) => l.machineId.startsWith("m"))).toEqual([]);
+  });
+
+  it("keeps an older activity time a machine reports", () => {
+    const room = new Room();
+    apply(room, "mac-a", hello("mac-a", [lane("A", "mac-a", { lastActivityAt: at(-60) })]), T0);
+    expect(room.state().lanes[0]?.lastActivityAt).toBe(at(-60));
+  });
+
+  it("caps each member's lanes across their machines", () => {
+    const room = new Room();
+    apply(room, "a1", hello("a1", many("a1", 30)), T0, "ana");
+    const out = apply(room, "a2", hello("a2", many("a2", 30)), T0, "ana");
+    expect(error(out)?.message).toMatch(`${MAX_LANES_PER_USER} lanes`);
+    expect(room.snapshot().machines?.a2).toBeUndefined();
+    apply(room, "a2", hello("a2", many("a2", 20)), T0, "ana");
+    expect(room.state().lanes).toHaveLength(MAX_LANES_PER_USER);
+    expect(error(apply(room, "a2", update(lane("a2-extra", "a2")), T0, "ana"))?.message).toMatch(
+      `${MAX_LANES_PER_USER} lanes`,
+    );
+    // Replacing a lane the member already has is fine.
+    expect(error(apply(room, "a2", update(lane("a2-L0", "a2")), T0, "ana"))).toBeUndefined();
+  });
+
+  it("caps each member's claims across their lanes", () => {
+    const room = new Room();
+    apply(room, "a1", hello("a1", many("a1", 2)), T0, "ana");
+    for (let i = 0; i < MAX_CLAIMS_PER_USER; i++)
+      expect(error(apply(room, "a1", claim(`a1-L${i % 2}`, `src/${i}/**`), T0, "ana"))).toBeUndefined();
+    expect(error(apply(room, "a1", claim("a1-L1", "src/x/**"), T0, "ana"))?.message).toMatch(
+      `${MAX_CLAIMS_PER_USER} claims`,
+    );
+    apply(room, "b1", hello("b1", [lane("B", "b1")]), T0, "bea");
+    expect(error(apply(room, "b1", claim("B", "lib/**"), T0, "bea"))).toBeUndefined();
+  });
+
+  it("caps each member's bytes across their lanes", () => {
+    const room = new Room();
+    const big = (tag: string) =>
+      changeSet(tag, { files: added(Array.from({ length: 18_000 }, (_, i) => `src/${tag}/${i}.ts`)) });
+    apply(room, "a1", hello("a1"), T0, "ana");
+    let refused: string | undefined;
+    for (let i = 0; i < 6 && !refused; i++)
+      refused = error(apply(room, "a1", update(lane(`L${i}`, "a1"), big(`L${i}`)), T0, "ana"))?.message;
+    expect(refused).toMatch(`${MAX_USER_BYTES} bytes`);
+    expect(room.bytes()).toBeLessThanOrEqual(MAX_USER_BYTES);
+    apply(room, "b1", hello("b1"), T0, "bea");
+    expect(error(apply(room, "b1", update(lane("B", "b1"), big("B")), T0, "bea"))).toBeUndefined();
+  });
+
+  it("drops a member's machines, lanes and claims when they leave", () => {
+    const room = new Room();
+    apply(room, "a1", hello("a1", [lane("A1", "a1")]), T0, "ana");
+    apply(room, "a2", hello("a2", [lane("A2", "a2")]), T0, "ana");
+    apply(room, "a1", claim("A1", "src/**"), T0, "ana");
+    apply(room, "b1", hello("b1", [lane("B", "b1")]), T0, "bea");
+    apply(room, "b1", update(lane("B", "b1"), changeSet("B", { files: added(["src/x.ts"]) })), T0, "bea");
+    apply(room, "a2", update(lane("A2", "a2"), changeSet("A2", { files: added(["src/x.ts"]) })), T0, "ana");
+    expect(room.state().clashes.length).toBeGreaterThan(0);
+    expect(room.machinesOf("ana").sort()).toEqual(["a1", "a2"]);
+    const out = room.removeMachines(room.machinesOf("ana"), at(1), config);
+    expect(out.broadcast[0]).toMatchObject({ type: "delta", delta: { removedLanes: ["A1", "A2"] } });
+    expect(out.forgottenMachines?.sort()).toEqual(["a1", "a2"]);
+    expect(room.state().lanes.map((l) => l.id)).toEqual(["B"]);
+    expect(room.state().claims).toEqual([]);
+    expect(room.state().clashes).toEqual([]);
+    expect(Object.keys(room.snapshot().machines ?? {})).toEqual(["b1"]);
+    expect(room.removeMachines(["nobody"], at(2), config).broadcast).toEqual([]);
+  });
+});
+
+describe("oversized change sets", () => {
+  it("stores and sends a trimmed change set in place of the old one, and warns the sender", () => {
+    const room = new Room();
+    apply(room, "mac-a", hello("mac-a", [lane("A", "mac-a")]));
+    apply(room, "mac-b", hello("mac-b", [lane("B", "mac-b")]));
+    apply(room, "mac-a", update(lane("A", "mac-a"), changeSet("A", { files: added(["old/file.ts"]) })));
+    apply(room, "mac-b", update(lane("B", "mac-b"), changeSet("B", { files: added(["src/f/7.ts"]) })));
+    expect(room.state().clashes).toEqual([]);
+    // About 1.1 MB, mostly uses: the files fit, the detail doesn't.
+    const files = added(Array.from({ length: 300 }, (_, i) => `src/f/${i}.ts`));
+    const referencesAdded = Array.from({ length: 6_000 }, (_, i) => ({
+      laneId: "A",
+      fromSymbolId: `ts:src/use/${i}.ts#caller${i}`,
+      file: `src/use/${i}.ts`,
+      line: i + 1,
+      targetName: `someExportedFunction${i}`,
+      resolved: `ts:src/lib/${i}.ts#someExportedFunction${i}`,
+      confidence: 0.9,
+    }));
+    const cs = changeSet("A", { files, referencesAdded });
+    expect(JSON.stringify(cs).length).toBeGreaterThan(1_100_000);
+    const msg = update(lane("A", "mac-a"), cs);
+    const out = apply(room, "mac-a", msg);
+    expect(error(out)).toBeUndefined();
+    expect(out.reply).toContainEqual({
+      type: "warning",
+      id: msg.id,
+      code: "change_set_trimmed",
+      message: expect.stringMatching(/uses/),
+    });
+    expect(out.reply).toContainEqual({ type: "ack", id: msg.id });
+    const stored = room.state().changeSets.find((c) => c.laneId === "A")!;
+    expect(stored.files.map((f) => f.path)).toEqual(files.map((f) => f.path));
+    expect(JSON.stringify(stored).length).toBeLessThanOrEqual(MAX_CHANGE_SET_BYTES);
+    const delta = out.broadcast.find((m) => m.type === "delta");
+    expect(delta?.type === "delta" && delta.delta.changeSets).toEqual([stored]);
+    // Teammates see the clash the new files make.
+    expect(room.state().clashes.map((c) => c.rule)).toContain("R4");
+    // A replay of the same message is acknowledged once more, not re-applied.
+    expect(apply(room, "mac-a", msg).reply).toEqual([{ type: "ack", id: msg.id }]);
+  });
+});
+
 describe("machines", () => {
+  it("replaces a member's long-unseen machine even with lanes when they are at MAX_MACHINES_PER_USER", () => {
+    const room = new Room();
+    for (let i = 0; i < MAX_MACHINES_PER_USER; i++)
+      apply(room, `m${i}`, hello(`m${i}`, [lane(`L${i}`, `m${i}`)]), at(i), "ana");
+    apply(room, "m0", claim("L0", "src/**"), at(1), "ana");
+    const later = at(24 * 60);
+    const out = apply(room, "m-new", hello("m-new", [lane("new", "m-new")]), later, "ana");
+    expect(error(out)).toBeUndefined();
+    expect(out.forgottenMachines).toEqual(["m0"]);
+    expect(out.broadcast[0]).toMatchObject({ type: "delta", delta: { removedLanes: ["L0"] } });
+    expect(room.state().lanes.map((l) => l.id)).not.toContain("L0");
+    expect(room.state().claims).toEqual([]);
+    expect(Object.keys(room.snapshot().machines ?? {})).toHaveLength(MAX_MACHINES_PER_USER);
+  });
+
   it("replaces a user's least recently seen machine without lanes past MAX_MACHINES_PER_USER", () => {
     const room = new Room();
     for (let i = 0; i < MAX_MACHINES_PER_USER; i++) apply(room, `m${i}`, hello(`m${i}`), at(i), "ana");
