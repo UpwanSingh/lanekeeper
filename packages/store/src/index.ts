@@ -276,6 +276,19 @@ export class Store {
     };
   }
 
+  /**
+   * Keeps the parse cache at most `maxRows` entries, dropping the oldest written first. Every pending edit and
+   * every snapshot adds a row nothing else removes; a dropped entry only costs a re-parse. Returns how many went.
+   */
+  pruneParseCache(maxRows: number): number {
+    const n = this.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM parse_cache")?.n ?? 0;
+    if (n <= maxRows) return 0;
+    return this.db.run(
+      "DELETE FROM parse_cache WHERE rowid IN (SELECT rowid FROM parse_cache ORDER BY rowid LIMIT ?)",
+      [n - maxRows],
+    ).changes;
+  }
+
   // ---- claims
 
   putClaim(c: Claim): void {

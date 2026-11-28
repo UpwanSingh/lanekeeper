@@ -112,6 +112,27 @@ describe("Store", () => {
     expect(cache.get("a.ts", "k2")).toBeUndefined();
   });
 
+  it("bounds the parse cache, dropping the oldest entries first", () => {
+    const { store } = open();
+    const cache = store.parseCache();
+    const parsed = (path: string) => ({
+      path,
+      lang: "ts" as const,
+      tier: 1 as const,
+      symbols: [],
+      refs: [],
+      imports: [],
+      envReads: [],
+      routes: [],
+      facts: [],
+    });
+    for (let i = 0; i < 10; i++) cache.set(`f${i}.ts`, `k${i}`, parsed(`f${i}.ts`));
+    expect(store.pruneParseCache(20)).toBe(0);
+    expect(store.pruneParseCache(4)).toBe(6);
+    expect(cache.get("f5.ts", "k5")).toBeUndefined();
+    for (let i = 6; i < 10; i++) expect(cache.get(`f${i}.ts`, `k${i}`)).toBeDefined();
+  });
+
   it("stores claims and lists only active ones", () => {
     const { store } = open();
     const claim = (id: string, expiresAt: string): Claim => ({

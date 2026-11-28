@@ -149,6 +149,9 @@ export interface StatusResult {
 /** Lane id → label, sent along with clashes so clients can name lanes in messages. */
 export type LaneLabels = Record<string, string>;
 
+/** The parse cache is never trimmed below this many entries (the in-memory cache's limit). */
+const PARSE_CACHE_MIN_ROWS = 20_000;
+
 export interface CheckEditResult {
   laneId: string;
   labels: LaneLabels;
@@ -396,6 +399,10 @@ export class Engine {
     this.base = base;
     this.baseCommit = commit;
     this.ctx = ctx;
+    // Pending edits and snapshots add parse-cache rows nothing else removes: trim it at each new base (and on
+    // start), leaving room for the whole tree twice over so the base index stays warm across restarts.
+    const pruned = this.store.pruneParseCache(Math.max(PARSE_CACHE_MIN_ROWS, 2 * ctx.index.paths.size));
+    if (pruned) this.log(`parse cache: dropped ${pruned} old entries`);
     return true;
   }
 
