@@ -1,6 +1,6 @@
 // CODEOWNERS (PLAN.md §23 `owners: { from: CODEOWNERS }`): who owns a path, so clash suggestions can name them.
 // GitHub's rules: patterns follow gitignore, the last matching line wins, and a line with no owners means nobody.
-import { globToRegExp } from "./glob.ts";
+import { compileGlob } from "./glob.ts";
 
 export interface OwnerRule {
   pattern: string;
@@ -39,7 +39,7 @@ export function parseCodeowners(text: string): OwnerRule[] {
 export function ownersFor(rules: OwnerRule[], path: string): string[] {
   for (let i = rules.length - 1; i >= 0; i--) {
     const r = rules[i]!;
-    if (r.globs.some((g) => globToRegExp(g).test(path))) return r.owners;
+    if (r.globs.some((g) => compileGlob(g).test(path))) return r.owners;
   }
   return [];
 }

@@ -2,7 +2,7 @@
 // `lk policy test`, so a decision is identical wherever it is made.
 import type { AgentKind, ClaimMode, ClaimTarget } from "@lanekeeper/protocol";
 import { parseSymbolId } from "@lanekeeper/protocol";
-import { globToRegExp } from "../glob.ts";
+import { compileGlob } from "../glob.ts";
 import type { Policy, PolicyRule } from "./schema.ts";
 
 export interface HeldClaim {
@@ -31,7 +31,7 @@ export interface PolicyDecision {
 }
 
 const matchesAny = (globs: string[] | undefined, value: string): boolean =>
-  globs?.some((g) => globToRegExp(g).test(value)) ?? false;
+  globs?.some((g) => compileGlob(g).test(value)) ?? false;
 
 /** Whether a rule's `match` selects this edit (no `match` means every path). */
 function ruleMatches(rule: PolicyRule, ctx: PolicyEditContext): boolean {
@@ -54,7 +54,7 @@ function appliesToAgent(rule: PolicyRule, kind: AgentKind): boolean {
  * (a whole-file rule): holding some other symbol in the same file does not cover a rule that targets a symbol.
  */
 function claimCovers(claim: HeldClaim, ctx: PolicyEditContext): boolean {
-  if (claim.target.type === "path") return globToRegExp(claim.target.glob).test(ctx.file);
+  if (claim.target.type === "path") return compileGlob(claim.target.glob).test(ctx.file);
   const claimFile = parseSymbolId(claim.target.symbolId)?.file;
   if (claimFile !== ctx.file) return false;
   return ctx.symbolId === undefined || claim.target.symbolId === ctx.symbolId;

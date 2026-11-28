@@ -1,9 +1,9 @@
 // `.lanekeeper/policy.yml` (PLAN.md §23): repo rules (and, later, org rules pushed from the cloud) that
 // constrain where and how agents may edit. Pure schema; the evaluator is in evaluate.ts.
-import { AgentKindSchema } from "@lanekeeper/protocol";
+import { AgentKindSchema, GlobSchema } from "@lanekeeper/protocol";
 import { z } from "zod";
 
-const Glob = z.string().min(1).max(500);
+const Glob = GlobSchema;
 const AgentKindOrAny = z.union([AgentKindSchema, z.literal("*")]);
 
 export const PolicyRuleSchema = z
