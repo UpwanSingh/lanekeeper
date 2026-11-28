@@ -82,6 +82,24 @@ from the footer; sitemap `<lastmod>` from git. Lighthouse's Agentic Browsing cat
 all five landing pages, next to 100 in the four standard categories). SETUP.md: Cloudflare bot and AI-crawler
 blocking stays off for the website.
 
+## Audit fixes: team room availability (2026-11-28)
+
+ADR 0025. Fixes for the availability audit's AV-1–AV-6, AV-9–AV-12 and AUTHZ-7, each with a regression test that
+fails without it. Detection compares lane pairs in about the smaller lane's size (sorted hunk sweep, cached
+per-lane indexes); globs run as a linear-time automaton (property-tested against the old regex translation) with a
+bounded cache; globs, claim targets and synced hunks are capped (hunks collapse, never refused). The room caps
+machines (10 per user, oldest lane-less one replaced), lanes, claims, bytes and clashes, forgets lanes and
+machines after 14 quiet days, and recomputes only what a change touches (a property test checks a full recompute
+would change nothing). The room core re-checks access in one query that includes enforced SSO, at most 20 sockets
+per message, closing after three failed checks; limits each user's messages and bytes across machines; caps
+connections; sends the room state once per socket; closes a socket a send fails on; batches clash history and
+audit writes once a minute. The self-host bounds each socket's queue with backpressure and closes idle rooms.
+Measured: the auditor's 24,000-hunk case 3,043 ms → 4 ms, a typical room's update 0.26 ms, hostile rooms at the
+caps 31–107 ms, the 45-character glob 440 ms → < 1 ms. Also: remote URLs normalize without a quadratic regex, and
+`sync.shareIntents` is described as the per-developer opt-in it now is. `pnpm check` (698 unit + 8 e2e) and
+`pnpm bench` (numbers unchanged) pass. Not measured in workerd: the DO memory and CPU limits, the WebSocket send
+limit and D1 subrequest accounting (see ADR 0025, Consequences).
+
 ## Environment (build machine)
 
 - macOS 26.7 arm64, Node 26.12.1, pnpm 12.23 (installed globally via npm; no corepack in Node 26), git 2.56.
@@ -122,8 +140,15 @@ blocking stays off for the website.
   because starting Node there takes several hundred ms. The test is not relaxed (CLAUDE.md rule 3). Options: make
   the Windows CI job non-blocking for that one test by decision, measure on a real Windows machine, or make the
   Windows hook path cheaper (for example the compiled Bun binary).
+- Team sync's plan (ADR 0025): a hostile member can still make each room message cost ~100 ms within the caps,
+  over the free plan's 10 ms CPU, and ordinary traffic at the rate limits can use up the free plan's account-wide
+  D1/DO daily write quotas. Launch team sync on Workers Paid, or measure in workerd and add per-org quotas first.
+  An owner "reset room" action needs an API route.
 
 ## Unverified in this environment
+
+- ADR 0025 room limits: measured in Node, not workerd. The DO memory limit, its CPU limits, the WebSocket limit for
+  sent messages and whether D1 calls from a DO count toward the 50-subrequest limit were not tested.
 
 - M14: nothing was published (no npm account, GHCR push, GitHub Release, tap or Action repository) and neither workflow has run on GitHub. The release signature in the dry run uses an ephemeral key; keyless Sigstore signing happens only in CI. The darwin-x64 and windows-x64 binaries were compiled but never run (no Rosetta, no Windows here). linux-x64 doesn't run under Docker's qemu emulation on this arm64 Mac: the default build aborts and the baseline build hangs. The release workflow's native smoke jobs are their first real run. Binaries are 114–140 MB. Advisory GHSA-px8p-9vwx-vf98 (fflate, build-time only via satori) is now overridden to the fixed 0.7.5.
 

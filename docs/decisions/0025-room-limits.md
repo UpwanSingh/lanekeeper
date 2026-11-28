@@ -1,0 +1,120 @@
+# 0025 — Team room limits: bounded work, memory and writes per room
+
+- Status: accepted
+- Date: 2026-11-28
+- Milestone: follow-up to M10 (cloud core), M13 (self-host) and ADR 0021 (hardening)
+
+## Context
+
+A pre-launch availability audit (findings AV-1 to AV-6, AV-9 to AV-12, and AUTHZ-7 from the authorization audit)
+showed that one member of an org (any GitHub account can start a trial org) could wedge or brick a team room:
+
+- R4 compared every hunk of one lane's file with every hunk of the other's, so two lanes with 24,000 hunks in one
+  file cost 3 s per recompute, on every later message from anyone (AV-1).
+- Globs compiled to backtracking regexes: `**/**/…/zzz` (45 characters) took 440 ms against one path, a policy
+  rule with 18 such segments 55 s; `*a*a*a*a*z` was polynomial-explosive. Claim targets had no length cap and no
+  plain-text check (AV-2, AV-11).
+- A room had no bound on claims, bytes or clashes: one machine's 50 lanes put 82 MB in the Durable Object and made
+  a 69 MB `room_state`, sent on every hello and `watch` (AV-3); one message could open 20,000 clashes, each written
+  to the audit log and clash history in D1 (AV-4).
+- Machine ids are chosen by the client and were never forgotten, so 200 made-up ids locked a room, and the
+  per-socket rate limit multiplied with them (AV-5).
+- The Node self-host queued every frame before the rate limit, and never closed a room (AV-6).
+- Each due socket cost 4 D1 queries per message, failures kept the socket, and sockets were unbounded (AV-9). The
+  rate limit counted messages, not bytes (AV-10). A failed send was logged and the client silently missed a
+  version (AV-12). Turning on enforced SSO did not close room sockets opened before (AUTHZ-7).
+
+Platform facts relied on (developers.cloudflare.com/durable-objects/platform/limits/, retrieved 2026-11-28):
+received WebSocket messages up to 32 MiB (the page lists no limit for sent ones); 30 s default CPU per request for
+SQLite-backed objects; 8 MB per string, BLOB or row. The 128 MB isolate memory limit and the free plan's 10 ms CPU,
+100,000 D1 rows written a day and 50 subrequests per invocation are from the Workers limits page as the auditor
+cited them; none of these were measured in workerd.
+
+## Decision
+
+**Detection is near-linear** (`packages/rules`). Each file's hunks are sorted and merged once (cached per change
+set) and two files are compared with one sweep that stops at the first contact. Per-lane indexes (files by path,
+edits and API changes by symbol and name, migrations by directory and sequence or table) make a lane pair cost
+about the smaller lane's size. `detectClashes` takes optional `only` (compare only pairs and claims a change
+touches), `maxPerPair` and `maxListed`; the defaults keep the daemon, CI and bench output unchanged (`pnpm bench`:
+same numbers).
+
+**Globs match in linear time.** The glob is parsed exactly as the old regex translation read it and run as a
+Thompson automaton (at most path length × glob size steps), with a literal prefix and suffix check first. A
+property test compares it with the old translation on thousands of random globs and paths. Compiled globs are kept
+in an LRU of 1,000.
+
+**Schema limits** (`packages/protocol`): a glob in a policy or config file is at most 512 characters and 64
+segments (`GlobSchema`); a claim target is one plain line of at most 2,048 characters (hashed globs are longer) and
+64 segments. Synced hunks are collapsed, not refused: past 1,000 per file and 20,000 per change set, touching
+hunks merge first (no line lost), then the closest neighbours, so R4 may over-report for such an edit but never
+miss one. Existing caps stay: 20,000 files, 20,000 symbol changes, 50,000 references, 1.5 MB per message.
+
+**Room limits** (`packages/room`): 200 machines, 10 machines per user (a new one replaces that user's least
+recently seen machine without lanes; never another user's), 50 lanes per machine, 200 lanes, 20 claims per lane,
+100 claims, 1,000,000 bytes per change set, 10,000,000 bytes of lanes, change sets and claims; over a cap the
+message is refused with `bad_message` and a sentence naming the cap. Clashes: at most 20 per rule per lane pair, 20
+uses or files listed in one, 500 per room (most severe kept). Lanes quiet for 14 days leave the room; machines
+without lanes unseen for 14 days are forgotten (also in storage). A change recomputes only what it can affect:
+pairs with the changed lanes, new or removed claims, and every claim of a lane that left, was relabeled or changed
+key. A property test checks after every step of random sessions that a full recompute would change nothing.
+
+**Room core** (`apps/cloud/src/room-core.ts`, both hosts):
+
+- Rate limits: per user and machine 200 burst / 20 a second (as before), per user across machines 400 / 50, and
+  per user 8 MB burst / 1 MB a second of message bytes.
+- Connections: 200 per room, 20 per user (refused with 429 before the upgrade).
+- The full room state goes to a socket once (hello or watch); a second request is refused.
+- Access re-check: one query joins membership, the token or session, and the org's SSO connection; the plan is
+  read once per window for the room. A member whose sign-in didn't come through the org's enforced SSO is closed
+  with 4001, owners exempt, as `requireSsoIfEnforced` rules on the API. At most 20 due sockets are re-checked per
+  message or alarm (oldest first); the rest keep receiving until their turn, which comes with the next messages.
+  A re-check that can't reach the database keeps the socket once (availability), and closes it after three in a
+  row (1011), since a reconnect goes through the API's full check.
+- Sends: a send that throws, or a message over 30 MB, closes that socket (1011) so it reconnects and resyncs; the
+  others still get the message.
+- Clash history and audit: clash changes go to a `clash_log` table in the room's own storage in the same
+  transaction as the clashes, one row per clash (later changes replace earlier). They are written to D1 at most
+  once a minute (the first change in a quiet room at once), at most 100 clashes per flush, history first (upserts,
+  safe to repeat), then the audit events. A clash that opened and resolved between flushes leaves no record; one
+  that resolved and reopened is not audited again. At most 5 Slack alerts per message or alarm.
+
+**Self-host** (`apps/server/src/room.ts`): a socket may have 32 messages or 12 MB waiting for its room; while any
+wait the socket is paused (TCP backpressure), and past either bound it is closed with 1008. A file-backed room with
+no sockets and no work for 10 minutes is closed with its SQLite handle and reopened from its file on the next
+request, which first runs the alarm to catch up.
+
+## Measurements
+
+Apple M-series, Node 24, the real `Room` and `ClientMessageSchema` (scripts in the audit's scratch directory,
+`worst.ts` added): before → after.
+
+- Auditor's AV-1 case (two lanes, one file, 24,000 interleaved hunks): second update 3,043 ms → 4 ms (the hunks
+  collapse to 1,000; `detectClashes` on the uncollapsed sets takes < 100 ms); an unrelated claim afterwards
+  1,736 ms → 0.2 ms.
+- Typical room (5 machines × 3 lanes, 40 files, 20 symbol changes, 40 uses each): a lane update recomputes in
+  0.26 ms (median), 0.4 ms (max).
+- Hostile rooms at the caps: 17 lanes of 10 files × 1,000 interleaved hunks plus 100 claims (9.7 MB): 31 ms per
+  update; 23 lanes of 10,000 identical added files plus 100 wildcard claims with no literal part (9.7 MB, 500
+  clashes): 107 ms per update; 200 lanes that all break each other's calls (500 clashes): 36 ms per update.
+  `room_state` at the byte cap: 9.9 MB, 19 ms to serialize.
+- Globs: the auditor's 45-character glob 440 ms → < 1 ms; the 18-segment policy rule 55 s → < 1 ms; 200 wildcard
+  globs × 10,000 paths 0.1–0.6 µs per match.
+- AV-3: one machine's 50 big lanes +82 MB heap / 69 MB `room_state` → +9 MB / 2.9 MB.
+- AV-4: one message's clashes 20,000 → 20 (per-pair cap); D1 writes are at most 100 clashes a minute per room.
+
+## Consequences
+
+- The free plan's 10 ms CPU is met by a typical room's recompute, not by a hostile room at the caps (up to about
+  110 ms per message here, slower on Workers). Plan the team-sync launch on Workers Paid, or measure in workerd
+  first. The account-wide D1 and DO write quotas of the free plan can still be used up by ordinary-looking traffic
+  at the rate limits (a few rows per message); only a paid plan or per-org quotas remove that.
+- A member can still slow their own team's room within the caps; an owner removing them stops new messages, and
+  their lanes leave after 14 days. A "reset room" action for owners needs an API route (not built here).
+- Re-checks beyond 20 per message lag: a revoked socket in a room with many due sockets may receive a few more
+  deltas before its turn. Up to two failed re-checks in a row keep a socket (fail open), the third closes it.
+- Clash history and the audit log are coalesced per minute: a clash that flaps inside a minute is not recorded,
+  and history appears up to a minute late after the first change.
+- Incremental recompute plus the room-wide clash cap can differ from a full recompute only when the cap is hit (a
+  clash dropped for the cap returns when its lanes next change).
+- Re-check if Cloudflare documents a limit for sent WebSocket messages below 30 MB, or the DO memory limit changes.
