@@ -382,10 +382,11 @@ export class SyncClient {
   /**
    * The room refused a queued message as rate_limited: wait for its budget to refill, then resend just the
    * refused messages, one at a time and oldest first, before anything newer. Reconnecting instead would replay
-   * the whole outbox into the same limit.
+   * the whole outbox into the same limit. `seq` is undefined when the message has left the outbox meanwhile (a
+   * newer renewal replaced it): only the wait remains.
    */
-  private hold(seq: number, id: string): void {
-    this.refused.add(seq);
+  private hold(seq: number | undefined, id: string): void {
+    if (seq !== undefined) this.refused.add(seq);
     this.holding = true;
     if (this.probe === id) this.probe = null;
     if (this.holdTimer || this.probe) return;
@@ -508,11 +509,14 @@ export class SyncClient {
       case "error": {
         this.o.log(`sync: the room refused ${parsed.id ?? "a message"}: ${parsed.code} ${parsed.message}`);
         const seq = parsed.id === undefined ? undefined : this.seqById.get(parsed.id);
+        // Rate limited, a message rather than the hello: wait and resend it if it is still queued. One that left
+        // the outbox meanwhile (a newer renewal replaced it) needs nothing, save the wait when it was the one
+        // message in flight while holding. Never a reconnect, which would replay the outbox into the same limit.
+        if (parsed.code === "rate_limited" && parsed.id !== undefined && parsed.id !== this.helloId) {
+          if (seq !== undefined || this.probe === parsed.id) this.hold(seq, parsed.id);
+          return;
+        }
         if (parsed.id !== undefined && seq !== undefined) {
-          if (parsed.code === "rate_limited") {
-            this.hold(seq, parsed.id);
-            return;
-          }
           // A message the room will never accept would block the outbox forever.
           if (parsed.code !== "internal") {
             const queued = this.o.store.peekOutbox(1, seq - 1)[0];

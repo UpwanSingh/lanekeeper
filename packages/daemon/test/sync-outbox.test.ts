@@ -231,6 +231,47 @@ describe("a rate-limited replay", () => {
     c.sync.stop();
   });
 
+  it("doesn't reconnect when a message it already replaced is rate limited", async () => {
+    const c = client();
+    const ws = online(c);
+    c.arbiter().renewed(["c1"], 30);
+    const [older] = ws.messages() as [ClientMessage];
+    // A newer renewal replaces the queued one before the room's answer to it arrives.
+    c.arbiter().renewed(["c1"], 31);
+    const newer = ws.messages()[1]!;
+    expect(queued()).toEqual([newer]);
+    ws.answer({ type: "error", id: older.id, code: "rate_limited", message: "slow down" });
+    expect(ws.closed).toBe(false);
+    ws.answer({ type: "ack", id: newer.id });
+    expect(queued()).toEqual([]);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(FakeSocket.all).toHaveLength(1);
+    expect(ws.messages()).toHaveLength(2);
+    // A refused hello still reconnects: nothing else would retry it.
+    ws.answer({ type: "error", id: ws.sent[0]!.id, code: "rate_limited", message: "too many machines" });
+    expect(ws.closed).toBe(true);
+    c.sync.stop();
+  });
+
+  it("keeps waiting when the message it resent alone is replaced and then rate limited", async () => {
+    const c = client();
+    const ws = online(c);
+    c.arbiter().renewed(["c1"], 30);
+    const [first] = ws.messages() as [ClientMessage];
+    ws.answer({ type: "error", id: first.id, code: "rate_limited", message: "slow down" });
+    await until("the refused renewal again", () => ws.messages().length === 2);
+    // Replaced while it is the one message in flight, then refused again: the client waits and goes on.
+    c.arbiter().renewed(["c1"], 31);
+    ws.answer({ type: "error", id: first.id, code: "rate_limited", message: "slow down" });
+    expect(ws.closed).toBe(false);
+    const isNewer = (m: ClientMessage) => m.type === "claim_renew" && m.ttlMinutes === 31;
+    await until("the newer renewal", () => ws.messages().some(isNewer));
+    ws.answer({ type: "ack", id: ws.messages().find(isNewer)!.id });
+    expect(queued()).toEqual([]);
+    expect(FakeSocket.all).toHaveLength(1);
+    c.sync.stop();
+  });
+
   it("keeps the reconnect backoff until the outbox has gone through", async () => {
     const c = client();
     c.local.set("a", { lane: lane("a"), changeSet: changeSet("a", ["a.ts"]) });
