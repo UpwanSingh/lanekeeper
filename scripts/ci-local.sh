@@ -26,12 +26,13 @@ post() { # job state description
 
 run() { # job command...
   job=$1; shift
+  case $job in macos-check) where="natively on a $(uname -sm) host" ;; *) where="in a Linux container on a $(uname -sm) host" ;; esac
   echo "== $job ($sha)"
-  post "$job" pending "running on $(uname -sm)"
+  post "$job" pending "running locally, $where"
   if (cd "$work/repo" && "$@") > "$work/$job.log" 2>&1; then
-    echo "   passed"; post "$job" success "passed on $(uname -sm)"
+    echo "   passed"; post "$job" success "passed locally, $where"
   else
-    echo "   FAILED, last lines of $work/$job.log:"; tail -25 "$work/$job.log"; post "$job" failure "failed on $(uname -sm)"
+    echo "   FAILED, last lines of $work/$job.log:"; tail -25 "$work/$job.log"; post "$job" failure "failed locally, $where"
     status=1
   fi
 }
