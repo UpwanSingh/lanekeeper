@@ -106,7 +106,8 @@ class Automaton implements GlobMatcher {
     const last = Math.max(...[..."*?{},"].map((c) => glob.lastIndexOf(c)));
     // `a/**` also matches `a`, so a trailing slash of the prefix is optional.
     this.prefix = glob.slice(0, first).replace(/\/$/, "");
-    this.suffix = glob.slice(last + 1);
+    // `**/a` also matches `a`, so a leading slash of the suffix is optional.
+    this.suffix = glob.slice(last + 1).replace(/^\//, "");
   }
 
   private node(kind: number, arg: number, out1: number, out2: number): number {

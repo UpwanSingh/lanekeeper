@@ -208,66 +208,74 @@ describe("machines", () => {
 });
 
 describe("incremental recompute", () => {
-  it("leaves the room exactly as a full recompute would after every change", () => {
-    let s = 5;
-    const pick = (n: number) => {
-      s = (s * 1103515245 + 12345) & 0x7fffffff;
-      return s % n;
-    };
-    const room = new Room();
-    const machines = ["m0", "m1", "m2", "m3"];
-    for (const m of machines) apply(room, m, hello(m));
-    const symbols = ["ts:src/a.ts#login", "ts:src/a.ts#logout", "ts:src/b.ts#Cls"];
-    for (let step = 0; step < 300; step++) {
-      const m = machines[pick(machines.length)]!;
-      const laneId = `${m}-L${pick(3)}`;
-      const labels = ["main", "auth", laneId];
-      const kind = pick(10);
-      let msg: ClientMessage;
-      if (kind < 6) {
-        const change = (sid: string): SymbolChange => ({
-          laneId,
-          symbolId: sid,
-          kind: "function",
-          changeType: pick(2) ? "signature_changed" : "body_changed",
-          exported: true,
-          after: { signatureHash: `s${pick(2)}`, bodyHash: `b${pick(2)}` },
-        });
-        msg = update(
-          lane(laneId, m, { label: labels[pick(3)]!, baseRef: pick(5) ? "origin/main" : "origin/dev" }),
-          changeSet(laneId, {
-            files: added(["src/a.ts", "src/b.ts", "x.py"].filter(() => pick(2))),
-            symbolChanges: symbols.filter(() => pick(3) === 0).map(change),
-            referencesAdded: symbols
-              .filter(() => pick(3) === 0)
-              .map((sid) => ({
-                laneId,
-                fromSymbolId: null,
-                file: "src/use.ts",
-                line: 1,
-                targetName: sid.slice(sid.indexOf("#") + 1),
-                resolved: sid,
-                confidence: 0.9,
-              })),
-          }),
-        );
-      } else if (kind < 8) msg = claim(laneId, ["src/**", "*.py", "src/a.ts"][pick(3)]!);
-      else if (kind < 9) {
-        const mine = room.state().claims.filter((c) => c.laneId === laneId);
-        msg = mine.length
-          ? { id: id(), type: "claim_release", claimId: mine[0]!.id }
-          : { id: id(), type: "lane_remove", laneId };
-      } else
-        msg = hello(
-          m,
-          room.state().lanes.filter((l) => l.machineId === m && pick(2)),
-        );
-      apply(room, m, msg, at(step));
-      const full = new Room(JSON.parse(JSON.stringify(room.snapshot())));
-      const out = full.recompute(at(step), config);
-      expect([step, msg.type, out.broadcast]).toEqual([step, msg.type, []]);
-    }
-  });
+  it.each([5, 17, 99, 2026])(
+    "leaves the room exactly as a full recompute would after every change (seed %i)",
+    (seed) => {
+      let s = seed;
+      const pick = (n: number) => {
+        // mulberry32
+        s = (s + 0x6d2b79f5) | 0;
+        let t = Math.imul(s ^ (s >>> 15), 1 | s);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) % n;
+      };
+      const room = new Room();
+      const machines = ["m0", "m1", "m2", "m3"];
+      for (const m of machines) apply(room, m, hello(m));
+      const symbols = ["ts:src/a.ts#login", "ts:src/a.ts#logout", "ts:src/b.ts#Cls"];
+      for (let step = 0; step < 500; step++) {
+        const m = machines[pick(machines.length)]!;
+        const laneId = `${m}-L${pick(3)}`;
+        const labels = ["main", "auth", laneId];
+        const kind = pick(10);
+        let msg: ClientMessage;
+        if (kind < 6) {
+          const change = (sid: string): SymbolChange => ({
+            laneId,
+            symbolId: sid,
+            kind: "function",
+            changeType: pick(2) ? "signature_changed" : "body_changed",
+            exported: true,
+            after: { signatureHash: `s${pick(2)}`, bodyHash: `b${pick(2)}` },
+          });
+          msg = update(
+            lane(laneId, m, { label: labels[pick(3)]!, baseRef: pick(5) ? "origin/main" : "origin/dev" }),
+            changeSet(laneId, {
+              files: added(["src/a.ts", "src/b.ts", "x.py"].filter(() => pick(2))),
+              symbolChanges: symbols.filter(() => pick(3) === 0).map(change),
+              referencesAdded: symbols
+                .filter(() => pick(3) === 0)
+                .map((sid) => ({
+                  laneId,
+                  fromSymbolId: null,
+                  file: "src/use.ts",
+                  line: 1,
+                  targetName: sid.slice(sid.indexOf("#") + 1),
+                  resolved: sid,
+                  confidence: 0.9,
+                })),
+            }),
+          );
+        } else if (kind < 8) msg = claim(laneId, ["src/**", "*.py", "src/a.ts"][pick(3)]!);
+        else if (kind < 9) {
+          const mine = room.state().claims.filter((c) => c.laneId === laneId);
+          msg = mine.length
+            ? { id: id(), type: "claim_release", claimId: mine[0]!.id }
+            : { id: id(), type: "lane_remove", laneId };
+        } else
+          msg = hello(
+            m,
+            room.state().lanes.filter((l) => l.machineId === m && pick(2)),
+          );
+        apply(room, m, msg, at(step));
+        // The host's alarm: claims expire on time (a full run skips expired claims too).
+        if (room.nextAlarm() !== null && room.nextAlarm()! <= at(step)) room.tick(at(step), config);
+        const full = new Room(JSON.parse(JSON.stringify(room.snapshot())));
+        const out = full.recompute(at(step), config);
+        expect([step, msg.type, out.broadcast]).toEqual([step, msg.type, []]);
+      }
+    },
+  );
 
   it("recomputes a 200-lane room for one lane's update in a few milliseconds", () => {
     const room = new Room();

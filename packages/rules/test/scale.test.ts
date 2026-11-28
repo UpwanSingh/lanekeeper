@@ -25,8 +25,11 @@ const r5Id = (claim: Claim, editor: string) => clashId("R5", [claim.laneId, edit
 function rng(seed: number) {
   let s = seed;
   return (n: number) => {
-    s = (s * 1103515245 + 12345) & 0x7fffffff;
-    return s % n;
+    // mulberry32
+    s = (s + 0x6d2b79f5) | 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) % n;
   };
 }
 
