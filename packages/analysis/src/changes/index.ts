@@ -4,6 +4,7 @@ import {
   type LaneChangeSet,
   type LanekeeperConfig,
   parseSymbolId,
+  type ReferenceAdded,
   type SymbolChange,
 } from "@lanekeeper/protocol";
 import { matchesGlob } from "@lanekeeper/rules";
@@ -52,9 +53,21 @@ interface LaneCacheEntry {
   overlay: Map<string, IndexedFile | null>;
   /** Base versions of the lane's changed files, reused by pre-edit projection. */
   baseBlobs: Map<string, Blob>;
+  /** Each changed file's references and its base version's reference keys, for lane-wide subtraction. */
+  fileRefs: Map<string, Pick<FileDiff, "refs" | "baseRefKeys">>;
 }
 
-function included(config: LanekeeperConfig, path: string): boolean {
+/** References new to the lane: every file's references minus every file's base references (by target). */
+function laneRefs(files: Iterable<Pick<FileDiff, "refs" | "baseRefKeys">>): ReferenceAdded[] {
+  const all = [...files];
+  return subtractRefs(
+    all.flatMap((d) => d.refs),
+    all.flatMap((d) => d.baseRefKeys),
+  );
+}
+
+/** Whether the analysis looks at `path`: not ignored in the config and not a file it always skips. */
+export function includedPath(config: LanekeeperConfig, path: string): boolean {
   return !isSkippedPath(path) && !config.ignore.some((g) => matchesGlob(path, g));
 }
 
@@ -65,7 +78,7 @@ export async function createChangeContext(
   config: LanekeeperConfig,
   parseCache: ParseCache = new MemoryParseCache(),
 ): Promise<ChangeContext> {
-  const index = await buildSymbolIndex(repoRoot, baseCommit, parseCache, (p) => included(config, p));
+  const index = await buildSymbolIndex(repoRoot, baseCommit, parseCache, (p) => includedPath(config, p));
   return { repoRoot, baseCommit, config, index, parseCache, laneCache: new Map() };
 }
 
@@ -152,10 +165,7 @@ function assemble(
     for (const [id, rules] of d.suppressedSymbols) suppressed.set(id, rules);
   }
   // Compare references lane-wide by target, so code that moved between functions or files isn't "new".
-  cs.referencesAdded = subtractRefs(
-    diffs.flatMap((d) => d.refs),
-    diffs.flatMap((d) => d.baseRefKeys),
-  );
+  cs.referencesAdded = laneRefs(diffs);
   cs.symbolChanges.push(...pairRenames(laneId, removed, added, contents, suppressed));
   cs.symbolChanges = keepReexported(cs.symbolChanges, view);
   return sortSet(cs);
@@ -189,7 +199,9 @@ export async function computeCommitChangeSet(
   if (hit?.key === key) return { changeSet: hit.changeSet, snapshot: commit, cached: true };
 
   const base = await mergeBase(worktree, commit, ctx.baseCommit);
-  const files = (await diffNameStatus(worktree, base, commit)).filter((f) => included(ctx.config, f.path));
+  const files = (await diffNameStatus(worktree, base, commit)).filter((f) =>
+    includedPath(ctx.config, f.path),
+  );
   const hunkPaths = files.flatMap((f) => (f.oldPath ? [f.oldPath, f.path] : [f.path]));
   const [hunks, blobs] = await Promise.all([
     diffTreeHunks(worktree, base, commit, hunkPaths),
@@ -248,7 +260,12 @@ export async function computeCommitChangeSet(
     const blob = f.status === "A" ? undefined : blobs.get(`${base}:${f.oldPath ?? f.path}`);
     if (blob) baseBlobs.set(f.oldPath ?? f.path, blob);
   }
-  ctx.laneCache.set(laneId, { key, changeSet, overlay, baseBlobs });
+  const fileRefs = new Map(
+    versions.map(
+      (v, i) => [v.file.path, { refs: diffs[i]!.refs, baseRefKeys: diffs[i]!.baseRefKeys }] as const,
+    ),
+  );
+  ctx.laneCache.set(laneId, { key, changeSet, overlay, baseBlobs, fileRefs });
   return { changeSet, snapshot: commit, cached: false };
 }
 
@@ -297,7 +314,7 @@ export async function projectEdit(
   edit: PendingEdit,
 ): Promise<LaneChangeSet> {
   const path = (isAbsolute(edit.file) ? relative(worktree, edit.file) : edit.file).split("\\").join("/");
-  if (path.startsWith("..") || !included(ctx.config, path)) return current;
+  if (path.startsWith("..") || !includedPath(ctx.config, path)) return current;
   const existing = current.files.find((f) => f.path === path);
   const oldPath = existing?.oldPath ?? path;
   const working = await readWorking(worktree, path);
@@ -305,12 +322,15 @@ export async function projectEdit(
   if (next === null) return current;
 
   const baseSpec = `${current.baseCommit}:${oldPath}`;
-  // The full computation already read the base version of every file the lane changed.
-  const known = ctx.laneCache.get(current.laneId)?.baseBlobs.get(oldPath);
-  const baseBlob: Blob | null =
-    existing?.status === "A"
-      ? null
-      : (known ?? (await catFileBatch(worktree, [baseSpec])).get(baseSpec) ?? null);
+  // The full computation already read the base version of every file the lane changed. A file the lane hasn't
+  // touched yet (an agent's first edit to it, the usual case) is read from git once and kept: the base commit
+  // doesn't change, and a git spawn per hook call is most of the budget on Windows.
+  const cache = ctx.laneCache.get(current.laneId);
+  let baseBlob: Blob | null = existing?.status === "A" ? null : (cache?.baseBlobs.get(oldPath) ?? null);
+  if (baseBlob === null && existing?.status !== "A") {
+    baseBlob = (await catFileBatch(worktree, [baseSpec])).get(baseSpec) ?? null;
+    if (baseBlob) cache?.baseBlobs.set(oldPath, baseBlob);
+  }
   const before = baseBlob ? await parseCached(ctx.parseCache, oldPath, baseBlob.oid, baseBlob.content) : null;
   const after = await parseCached(ctx.parseCache, path, contentKey(next), next);
 
@@ -374,10 +394,14 @@ export async function projectEdit(
       [...others, ...keptIn, ...lostIn, ...movesOut, ...diff.changes, ...local],
       view,
     ),
-    referencesAdded: [
-      ...current.referencesAdded.filter((r) => r.file !== path),
-      ...subtractRefs(diff.refs, diff.baseRefKeys),
-    ],
+    // Lane-wide, as the full computation does: a call that left another file cancels one arriving here.
+    referencesAdded:
+      cache?.changeSet === current
+        ? laneRefs(new Map(cache.fileRefs).set(path, diff).values())
+        : [
+            ...current.referencesAdded.filter((r) => r.file !== path),
+            ...subtractRefs(diff.refs, diff.baseRefKeys),
+          ],
     special: [...current.special.filter((s) => s.file !== path), ...diff.special],
   };
   return sortSet(projected);

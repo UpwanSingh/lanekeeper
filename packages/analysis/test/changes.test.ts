@@ -5,6 +5,7 @@ import {
   type ChangeContext,
   computeChangeSet,
   createChangeContext,
+  includedPath,
   projectEdit,
 } from "../src/changes/index.ts";
 
@@ -321,6 +322,25 @@ describe("caching and projection", () => {
       content: "export function n() { return 1; }\n",
     });
     expect(change(created, "ts:src/new.ts#n")?.changeType).toBe("added");
+    // The base version of a file the lane hadn't changed is read from git once and kept for the next edit.
+    expect(ctx.laneCache.get("b")?.baseBlobs.has("src/app.ts")).toBe(true);
+    expect(ctx.laneCache.get("b")?.baseBlobs.has("src/new.ts")).toBe(false);
+  });
+
+  it("subtracts base references lane-wide, so a call moved into the edited file isn't new", async () => {
+    const withCall = 'import { login } from "./auth";\n\nexport function x(u) {\n  return login(u);\n}\n';
+    const without = 'import { login } from "./auth";\n\nexport function x(u) {\n  return true;\n}\n';
+    const other = 'import { login } from "./auth";\n\nexport function y(u) {\n  return true;\n}\n';
+    const { repo, ctx } = await setup({ "src/auth.ts": AUTH, "src/x.ts": withCall, "src/y.ts": other });
+    // The lane already took the call out of x.ts; the pending edit puts it into y.ts.
+    const { wt, cs } = await laneSet(ctx, repo, "m", { "src/x.ts": without });
+    const moved = other.replace("return true;", "return login(u);");
+    const projected = await projectEdit(cs, wt.dir, ctx, { file: "src/y.ts", content: moved });
+    expect(projected.referencesAdded.filter((r) => r.resolved === "ts:src/auth.ts#login")).toEqual([]);
+    // ...as the full computation sees it once the edit lands.
+    wt.write({ "src/y.ts": moved });
+    const full = (await computeChangeSet("m", wt.dir, ctx)).changeSet;
+    expect(full.referencesAdded).toEqual(projected.referencesAdded);
   });
 });
 
@@ -490,5 +510,15 @@ describe("realistic-corpus regressions", () => {
       max: 2,
       keywords: ["param_name", "default"],
     });
+  });
+});
+
+describe("includedPath", () => {
+  it("leaves out configured ignores and paths the analyzer always skips", () => {
+    const config = LanekeeperConfigSchema.parse({ ignore: ["generated/**"] });
+    expect(includedPath(config, "src/app.ts")).toBe(true);
+    expect(includedPath(config, "generated/out.txt")).toBe(false);
+    expect(includedPath(config, "dist/app.min.js")).toBe(false);
+    expect(includedPath(DEFAULT_CONFIG, "generated/out.txt")).toBe(true);
   });
 });

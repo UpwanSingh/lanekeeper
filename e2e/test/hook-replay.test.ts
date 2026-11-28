@@ -24,10 +24,12 @@ const AUTH =
 let repo: FixtureRepo;
 let berlin: ReturnType<FixtureRepo["addWorktree"]>;
 
+/** The recorded payload with this run's paths, escaped as JSON strings (Windows paths contain backslashes). */
 function payload(name: string): string {
+  const json = (s: string) => JSON.stringify(s).slice(1, -1);
   return readFileSync(join(FIXTURES, `${name}.json`), "utf8")
-    .replaceAll("{{WORKTREE}}", berlin.dir)
-    .replaceAll("{{TRANSCRIPT}}", join(repo.dir, "..", "transcript.jsonl"));
+    .replaceAll("{{WORKTREE}}", json(berlin.dir))
+    .replaceAll("{{TRANSCRIPT}}", json(join(repo.dir, "..", "transcript.jsonl")));
 }
 
 function hook(name: string) {
