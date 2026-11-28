@@ -21,10 +21,15 @@ afterEach(async () => {
   clients = [];
 });
 
-async function connect() {
+async function connect(
+  extra: Record<string, string> = {},
+  args: string[] = [],
+  clientName = "lanekeeper-test",
+) {
   const repo = makeRepo({
     "src/auth.ts": AUTH,
     "src/app.ts": 'import { login } from "./auth";\nexport const main = () => login("x");\n',
+    ...extra,
   });
   repos.push(repo);
   const moscow = repo.addWorktree("moscow");
@@ -32,11 +37,11 @@ async function connect() {
     "src/auth.ts": AUTH.replace("login(user: string)", "login(user: string, opts: { remember: boolean })"),
   });
   const berlin = repo.addWorktree("berlin");
-  const client = new Client({ name: "lanekeeper-test", version: "0.0.0" });
+  const client = new Client({ name: clientName, version: "0.0.0" });
   await client.connect(
     new StdioClientTransport({
       command: process.execPath,
-      args: [BIN, "mcp"],
+      args: [BIN, "mcp", ...args],
       cwd: berlin.dir,
       stderr: "ignore",
     }),
@@ -98,6 +103,54 @@ describe("lanekeeper mcp", () => {
       arguments: { file: `${berlin.dir}/src/notes.ts`, newContent: "export const n = 1;\n" },
     });
     expect(text(ok)).toMatch(/No clash/);
+  });
+
+  it("reports a repository policy's deny and warnings, even when the change opens no clash", async () => {
+    const { client } = await connect({
+      ".lanekeeper/policy.yml":
+        "version: 1\nrules:\n  - id: no-agent-secrets\n    match: { paths: ['**/.env*'] }\n    effect: deny\n    message: Agents may not edit secrets. Ask a human.\n  - id: careful-docs\n    match: { paths: ['docs/**'] }\n    effect: warn\n    message: Docs changes need a review.\n",
+    });
+    const denied = await client.callTool({
+      name: "lanekeeper_check_change",
+      arguments: { file: ".env.local", newContent: "SECRET=1\n" },
+    });
+    expect(text(denied)).toMatch(/Blocked[\s\S]*repository policy[\s\S]*Agents may not edit secrets/);
+    expect(text(denied)).not.toMatch(/No clash|block mode/);
+    expect(denied.structuredContent).toMatchObject({ decision: "deny", policy: [{ effect: "deny" }] });
+    const warned = await client.callTool({
+      name: "lanekeeper_check_change",
+      arguments: { file: "docs/guide.md", newContent: "# Guide\n" },
+    });
+    expect(text(warned)).toMatch(/Repository policy flags this edit:[\s\S]*Docs changes need a review/);
+  });
+
+  it("registers the agent it serves, so its lane names it and agent-scoped policy applies", async () => {
+    const policy = {
+      ".lanekeeper/policy.yml":
+        "version: 1\nrules:\n  - id: no-codex-migrations\n    match: { paths: ['db/**'] }\n    agents: { kinds: [codex] }\n    effect: deny\n    message: Codex leaves migrations to people.\n",
+    };
+    const agentsOf = async (client: Client) => {
+      const r = await client.callTool({ name: "lanekeeper_status", arguments: {} });
+      const lanes = (r.structuredContent as { lanes: { label: string; agents: { kind: string }[] }[] }).lanes;
+      return lanes.find((l) => l.label === "berlin")?.agents.map((a) => a.kind);
+    };
+    const flagged = await connect(policy, ["--agent", "codex"]);
+    expect(await agentsOf(flagged.client)).toEqual(["codex"]);
+    const denied = await flagged.client.callTool({
+      name: "lanekeeper_check_change",
+      arguments: { file: "db/001.sql", newContent: "create table t (id int);\n" },
+    });
+    expect(text(denied)).toMatch(/Codex leaves migrations to people/);
+    // Codex is recognized by its client name without the flag; any other client stays anonymous.
+    const named = await connect(policy, [], "codex-mcp-client");
+    expect(await agentsOf(named.client)).toEqual(["codex"]);
+    const anonymous = await connect(policy);
+    expect(await agentsOf(anonymous.client)).toEqual([]);
+    const allowed = await anonymous.client.callTool({
+      name: "lanekeeper_check_change",
+      arguments: { file: "db/001.sql", newContent: "create table t (id int);\n" },
+    });
+    expect(text(allowed)).toMatch(/No clash/);
   });
 
   it("describes what other lanes are doing to an existing file or symbol", async () => {

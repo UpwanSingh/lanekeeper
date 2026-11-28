@@ -21,7 +21,13 @@ import {
   startDaemon,
   stopDaemon,
 } from "@lanekeeper/daemon";
-import { claimTargetText, type IpcMethod, type IpcParamsOf, parseDuration } from "@lanekeeper/protocol";
+import {
+  AgentKindSchema,
+  claimTargetText,
+  type IpcMethod,
+  type IpcParamsOf,
+  parseDuration,
+} from "@lanekeeper/protocol";
 import { z } from "zod";
 import { ago, c, clashLine, print, printJson, ruleLabel, severityLabel, table, until } from "./output.ts";
 import { initRepo, uninstallRepo } from "./setup.ts";
@@ -642,7 +648,7 @@ const init: CommandDef = {
         "\nClaude Code: install the plugin in a session:\n  /plugin marketplace add lanekeeper/lanekeeper\n  /plugin install lanekeeper@lanekeeper",
       );
     print(
-      '\nCodex reads AGENTS.md. For its MCP server, add to ~/.codex/config.toml:\n  [mcp_servers.lanekeeper]\n  command = "lanekeeper"\n  args = ["mcp"]',
+      '\nCodex reads AGENTS.md. For its MCP server, add to ~/.codex/config.toml:\n  [mcp_servers.lanekeeper]\n  command = "lanekeeper"\n  args = ["mcp", "--agent", "codex"]',
     );
     print("\nNext: lk status");
     return EXIT.ok;
@@ -667,12 +673,27 @@ const uninstall: CommandDef = {
 
 const mcp: CommandDef = {
   name: "mcp",
-  usage: "lk mcp",
+  usage: "lk mcp [--agent <kind>]",
   summary: "Run the Lanekeeper MCP server on stdio (for Cursor, Codex and other MCP clients).",
   group: "Setup",
+  options: [
+    {
+      name: "agent",
+      type: "string",
+      description:
+        "The agent using this server (e.g. codex), so its lane names it and agent policy rules apply.",
+    },
+  ],
   async run(ctx) {
+    const agent = ctx.values.agent === undefined ? undefined : AgentKindSchema.safeParse(ctx.values.agent);
+    if (agent && !agent.success) {
+      process.stderr.write(
+        `lk mcp: unknown agent "${String(ctx.values.agent)}" (${AgentKindSchema.options.join(", ")})\n`,
+      );
+      return EXIT.error;
+    }
     const { runMcpServer } = await import("@lanekeeper/mcp");
-    await runMcpServer({ cwd: ctx.cwd, version: VERSION });
+    await runMcpServer({ cwd: ctx.cwd, version: VERSION, ...(agent ? { agentKind: agent.data } : {}) });
     return EXIT.ok;
   },
 };

@@ -10,7 +10,7 @@ import { callDaemon, DaemonUnavailable, spawnDaemonProcess } from "@lanekeeper/d
 import { rotatingLog } from "@lanekeeper/daemon/log";
 import type { AgentKind, Clash, IpcMethod, IpcParamsOf } from "@lanekeeper/protocol";
 import * as z from "zod/mini";
-import { clashMessages, sessionBrief } from "./messages.ts";
+import { checkEditReply, clashMessages, sessionBrief } from "./messages.ts";
 
 /** Total time a hook may spend talking to the daemon (PLAN.md §14: hard 250 ms). */
 export const HOOK_DEADLINE_MS = 250;
@@ -130,11 +130,6 @@ type Call = <M extends IpcMethod>(m: M, params: IpcParamsOf<M>) => Promise<IpcRe
 /** What a hook has to say, before it is put in the agent's format. */
 type Reply = { deny: string } | { context: string } | null;
 
-/** A markdown bullet list of policy-decision messages. */
-function bullets(decisions: { message: string }[]): string {
-  return decisions.map((d) => `- ${d.message}`).join("\n");
-}
-
 function clashContext(heading: string, clashes: Clash[], labels: LaneLabels): Reply {
   return clashes.length ? { context: `${heading}\n\n${clashMessages(clashes, labels)}` } : null;
 }
@@ -145,6 +140,8 @@ interface Agent {
   payload(raw: unknown): Payload;
   /** False when the agent can't be shown text on prompt submission (its clashes then wait for a later hook). */
   promptContext: boolean;
+  /** False when warn-mode text can't reach the agent before an edit (it then arrives after the edit). */
+  preEditContext: boolean;
   output(event: string, reply: Reply): Output;
 }
 
@@ -159,6 +156,7 @@ const claudeCode: Agent = {
   kind: "claude-code",
   payload: (raw) => PayloadSchema.parse(raw),
   promptContext: true,
+  preEditContext: true,
   output(event, reply) {
     const hookEventName = CLAUDE_EVENTS[event];
     if (!reply || !hookEventName) return null;
@@ -190,6 +188,8 @@ const cursor: Agent = {
     };
   },
   promptContext: false,
+  // preToolUse has no context field (ADR 0008): warn-mode clashes arrive with postToolUse.
+  preEditContext: false,
   output(event, reply) {
     if (event === "pre-tool-use") {
       if (reply && "deny" in reply)
@@ -271,24 +271,15 @@ async function handle(event: string, p: Payload, tool: ToolFile, call: Call, age
     }
     case "pre-tool-use": {
       if (!edit) return null;
-      const r = await call("checkEdit", { cwd: dirname(edit.file), ...session, edit });
-      const policyDenies = r.policy.filter((d) => d.effect === "deny");
-      const policyWarns = r.policy.filter((d) => d.effect === "warn");
-      if (r.decision.kind === "deny") {
-        const parts: string[] = [];
-        if (policyDenies.length)
-          parts.push(`This edit is blocked by repository policy:\n${bullets(policyDenies)}`);
-        if (r.decision.clashes.length)
-          parts.push(
-            `${clashMessages(r.decision.clashes, r.labels)}\n\nThis repository runs Lanekeeper in block mode. Change your approach instead of retrying the same edit.`,
-          );
-        return { deny: parts.join("\n\n") || r.decision.reason };
-      }
-      // Warn mode: no permission decision, just what the agent should know (clashes and any policy warnings).
-      const clash = clashContext("This edit would create a clash with another lane:", r.introduced, r.labels);
-      if (!policyWarns.length) return clash;
-      const warn = `Repository policy flags this edit:\n${bullets(policyWarns)}`;
-      return { context: clash && "context" in clash ? `${clash.context}\n\n${warn}` : warn };
+      // An agent that can't be shown warn-mode text before the edit gets it after: the check then mustn't mark
+      // the clashes as heard, or the post-edit hook would drop them.
+      const r = await call("checkEdit", {
+        cwd: dirname(edit.file),
+        ...session,
+        edit,
+        ...(agent.preEditContext ? {} : { quiet: true }),
+      });
+      return checkEditReply(r);
     }
     case "post-tool-use": {
       if (!file) return null;

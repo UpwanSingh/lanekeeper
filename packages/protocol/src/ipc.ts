@@ -40,7 +40,12 @@ export const PendingEditSchema = z.object({
 export const IpcParams = {
   ping: z.object({}).optional(),
   status: Where.extend({ refresh: z.boolean().optional() }).partial({ cwd: true }),
-  checkEdit: Where.extend({ sessionId: z.string().optional(), edit: PendingEditSchema }),
+  checkEdit: Where.extend({
+    sessionId: z.string().optional(),
+    edit: PendingEditSchema,
+    /** Don't count the introduced clashes as told to the session (its agent can't be shown them yet). */
+    quiet: z.boolean().optional(),
+  }),
   recordEdit: Where.extend({ sessionId: z.string().optional(), file: z.string().optional() }),
   sessionStart: Where.extend({
     sessionId: z.string().min(1),

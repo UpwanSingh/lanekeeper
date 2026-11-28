@@ -4,8 +4,8 @@ import { dirname, isAbsolute, resolve } from "node:path";
 import { parseClaimTarget } from "@lanekeeper/analysis";
 import type { StatusResult } from "@lanekeeper/daemon";
 import { callDaemon, spawnDaemonProcess } from "@lanekeeper/daemon/client";
-import { claimLine, clashMessages, laneLine } from "@lanekeeper/hooks/messages";
-import { claimTargetText, type IpcMethod, type IpcParamsOf } from "@lanekeeper/protocol";
+import { checkEditReply, claimLine, clashMessages, laneLine } from "@lanekeeper/hooks/messages";
+import { type AgentKind, claimTargetText, type IpcMethod, type IpcParamsOf } from "@lanekeeper/protocol";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -14,6 +14,17 @@ export interface McpOptions {
   /** Directory the agent works in (its worktree); relative file arguments resolve against it. */
   cwd: string;
   version: string;
+  /**
+   * The agent this server works for (`lk mcp --agent codex`). With it, the server registers a session, so the
+   * agent shows in its lane and agent-scoped policy rules apply to its checks. Without it, a Codex client is
+   * recognized by name; other clients stay anonymous (Cursor registers itself through its hooks).
+   */
+  agentKind?: AgentKind;
+}
+
+/** The agent kind an MCP client's name reveals, when it is one that has no hooks of its own. */
+export function agentKindOf(clientName: string | undefined): AgentKind | undefined {
+  return clientName && /codex/i.test(clientName) ? "codex" : undefined;
 }
 
 type Result = {
@@ -45,10 +56,36 @@ export function statusText(s: StatusResult): string {
 }
 
 export function createServer(opts: McpOptions): McpServer {
+  return buildServer(opts).server;
+}
+
+function buildServer(opts: McpOptions): { server: McpServer; endSession(): Promise<void> } {
   const server = new McpServer({ name: "lanekeeper", version: opts.version });
   const abs = (file: string) => (isAbsolute(file) ? file : resolve(opts.cwd, file));
   const call = <M extends IpcMethod>(method: M, params: IpcParamsOf<M>, cwd = opts.cwd) =>
     callDaemon(cwd, method, params, { timeoutMs: 60_000, spawn: spawnDaemonProcess });
+  // The agent's session, registered on the first tool call (the client's name is known by then).
+  let session: Promise<string | undefined> | undefined;
+  const sessionId = (): Promise<string | undefined> => {
+    session ??= (async () => {
+      const kind = opts.agentKind ?? agentKindOf(server.server.getClientVersion()?.name);
+      if (!kind) return undefined;
+      const id = `mcp-${process.pid}`;
+      await call("sessionStart", { cwd: opts.cwd, sessionId: id, kind });
+      return id;
+    })().catch((err: unknown) => {
+      session = undefined; // try again on the next call
+      throw err;
+    });
+    return session;
+  };
+  const endSession = async () => {
+    const id = await session?.catch(() => undefined);
+    if (!id) return;
+    await call("sessionEnd", { cwd: opts.cwd, sessionId: id }).catch((err: unknown) =>
+      process.stderr.write(`lanekeeper mcp: could not end session ${id}: ${String(err)}\n`),
+    );
+  };
   /** Runs a tool body; failures (daemon down, not a repository) come back as tool errors. */
   const safe = async (fn: () => Promise<Result>): Promise<Result> => {
     try {
@@ -68,6 +105,7 @@ export function createServer(opts: McpOptions): McpServer {
     },
     () =>
       safe(async () => {
+        await sessionId();
         const s = await call("status", { cwd: opts.cwd });
         return ok(statusText(s), { laneId: s.laneId, lanes: s.lanes, clashes: s.clashes, claims: s.claims });
       }),
@@ -89,19 +127,26 @@ export function createServer(opts: McpOptions): McpServer {
       safe(async () => {
         const path = abs(file);
         if (newContent !== undefined) {
+          const sid = await sessionId();
           const r = await call(
             "checkEdit",
-            { cwd: dirname(path), edit: { file: path, content: newContent } },
+            {
+              cwd: dirname(path),
+              ...(sid ? { sessionId: sid } : {}),
+              edit: { file: path, content: newContent },
+            },
             dirname(path),
           );
-          const structured = { decision: r.decision.kind, introduced: r.introduced, clashes: r.clashes };
-          if (r.introduced.length === 0)
-            return ok("No clash: this change doesn't conflict with any other lane.", structured);
-          const verdict =
-            r.decision.kind === "deny"
-              ? "Blocked (this repository runs Lanekeeper in block mode)."
-              : "This change would create a clash:";
-          return ok(`${verdict}\n\n${clashMessages(r.introduced, r.labels)}`, structured);
+          const structured = {
+            decision: r.decision.kind,
+            introduced: r.introduced,
+            clashes: r.clashes,
+            policy: r.policy,
+          };
+          // The same text the Claude Code hook shows, so a policy deny or warning reaches MCP agents too.
+          const reply = checkEditReply(r, "This change would create a clash:");
+          if (!reply) return ok("No clash: this change doesn't conflict with any other lane.", structured);
+          return ok("deny" in reply ? `Blocked.\n\n${reply.deny}` : reply.context, structured);
         }
         const t = await call(
           "touching",
@@ -274,16 +319,17 @@ export function createServer(opts: McpOptions): McpServer {
       return { contents: [{ uri: uri.href, text }] };
     },
   );
-  return server;
+  return { server, endSession };
 }
 
 /** Runs the server on stdin/stdout until the client disconnects. Nothing else may write to stdout. */
 export async function runMcpServer(opts: McpOptions): Promise<void> {
-  const server = createServer(opts);
+  const { server, endSession } = buildServer(opts);
   await server.connect(new StdioServerTransport());
   await new Promise<void>((resolve) => {
     process.stdin.on("close", resolve);
     process.stdin.on("end", resolve);
   });
+  await endSession();
   await server.close();
 }

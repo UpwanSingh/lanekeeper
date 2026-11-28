@@ -88,6 +88,9 @@ describe("lk init / lk uninstall", () => {
     );
     const settings = JSON.parse(readFileSync(join(repo.dir, ".claude/settings.json"), "utf8"));
     expect(settings.hooks).toEqual(plugin.hooks);
+    // Usage is ingested at the end of every turn, not only when a session ends cleanly.
+    expect(Object.keys(settings.hooks)).toContain("Stop");
+    expect(JSON.stringify(settings.hooks.Stop)).toContain("lanekeeper hook stop");
   });
 
   it("is idempotent", () => {

@@ -822,7 +822,12 @@ export class Engine {
    * Clashes the lane would have after `edit`, computed in memory. "Introduced" are the ones that don't exist
    * now; only those can block (block mode) or be announced to the agent.
    */
-  async checkEdit(p: { cwd: string; sessionId?: string; edit: PendingEdit }): Promise<CheckEditResult> {
+  async checkEdit(p: {
+    cwd: string;
+    sessionId?: string;
+    edit: PendingEdit;
+    quiet?: boolean;
+  }): Promise<CheckEditResult> {
     const lane = this.requireLane(p.cwd);
     const ctx = this.context();
     // One consistent snapshot of every lane's change set: "before" and "after" differ only by this edit, so
@@ -882,7 +887,7 @@ export class Engine {
         ...(policy.length ? { policy: policy.map((d) => ({ rule: d.ruleId, effect: d.effect })) } : {}),
       },
     });
-    this.unheard(p.sessionId, introduced);
+    if (!p.quiet) this.unheard(p.sessionId, introduced);
     return { laneId: lane.id, labels: this.labels(), decision, clashes: after, introduced, policy };
   }
 

@@ -114,6 +114,8 @@ const CLAUDE_HOOKS: Record<string, unknown[]> = {
   UserPromptSubmit: [{ hooks: [hook("user-prompt-submit")] }],
   PreToolUse: [{ matcher: "Edit|Write|MultiEdit", hooks: [hook("pre-tool-use")] }],
   PostToolUse: [{ matcher: "Edit|Write|MultiEdit", hooks: [hook("post-tool-use")] }],
+  // End of each turn: token usage is ingested then too, since SessionEnd may never fire (ADR 0013).
+  Stop: [{ hooks: [hook("stop")] }],
   SessionEnd: [{ hooks: [hook("session-end")] }],
 };
 

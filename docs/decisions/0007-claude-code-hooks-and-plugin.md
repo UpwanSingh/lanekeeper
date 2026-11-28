@@ -62,4 +62,5 @@ code.claude.com/docs/en/hooks; newest version mentioned: v2.1.328), `/plugins`, 
   - So prevention requires `mode: block`; warn mode gives immediate awareness.
 - Clash messages include the clash `detail` (e.g. the new signature): without it Claude could not fix its call.
 - Each clash is announced to a session once (PreToolUse, PostToolUse and UserPromptSubmit share a per-session
-  record in the daemon); the Stop hook is not registered until it does something (usage, M12).
+  record in the daemon); the Stop hook is not registered until it does something (usage, M12). It is
+  registered since the PR #1 review: it ingests each turn's usage (ADR 0013).

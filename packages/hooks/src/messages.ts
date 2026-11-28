@@ -26,6 +26,47 @@ export function clashMessages(clashes: readonly Clash[], labels: Readonly<Record
   return clashes.map((c) => clashMessage(c, labels)).join("\n\n");
 }
 
+/** What a pre-edit check found, in the daemon's checkEdit shape. */
+export interface CheckEditOutcome {
+  decision:
+    | { kind: "allow" }
+    | { kind: "warn"; clashes: Clash[] }
+    | { kind: "deny"; clashes: Clash[]; reason: string };
+  introduced: readonly Clash[];
+  policy: readonly { effect: "deny" | "warn"; message: string }[];
+  labels: Readonly<Record<string, string>>;
+}
+
+const bullets = (decisions: readonly { message: string }[]) =>
+  decisions.map((d) => `- ${d.message}`).join("\n");
+
+/**
+ * What to tell an agent about a pending edit, shared by the hooks and the MCP tool: a denial (repository policy
+ * and, in block mode, the clashes), or the clashes and policy warnings it should know about, or nothing.
+ */
+export function checkEditReply(
+  r: CheckEditOutcome,
+  heading = "This edit would create a clash with another lane:",
+): { deny: string } | { context: string } | null {
+  const policyDenies = r.policy.filter((d) => d.effect === "deny");
+  const policyWarns = r.policy.filter((d) => d.effect === "warn");
+  if (r.decision.kind === "deny") {
+    const parts: string[] = [];
+    if (policyDenies.length)
+      parts.push(`This edit is blocked by repository policy:\n${bullets(policyDenies)}`);
+    if (r.decision.clashes.length)
+      parts.push(
+        `${clashMessages(r.decision.clashes, r.labels)}\n\nThis repository runs Lanekeeper in block mode. Change your approach instead of retrying the same edit.`,
+      );
+    return { deny: parts.join("\n\n") || r.decision.reason };
+  }
+  // Warn mode: no permission decision, just what the agent should know (clashes and any policy warnings).
+  const parts: string[] = [];
+  if (r.introduced.length) parts.push(`${heading}\n\n${clashMessages(r.introduced, r.labels)}`);
+  if (policyWarns.length) parts.push(`Repository policy flags this edit:\n${bullets(policyWarns)}`);
+  return parts.length ? { context: parts.join("\n\n") } : null;
+}
+
 export interface BriefLane {
   id: string;
   label: string;

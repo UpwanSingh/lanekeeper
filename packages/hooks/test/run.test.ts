@@ -398,6 +398,27 @@ describe("lanekeeper hook --agent cursor", () => {
     expect(r?.additional_context).toMatch(/created a clash[\s\S]*moscow/);
   });
 
+  it("in warn mode, still reports the clash after the edit when the same conversation checked it before", async () => {
+    // Cursor's preToolUse can't carry warn-mode context, so the check before the edit must not count the
+    // clash as told: postToolUse is where the agent hears about it.
+    const { berlin } = await setup();
+    const content = `${APP}export const again = () => login("y");\n`;
+    expect(
+      await cursorHook("pre-tool-use", {
+        ...common(berlin.dir, "preToolUse"),
+        ...write(berlin.dir, content),
+      }),
+    ).toEqual({ permission: "allow" });
+    berlin.write({ "src/app.ts": content });
+    const r = await cursorHook("post-tool-use", {
+      ...common(berlin.dir, "postToolUse"),
+      ...write(berlin.dir, content),
+      tool_output: "{}",
+      duration: 5,
+    });
+    expect(r?.additional_context).toMatch(/created a clash[\s\S]*moscow/);
+  });
+
   it("accepts the other path, content and edit field names and relative paths", async () => {
     const { berlin } = await setup("mode: block\n");
     const r = await cursorHook("pre-tool-use", {

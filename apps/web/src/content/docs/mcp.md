@@ -40,7 +40,7 @@ Lanekeeper reads the path and content from the field names Cursor uses and check
 Codex reads the section `lk init` adds to `AGENTS.md`. Register the MCP server once per machine:
 
 ```sh
-codex mcp add lanekeeper -- lanekeeper mcp
+codex mcp add lanekeeper -- lanekeeper mcp --agent codex
 ```
 
 or in `~/.codex/config.toml`:
@@ -48,5 +48,8 @@ or in `~/.codex/config.toml`:
 ```toml
 [mcp_servers.lanekeeper]
 command = "lanekeeper"
-args = ["mcp"]
+args = ["mcp", "--agent", "codex"]
 ```
+
+`--agent codex` registers Codex in its lane, so other agents see who is working there and policy rules scoped to
+`kinds: [codex]` apply to its checks. Without it, a client that calls itself Codex is still recognized.

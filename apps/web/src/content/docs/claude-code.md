@@ -12,6 +12,7 @@ Lanekeeper uses [Claude Code hooks](https://code.claude.com/docs/en/hooks). `lk 
 | Prompt submitted | Records the first 200 characters as the session's intent (kept on your machine) and mentions high clashes that appeared since the last prompt. |
 | Before Edit / Write | Works out what the file would look like after the edit and checks it against every other lane. |
 | After Edit / Write | Re-analyzes the lane and reports any new clash. |
+| Turn end (`Stop`) | Reads the new part of the session's transcript for token usage (`lk usage`). |
 | Session end | Removes the session from its lane. |
 
 ## Warn mode and block mode
