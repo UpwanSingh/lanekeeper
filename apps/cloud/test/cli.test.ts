@@ -115,5 +115,5 @@ describe("lk login and lk sync", () => {
       await new Promise((r) => setTimeout(r, 100));
     }
     expect(status).toMatch(/^online: Syncing with acme\.$/m);
-  }, 60_000);
+  });
 });
