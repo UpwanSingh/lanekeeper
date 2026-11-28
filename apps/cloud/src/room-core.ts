@@ -356,30 +356,34 @@ export class RoomCore {
     const now = new Date().toISOString();
     const sso = "LEFT JOIN sso_connections c ON c.org_id = m.org_id";
     const where = "WHERE m.org_id = ? AND m.user_id = ?";
+    // Membership is the outer row (none: the user left the org); `cred` is null when the token was revoked or
+    // the session ended.
+    type Row = { role: string; cred: string | null; sso: string | null; enforced: number | null };
     const row = att.tokenId
-      ? await db.first<{ role: string; sso: string | null; enforced: number | null }>(
-          `SELECT m.role AS role, t.sso_org_id AS sso, c.enforced AS enforced FROM memberships m
-           JOIN api_tokens t ON t.id = ? AND t.user_id = m.user_id AND t.revoked_at IS NULL ${sso} ${where}`,
+      ? await db.first<Row>(
+          `SELECT m.role AS role, t.id AS cred, t.sso_org_id AS sso, c.enforced AS enforced FROM memberships m
+           LEFT JOIN api_tokens t ON t.id = ? AND t.user_id = m.user_id AND t.revoked_at IS NULL ${sso} ${where}`,
           att.tokenId,
           att.orgId,
           att.userId,
         )
       : att.sessionHash
-        ? await db.first<{ role: string; sso: string | null; enforced: number | null }>(
-            `SELECT m.role AS role, s.sso_org_id AS sso, c.enforced AS enforced FROM memberships m
-             JOIN web_sessions s ON s.id_hash = ? AND s.user_id = m.user_id AND s.expires_at > ? ${sso} ${where}`,
+        ? await db.first<Row>(
+            `SELECT m.role AS role, s.id_hash AS cred, s.sso_org_id AS sso, c.enforced AS enforced FROM memberships m
+             LEFT JOIN web_sessions s ON s.id_hash = ? AND s.user_id = m.user_id AND s.expires_at > ? ${sso} ${where}`,
             att.sessionHash,
             now,
             att.orgId,
             att.userId,
           )
-        : await db.first<{ role: string; sso: string | null; enforced: number | null }>(
-            `SELECT m.role AS role, NULL AS sso, c.enforced AS enforced FROM memberships m ${sso} ${where}`,
+        : await db.first<Row>(
+            `SELECT m.role AS role, m.user_id AS cred, NULL AS sso, c.enforced AS enforced FROM memberships m ${sso} ${where}`,
             att.orgId,
             att.userId,
           );
-    if (!row) {
+    if (!row || row.cred === null) {
       ws.close(4001, "access revoked");
+      await this.dropRevoked(att, row !== null);
       return false;
     }
     if (row.enforced && row.role !== "owner" && row.sso !== att.orgId) {
@@ -394,6 +398,38 @@ export class RoomCore {
     att.failures = 0;
     ws.attach(att);
     return true;
+  }
+
+  /**
+   * After a socket was closed for revoked access, takes what it can no longer speak for out of the room: a user
+   * who left the org loses every machine here (lanes and claims with them) and their other sockets are closed; a
+   * revoked token or ended session loses only the socket's machine (the user's other machines stay). A failure is
+   * logged and leaves the lanes to age out (14 days without activity).
+   */
+  private async dropRevoked(att: Attachment, member: boolean): Promise<void> {
+    try {
+      if (!member)
+        for (const ws of this.host.sockets()) {
+          if (ws.attachment().userId !== att.userId) continue;
+          try {
+            ws.close(4001, "access revoked");
+          } catch (err) {
+            console.warn(`room: dropping a closed socket: ${String(err)}`);
+          }
+        }
+      const machines = member ? (att.machineId ? [att.machineId] : []) : this.room.machinesOf(att.userId);
+      if (!machines.length) return;
+      const known = this.clashIds();
+      const out = this.room.removeMachines(machines, new Date().toISOString(), RULES);
+      this.persist(out, known);
+      await this.deliver(out, null);
+    } catch (err) {
+      console.error(
+        `room: could not remove a revoked socket's machines; their lanes age out: ${String(err)}`,
+      );
+      await reportError(this.host.env, err, { where: "room.drop_revoked" });
+      this.room = this.load();
+    }
   }
 
   private async planAllows(orgId: string, now: string): Promise<boolean> {
