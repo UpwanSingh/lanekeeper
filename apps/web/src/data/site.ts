@@ -11,9 +11,15 @@ export const SITE = {
   tagline: "Lanekeeper keeps every AI coding agent in its lane.",
   /** The repository the docs, plugin marketplace and footer point at. */
   repo: "https://github.com/UpwanSingh/lanekeeper",
-  /** Where to reach the project until it has mailboxes (SETUP.md): issues, and GitHub's private vulnerability reports. */
-  contact: "https://github.com/UpwanSingh/lanekeeper/issues/new",
-  securityContact: "https://github.com/UpwanSingh/lanekeeper/security/advisories/new",
+  /** Mailboxes at the domain (Cloudflare Email Routing; SETUP.md). */
+  email: {
+    security: "security@lanekeeper.dev",
+    privacy: "privacy@lanekeeper.dev",
+    legal: "legal@lanekeeper.dev",
+    sales: "sales@lanekeeper.dev",
+  },
+  /** GitHub's private vulnerability reporting, the second way to report (once the repository is public). */
+  securityAdvisories: "https://github.com/UpwanSingh/lanekeeper/security/advisories/new",
 } as const;
 
 type JsonLd = Record<string, unknown>;

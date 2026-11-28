@@ -100,6 +100,14 @@ caps 31–107 ms, the 45-character glob 440 ms → < 1 ms. Also: remote URLs nor
 `pnpm bench` (numbers unchanged) pass. Not measured in workerd: the DO memory and CPU limits, the WebSocket send
 limit and D1 subrequest accounting (see ADR 0025, Consequences).
 
+## The site moves to lanekeeper.dev (2026-11-28, evening)
+
+The owner bought `lanekeeper.dev` (Cloudflare Registrar) and set up Email Routing for security@, privacy@, legal@ and
+sales@. The site builds for `https://lanekeeper.dev` (served by the Pages project `getlanekeeper` once the custom
+domain is attached); the security page and `security.txt` give security@ first and GitHub private vulnerability
+reporting second; privacy, legal and sales questions go to their mailboxes. The CLI still has no default team server
+(nothing is hosted yet). ADR 0022 amendment; SETUP.md website section rewritten.
+
 ## Environment (build machine)
 
 - macOS 26.7 arm64, Node 26.12.1, pnpm 12.23 (installed globally via npm; no corepack in Node 26), git 2.56.

@@ -80,7 +80,7 @@ describe("lk init / lk uninstall", () => {
     expect(workflow).toContain("      - uses: UpwanSingh/lanekeeper-action@v1\n");
     expect(workflow).not.toMatch(/uses: lanekeeper\//);
     expect(readFileSync(join(repo.dir, ".lanekeeper/config.yml"), "utf8")).toMatch(
-      /^# Lanekeeper configuration: https:\/\/getlanekeeper\.pages\.dev\/docs\/config\n/,
+      /^# Lanekeeper configuration: https:\/\/lanekeeper\.dev\/docs\/config\n/,
     );
   });
 

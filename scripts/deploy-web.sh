@@ -1,6 +1,6 @@
 #!/bin/sh
-# Builds the website and uploads it to Cloudflare Pages (free plan; the site is served at
-# https://getlanekeeper.pages.dev until a domain is attached; SETUP.md). Needs a Cloudflare login once:
+# Builds the website and uploads it to Cloudflare Pages (free plan): the project `getlanekeeper`, served at the
+# custom domain https://lanekeeper.dev (SITE_URL; SETUP.md). Needs a Cloudflare login once:
 #   pnpm --filter @lanekeeper/cloud exec wrangler login
 # or CLOUDFLARE_API_TOKEN (Pages: Edit) and CLOUDFLARE_ACCOUNT_ID in the environment.
 #

@@ -62,3 +62,12 @@ claim:
   says none is configured unless `--server` or `LANEKEEPER_API_URL` is given) and sends telemetry only when
   `LANEKEEPER_TELEMETRY_URL` is set. The daemon's and the Action's built-in API defaults are changed separately.
   SETUP.md keeps `api.lanekeeper.dev` where it describes the future domain for a human to set up.
+
+## Amendment (2026-11-28, evening): the domain is bought
+
+The owner bought `lanekeeper.dev` on Cloudflare Registrar and set up Cloudflare Email Routing for security@,
+privacy@, legal@ and sales@. `SITE_URL` now defaults to `https://lanekeeper.dev`, served by the Pages project
+`getlanekeeper` as its custom domain (the deploy script refuses to deploy until the project serves that host). The
+security page and `security.txt` give security@lanekeeper.dev first and GitHub private vulnerability reporting
+second; privacy, legal and sales questions go to their mailboxes. The CLI still has no default team server: none is
+hosted yet, and `api.lanekeeper.dev` only becomes a default once the API runs there.

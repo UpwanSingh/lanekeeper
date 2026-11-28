@@ -45,40 +45,36 @@ The sections below are filled in as each milestone lands (cloud, billing, SSO, r
 
 ### Website (apps/web)
 
-The site runs free on Cloudflare Pages at `https://getlanekeeper.pages.dev` until there is a domain (ADR 0022).
-`lanekeeper.pages.dev` belongs to an unrelated project, so the Pages project is named `getlanekeeper`.
+The site runs free on Cloudflare Pages, project `getlanekeeper` (`lanekeeper.pages.dev` belongs to an unrelated
+project), with the custom domain `lanekeeper.dev`, bought on Cloudflare Registrar (ADR 0022). Mail to security@,
+privacy@, legal@ and sales@lanekeeper.dev is forwarded by Cloudflare Email Routing; the site names those addresses.
 
-- First deploy, from this machine: `pnpm --filter @lanekeeper/cloud exec wrangler login` (opens the browser once;
-  a free Cloudflare account is enough), then `pnpm deploy:web`. It builds, creates the Pages project `getlanekeeper`
-  if needed, checks that the project really serves the host in `SITE_URL` (Pages gives a suffixed subdomain when
-  the name is taken; the script then stops instead of publishing an install command for someone else's site),
-  and uploads `apps/web/dist`. Later deploys are `pnpm deploy:web` again; `pnpm deploy:web --branch
-  preview` gives a preview URL. In CI, set `CLOUDFLARE_API_TOKEN` (Pages: Edit) and `CLOUDFLARE_ACCOUNT_ID`.
+- First deploy: `pnpm --filter @lanekeeper/cloud exec wrangler login`, then `pnpm deploy:web`. It builds and creates
+  the Pages project if needed, then stops until `lanekeeper.dev` is attached: Cloudflare dashboard → Workers &
+  Pages → `getlanekeeper` → Custom domains → add `lanekeeper.dev` (and `www.lanekeeper.dev`, redirected to the
+  apex with a Redirect Rule). Run `pnpm deploy:web` again; it deploys once the project serves the domain.
+  `getlanekeeper.pages.dev` keeps answering; every page's canonical URL names `lanekeeper.dev`.
+
 - Make the repository public: the site links to `github.com/UpwanSingh/lanekeeper` (header, footer, releases, the
-  plugin marketplace path) and uses its issues and private vulnerability reporting as contact addresses. In the
+  plugin marketplace path) and names its private vulnerability reporting as the second security contact. In the
   repository settings turn on "Private vulnerability reporting" (Security → Code security).
-- When you buy a domain (`lanekeeper.in`): add it as a custom domain of the Pages project, deploy with
-  `SITE_URL=https://lanekeeper.in pnpm deploy:web`, update the literal addresses (the `curl` line in
-  `apps/web/src/content/docs/quick-start.md` and the install script's header, `SITE_URL` in
-  `packages/cli/src/project.ts`, `homepage` in `packages/cli/package.json` and `plugin/.claude-plugin/plugin.json`,
-  and `DEFAULT_SITE_URL` in `apps/web/scripts/site-url.ts`), set the
-  mailboxes (security@, privacy@, legal@, sales@) and put them back on the security, privacy, terms and pricing
-  pages, and add a redirect from `getlanekeeper.pages.dev`. The build writes `dist/_headers` (security headers with a
-  Content-Security-Policy hashed per build; ADR 0020) and copies `public/_redirects`; Pages applies both. After the
-  first deploy, verify the site in Google Search Console and Bing Webmaster Tools and submit
-  `<site>/sitemap-index.xml`; optionally decide on HSTS preload (hstspreload.org), which is not set. Check that `<site>/.well-known/security.txt`
-  is served; its Contact is the security page's (GitHub private vulnerability reporting, `SITE.securityContact` in
-  `apps/web/src/data/site.ts`) and the audit fails if the two differ.
+- After the first deploy: verify `lanekeeper.dev` in Google Search Console (a Domain property, verified with a DNS
+  TXT record in Cloudflare) and Bing Webmaster Tools (import from Search Console), and submit
+  `https://lanekeeper.dev/sitemap-index.xml`. Check that `https://lanekeeper.dev/.well-known/security.txt` is
+  served. HSTS preload (hstspreload.org) is not set; decide on it later. The build writes `dist/_headers` (security
+  headers with a Content-Security-Policy hashed per build; ADR 0020) and copies `public/_redirects`; Pages applies
+  both. To move the site to another origin, change `SITE_URL` (apps/web/scripts/site-url.ts), `SITE_URL` in
+  `packages/cli/src/project.ts`, the `homepage` fields in `packages/cli/package.json` and
+  `plugin/.claude-plugin/plugin.json`, and the `curl` lines in `quick-start.md` and the install script's header;
+  the site audit flags any page that still names the old host.
 - Demo video: record the 30-second demo and set `PUBLIC_DEMO_VIDEO_URL` in the Pages environment; the home page
   shows it only when set.
-- Legal: have counsel review `apps/web/src/pages/privacy.astro` and `terms.astro` before launch. Mailboxes
-  (privacy@, legal@, security@, sales@) come with a domain; `lanekeeper.dev` is not owned, so nothing may name it
-  until it is bought.
+- Legal: have counsel review `apps/web/src/pages/privacy.astro` and `terms.astro` before launch; they mark the
+  owner's decisions (operator, minimum age, governing law) with `CONFIRM` comments in the source.
 
 ### Team service (apps/cloud, Cloudflare)
 
-The `api.lanekeeper.dev` / `app.lanekeeper.dev` names below are the intended ones, for once the domain is bought;
-`lanekeeper.dev` is not owned today. Until a hosted API runs on an owned domain, the CLI has no default server
+The `api.lanekeeper.dev` / `app.lanekeeper.dev` names below are the intended ones (the domain is owned; ADR 0022). Until the hosted API runs, the CLI has no default server
 (`lk login` asks for `--server` or `LANEKEEPER_API_URL`) and sends no telemetry unless `LANEKEEPER_TELEMETRY_URL`
 is set. When it exists, give those a default again (`packages/cli/src/team.ts`, `packages/cli/src/telemetry.ts`).
 

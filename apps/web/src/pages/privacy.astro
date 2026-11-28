@@ -151,8 +151,8 @@ import Page from "../layouts/Page.astro";
 
   <h2>Contact</h2>
   <p>
-    For privacy questions, data requests, or to exercise any right: <a href={SITE.contact}>open an issue</a>
-    on GitHub, or email privacy at the project's domain once mailboxes are set up. We will confirm receipt and
+    For privacy questions, data requests, or to exercise any right, email
+    <a href={`mailto:${SITE.email.privacy}`}>{SITE.email.privacy}</a>. We will confirm receipt and
     respond within the timeframe your jurisdiction requires.
   </p>
 </Page>

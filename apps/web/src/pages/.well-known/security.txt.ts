@@ -7,7 +7,8 @@ import { SITE } from "../../data/site.ts";
 export const GET: APIRoute = ({ site }) => {
   const expires = new Date(Date.now() + 365 * 86_400_000).toISOString().replace(/\.\d{3}Z$/, "Z");
   const body = [
-    `Contact: ${SITE.securityContact}`,
+    `Contact: mailto:${SITE.email.security}`,
+    `Contact: ${SITE.securityAdvisories}`,
     `Expires: ${expires}`,
     `Policy: ${new URL("/security", site)}`,
     `Canonical: ${new URL("/.well-known/security.txt", site)}`,

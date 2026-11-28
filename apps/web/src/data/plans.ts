@@ -54,7 +54,7 @@ export const PLANS: Plan[] = [
       "Cost per agent and task",
       "SSO and SCIM, self-hosting, hashed-metadata mode, SLA",
     ],
-    cta: { label: "Talk to us", href: "https://github.com/UpwanSingh/lanekeeper/issues/new" },
+    cta: { label: "Talk to us", href: "mailto:sales@lanekeeper.dev" },
   },
 ];
 

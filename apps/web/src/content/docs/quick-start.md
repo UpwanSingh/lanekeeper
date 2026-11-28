@@ -19,7 +19,7 @@ Without Node, install the binary for your platform instead. The script checks th
 is installed (it says which it did), and puts the binary in `~/.local/bin`:
 
 ```sh
-curl -fsSL https://getlanekeeper.pages.dev/install | sh
+curl -fsSL https://lanekeeper.dev/install | sh
 ```
 
 Or use Homebrew (`brew install upwansingh/tap/lanekeeper`), or on Windows download `lk-windows-x64.exe` from the

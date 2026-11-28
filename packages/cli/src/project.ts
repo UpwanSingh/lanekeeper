@@ -8,4 +8,4 @@ export const REPO = `${GITHUB_OWNER}/lanekeeper`;
 /** The repository the release workflow publishes the built GitHub Action to (moving `v1` tag). */
 export const ACTION_REPO = `${GITHUB_OWNER}/lanekeeper-action`;
 /** The website (apps/web/scripts/site-url.ts has the same default; the docs are under /docs). */
-export const SITE_URL = "https://getlanekeeper.pages.dev";
+export const SITE_URL = "https://lanekeeper.dev";

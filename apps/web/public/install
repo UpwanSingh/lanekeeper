@@ -3,7 +3,7 @@
 # is installed, it also verifies SHA256SUMS' Sigstore signature from the release workflow, so a release whose
 # assets were swapped (binary and checksums together) is refused; without cosign only the checksum is checked.
 #
-#   curl -fsSL https://getlanekeeper.pages.dev/install | sh
+#   curl -fsSL https://lanekeeper.dev/install | sh
 #
 # LANEKEEPER_VERSION       a version like 0.2.0 (default: the latest release)
 # LANEKEEPER_INSTALL_DIR   where the binary goes (default: ~/.local/bin)
