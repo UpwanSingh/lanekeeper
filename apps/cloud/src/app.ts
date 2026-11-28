@@ -222,6 +222,16 @@ app.use("*", async (c, next) => {
   if (secure(c)) h.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
 });
 
+// The dashboard (APP_URL) calls the API from the browser with its session cookie. Registered before the limits
+// below, so their 413 and 429 answers are readable by the dashboard and preflights don't count against them.
+app.use("*", (c, next) =>
+  cors({
+    origin: c.env.APP_URL,
+    credentials: true,
+    allowHeaders: ["Content-Type", "X-CSRF-Token", "Authorization"],
+    allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+  })(c, next),
+);
 /**
  * Most bytes a request body may carry. The largest legitimate one, a usage upload at its schema's 2,000 rows, is
  * well under it; a bigger body is refused before it is read, so it can't tie up memory on either host.
@@ -237,15 +247,6 @@ app.use(
 
 app.use("*", edgeRateLimit());
 
-// The dashboard (APP_URL) calls the API from the browser with its session cookie.
-app.use("*", (c, next) =>
-  cors({
-    origin: c.env.APP_URL,
-    credentials: true,
-    allowHeaders: ["Content-Type", "X-CSRF-Token", "Authorization"],
-    allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-  })(c, next),
-);
 app.use("*", identify);
 
 app.get("/health", (c) => c.json({ ok: true }));

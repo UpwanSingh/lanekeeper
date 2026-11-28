@@ -49,10 +49,12 @@ describe("cloud API", () => {
     expect((await fetch(`${cloud.url}/v1/nope`)).headers.get("x-frame-options")).toBe("DENY");
     const big = await fetch(`${cloud.url}/v1/auth/device/start`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", Origin: "http://localhost:4321" },
       body: JSON.stringify({ clientName: "x".repeat(MAX_BODY_BYTES) }),
     });
     expect(big.status).toBe(413);
+    // The dashboard can read the refusal (CORS runs before the limits).
+    expect(big.headers.get("access-control-allow-origin")).toBe("http://localhost:4321");
     expect(await big.json()).toMatchObject({ error: { code: "too_large" } });
   });
 

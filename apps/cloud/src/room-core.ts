@@ -265,6 +265,7 @@ export class RoomCore {
         ...idOf(typeof message === "string" ? message : ""),
       });
     if (!(await this.stillAllowed(ws, att))) return;
+    await this.recheckWatchers();
     const bytes =
       typeof message === "string" ? new TextEncoder().encode(message).byteLength : message.byteLength;
     if (typeof message !== "string" || bytes > MAX_SYNC_MESSAGE_BYTES)
@@ -340,8 +341,27 @@ export class RoomCore {
       });
   }
 
+  /**
+   * Watching sockets (the dashboard) rarely send anything, so before the room applies a change, every other socket
+   * whose last check is due is re-checked: a revoked token, ended session or removed member is closed before the
+   * broadcast. Done before applying, so apply, persist and broadcast stay one uninterrupted step (ordered deltas),
+   * and a failed check is logged and retried next time rather than dropping the broadcast.
+   */
+  private async recheckWatchers(): Promise<void> {
+    await Promise.all(
+      [...this.host.sockets()].map(async (ws) => {
+        try {
+          await this.stillAllowed(ws, ws.attachment());
+        } catch (err) {
+          console.warn(`room: could not re-check a socket, keeping it until the next check: ${String(err)}`);
+        }
+      }),
+    );
+  }
+
   /** Expires claims and lanes on schedule. */
   async alarm(): Promise<void> {
+    await this.recheckWatchers();
     const now = new Date().toISOString();
     const known = this.clashIds();
     const out = this.room.tick(now, RULES);
@@ -395,14 +415,9 @@ export class RoomCore {
     reschedule = false,
   ): Promise<void> {
     for (const m of out.reply) sender?.send(JSON.stringify(m));
-    // Watching sockets (the dashboard) rarely send anything, so their access is re-checked here, before they
-    // receive anything new: a revoked token, ended session or removed member stops seeing updates.
-    const live: RoomSocket[] = [];
-    if (out.broadcast.length)
-      for (const ws of this.host.sockets()) if (await this.stillAllowed(ws, ws.attachment())) live.push(ws);
     for (const m of out.broadcast) {
       const text = JSON.stringify(m);
-      for (const ws of live) {
+      for (const ws of this.host.sockets()) {
         try {
           ws.send(text);
         } catch (err) {
