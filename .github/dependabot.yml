@@ -1,4 +1,5 @@
-# Keeps the SHA-pinned actions current (each update is a reviewed PR that moves the pin and its version comment).
+# Keeps the SHA-pinned actions and the self-host image's digest-pinned base image current (each update is a
+# reviewed PR that moves the pin and its version comment).
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -8,3 +9,7 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+  - package-ecosystem: docker
+    directory: /apps/server
+    schedule:
+      interval: weekly

@@ -9,3 +9,12 @@
 .context
 .claude
 bench/scenarios
+# Secrets never go into an image (a local `docker compose build` would otherwise bake them into a layer).
+**/.env
+**/.env.*
+**/.dev.vars
+**/.dev.vars.*
+**/credentials
+**/credentials.json
+**/*.pem
+**/*.key

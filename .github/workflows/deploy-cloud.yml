@@ -36,10 +36,10 @@ jobs:
     if: vars.CLOUD_DEPLOY == 'true'
     runs-on: ubuntu-latest
     environment: ${{ inputs.environment || 'staging' }}
+    # The Cloudflare credentials are given to the two wrangler steps only, not to the install, typecheck and tests
+    # (dependency build scripts and test code never see them).
     env:
       TARGET: ${{ inputs.environment || 'staging' }}
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -53,6 +53,12 @@ jobs:
       - run: pnpm --filter @lanekeeper/cloud typecheck
       - run: pnpm vitest run --project cloud
       - name: Apply D1 migrations
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: pnpm --filter @lanekeeper/cloud exec wrangler d1 migrations apply "lanekeeper-$TARGET" --remote --env "$TARGET"
       - name: Deploy the Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: pnpm --filter @lanekeeper/cloud exec wrangler deploy --env "$TARGET"

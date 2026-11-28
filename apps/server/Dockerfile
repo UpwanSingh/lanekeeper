@@ -2,9 +2,16 @@
 # Self-hosted Lanekeeper API (apps/server; ADR 0014). Runs the TypeScript sources directly on Node 24 (type
 # stripping), with only the server's production dependencies. Build from the repository root:
 #   docker build -f apps/server/Dockerfile -t lanekeeper-server .
-FROM node:24-slim AS build
+# The base image is pinned by digest (node:24-slim, multi-arch index) so a rebuild gets what was tested; Dependabot
+# proposes updates. pnpm is the version in package.json's packageManager, checked against its registry sha512.
+FROM node:24-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS build
 WORKDIR /app
-RUN npm install -g pnpm@12.23.0
+ARG PNPM_VERSION=12.23.0
+ARG PNPM_SHA512=02da94ffaf133f46074322afe552f90d40b5f71ae259aefbccdacc5085b1d617e98d65e0131f5748b9b67445978ee5055d7d59a473f1eef0d504854fefcd5975
+RUN npm pack --silent "pnpm@$PNPM_VERSION" \
+  && echo "$PNPM_SHA512  pnpm-$PNPM_VERSION.tgz" | sha512sum -c - \
+  && npm install -g "./pnpm-$PNPM_VERSION.tgz" \
+  && rm "pnpm-$PNPM_VERSION.tgz"
 # Every workspace manifest first (the frozen lockfile covers them all), so dependency layers cache across
 # source changes.
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
@@ -19,7 +26,7 @@ COPY packages/protocol/src ./packages/protocol/src
 COPY packages/rules ./packages/rules
 COPY packages/room/src ./packages/room/src
 
-FROM node:24-slim
+FROM node:24-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=8080 DATABASE_PATH=/data/lanekeeper.sqlite
 WORKDIR /app
 COPY --from=build --chown=node:node /app /app
