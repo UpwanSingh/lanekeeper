@@ -9,6 +9,10 @@ value goes. Keep secrets out of the repository.
 1. Node ≥ 22.13 (24+ recommended) and git ≥ 2.38.
 2. `npm i -g pnpm` (Node 25+ no longer ships corepack), then `pnpm i` and `pnpm check`.
 3. Optional: `pnpm bench` (accuracy gates) and `pnpm perf` (performance budgets).
+4. When GitHub-hosted runners aren't available (for example while the account's Actions billing is blocked),
+   `scripts/ci-local.sh` runs the CI workflow on this machine: the Linux jobs in Docker with act
+   (`brew install act`, Docker running), the macOS job natively, each from a fresh clone of HEAD. Windows isn't
+   covered. `--report` posts each result to the commit as a `local-ci/<job>` status, which the pull request shows.
 
 ## Agents other than Claude Code (per developer, optional)
 

@@ -72,12 +72,24 @@ function acquireLock(lockFile: string, repoRoot: string): void {
   throw new Error(`could not acquire ${lockFile}`);
 }
 
-function pidAlive(pid: number): boolean {
+/**
+ * Whether a process is alive. A zombie isn't: in a container without an init process (Docker without `--init`,
+ * dev containers, act) a killed daemon is never reaped, and signal 0 still reaches it, so its lock would block
+ * every new daemon. Linux reports the state in /proc; elsewhere the parent (launchd, init) reaps it.
+ */
+export function pidAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
-    return true;
   } catch (err) {
     return (err as NodeJS.ErrnoException).code === "EPERM";
+  }
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    // "pid (comm) state ...": comm may hold spaces and parentheses, so the state follows the last ")".
+    return stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3) !== "Z";
+  } catch (err) {
+    // On Linux a missing entry means it exited just now; elsewhere there is no /proc and signal 0 is the answer.
+    return !(process.platform === "linux" && (err as NodeJS.ErrnoException).code === "ENOENT");
   }
 }
 

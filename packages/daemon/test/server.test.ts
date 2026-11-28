@@ -1,7 +1,9 @@
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { type FixtureRepo, makeRepo } from "../../../e2e/fixtures/make-repo.ts";
 import { callDaemon, DaemonUnavailable, type RunningDaemon, startDaemon } from "../src/index.ts";
+import { pidAlive } from "../src/server.ts";
 
 const AUTH = "export function login(user: string): boolean {\n  return user.length > 0;\n}\n";
 const APP = 'import { login } from "./auth";\n\nexport function main() {\n  return login("x");\n}\n';
@@ -228,5 +230,29 @@ describe("socket location", () => {
       }
       for (const d of [base, daemonTmp, callerTmp]) rmSync(d, { recursive: true, force: true });
     }
+  });
+});
+
+describe("pidAlive", () => {
+  it("tells a running process from one that has exited", () => {
+    expect(pidAlive(process.pid)).toBe(true);
+    const gone = spawnSync(process.execPath, ["-e", "0"]).pid!;
+    expect(pidAlive(gone)).toBe(false);
+  });
+
+  // A container without an init process never reaps an orphan, so a killed daemon stays a zombie; its stale lock
+  // must not block the next daemon. Only Linux shows the state (in /proc).
+  it.runIf(process.platform === "linux")("treats a zombie as dead", async () => {
+    // The shell starts a child that exits at once, then becomes `sleep`, which never waits for it: a zombie.
+    const sh = spawn("sh", ["-c", "sleep 0 & echo $!; exec sleep 5"], {
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    const zombie = Number(
+      await new Promise<string>((resolve) => sh.stdout.once("data", (d) => resolve(String(d)))),
+    );
+    await new Promise((r) => setTimeout(r, 300));
+    expect(readFileSync(`/proc/${zombie}/stat`, "utf8")).toMatch(/\) Z /);
+    expect(pidAlive(zombie)).toBe(false);
+    sh.kill();
   });
 });
