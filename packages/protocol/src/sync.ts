@@ -176,6 +176,66 @@ const SyncedChangeSetObject = z.object({
 export const SyncedChangeSetSchema = SyncedChangeSetObject.transform(capHunks);
 export type SyncedChangeSet = z.infer<typeof SyncedChangeSetObject>;
 
+/** Serialized size of one lane's change set the room keeps (ADR 0025); past it the room stores a trimmed copy. */
+export const MAX_CHANGE_SET_BYTES = 1_000_000;
+
+/** Line ranges per file tried, in turn, when a change set's files alone are over the cap. */
+const SHRINK_HUNKS_PER_FILE = [100, 10, 1];
+
+/**
+ * A change set within `max` serialized characters, and what was given up to get there (nothing: the same object).
+ * File-level detection comes first: every file with its line ranges, collapsed (R4 may over-report, never miss),
+ * and only past that the files that fit, in order. Then, while they fit, special changes and uses (as many as
+ * fit: fewer only means fewer clashes found) and symbol changes (all or none: a partial list could tell other
+ * lanes a symbol was removed when it was renamed).
+ */
+export function shrinkChangeSet(
+  cs: SyncedChangeSet,
+  max = MAX_CHANGE_SET_BYTES,
+): { changeSet: SyncedChangeSet; trimmed: string[] } {
+  const size = (x: unknown) => JSON.stringify(x).length;
+  if (size(cs) <= max) return { changeSet: cs, trimmed: [] };
+  const trimmed: string[] = [];
+  let out: SyncedChangeSet = { ...cs, files: [], symbolChanges: [], referencesAdded: [], special: [] };
+  const fixed = size(out);
+  let files = cs.files;
+  for (const per of SHRINK_HUNKS_PER_FILE) {
+    if (fixed + size(files) <= max) break;
+    files = files.map((f) => {
+      const hunks = collapseHunks(f.hunks, per);
+      return hunks === f.hunks ? f : { ...f, hunks: [...hunks] };
+    });
+    trimmed[0] = `merged line ranges to at most ${per} per file`;
+  }
+  /** The longest prefix of `items` that keeps the change set within `max` (each item costs its size and a comma). */
+  const fitting = <T>(items: readonly T[], used: number): T[] => {
+    let n = used;
+    let i = 0;
+    for (; i < items.length; i++) {
+      n += size(items[i]) + 1;
+      if (n > max) break;
+    }
+    return items.slice(0, i);
+  };
+  if (fixed + size(files) > max) {
+    const kept = fitting(files, fixed);
+    trimmed.push(`left out ${files.length - kept.length} of ${files.length} files`);
+    files = kept;
+  }
+  out = { ...out, files };
+  const special = fitting(cs.special, size(out));
+  if (special.length < cs.special.length)
+    trimmed.push(`left out ${cs.special.length - special.length} of ${cs.special.length} special changes`);
+  out = { ...out, special };
+  if (cs.symbolChanges.length && size({ ...out, symbolChanges: cs.symbolChanges }) <= max)
+    out = { ...out, symbolChanges: cs.symbolChanges };
+  else if (cs.symbolChanges.length) trimmed.push(`left out all ${cs.symbolChanges.length} symbol changes`);
+  const uses = fitting(cs.referencesAdded, size(out));
+  if (uses.length < cs.referencesAdded.length)
+    trimmed.push(`left out ${cs.referencesAdded.length - uses.length} of ${cs.referencesAdded.length} uses`);
+  return { changeSet: { ...out, referencesAdded: uses }, trimmed };
+}
+
 /** Every string in a synced change set (paths, symbol ids, names) is one bounded line, like lane labels. */
 function plainStrings(value: unknown, max = 2048): boolean {
   if (typeof value === "string") return value.length <= max && isPlainLine(value);
@@ -291,6 +351,12 @@ export const ErrorCodeSchema = z.enum([
   "internal",
 ]);
 
+/** Something the room did with a message it applied that the sender should know (the message is acknowledged). */
+export const WarningCodeSchema = z.enum([
+  /** The change set was over MAX_CHANGE_SET_BYTES: the room keeps and sends a trimmed copy (shrinkChangeSet). */
+  "change_set_trimmed",
+]);
+
 export const ServerMessageSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("welcome"), roomVersion: z.number().int(), serverTime: z.string() }),
   z.object({ type: z.literal("room_state"), version: z.number().int(), state: RoomStateSchema }),
@@ -311,5 +377,6 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     message: z.string(),
   }),
   z.object({ type: z.literal("pong"), id: z.string() }),
+  z.object({ type: z.literal("warning"), id: z.string(), code: WarningCodeSchema, message: z.string() }),
 ]);
 export type ServerMessage = z.infer<typeof ServerMessageSchema>;
