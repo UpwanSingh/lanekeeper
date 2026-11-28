@@ -38,6 +38,10 @@
         }
       ],
       "r2_buckets": [{ "binding": "AUDIT_ARCHIVE", "bucket_name": "lanekeeper-audit-staging" }],
+      // API-wide flood guard, counted per Cloudflare location (ADR 0021; EDGE_LIMIT_PER_MINUTE in ratelimit.ts).
+      "ratelimits": [
+        { "name": "EDGE_LIMITER", "namespace_id": "1001", "simple": { "limit": 600, "period": 60 } }
+      ],
       "vars": {
         "APP_URL": "https://app.staging.lanekeeper.dev",
         "API_URL": "https://api.staging.lanekeeper.dev"
@@ -56,6 +60,9 @@
         }
       ],
       "r2_buckets": [{ "binding": "AUDIT_ARCHIVE", "bucket_name": "lanekeeper-audit-production" }],
+      "ratelimits": [
+        { "name": "EDGE_LIMITER", "namespace_id": "1002", "simple": { "limit": 600, "period": 60 } }
+      ],
       "vars": { "APP_URL": "https://app.lanekeeper.dev", "API_URL": "https://api.lanekeeper.dev" }
     }
   }

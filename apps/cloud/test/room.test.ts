@@ -235,4 +235,75 @@ describe("repository room over WebSockets", () => {
     expect(await m.next((x) => x.type === "error" && x.id === "m1")).toMatchObject({ code: "forbidden" });
     m.ws.close();
   });
+
+  it("answers a socket that floods the room with rate_limited instead of applying every message", async () => {
+    const m = await connect();
+    for (let i = 0; i < 260; i++) m.send({ type: "ping", id: `p${i}` });
+    expect(await m.next((x) => x.type === "error" && x.code === "rate_limited")).toMatchObject({
+      code: "rate_limited",
+    });
+    // A paced client is answered normally.
+    expect(m.inbox.some((x) => x.type === "pong")).toBe(true);
+    m.ws.close();
+  });
+});
+
+describe("live access", () => {
+  let fast: Cloud;
+  beforeAll(async () => {
+    fast = await startCloud({ ROOM_RECHECK_MS: "0" });
+  }, 120_000);
+  afterAll(() => fast?.close());
+
+  it("stops a signed-out dashboard's live view before the next update reaches it", async () => {
+    const session = await fast.signIn(2101, "bea");
+    await session.call("POST", "/v1/orgs", { slug: "beta", name: "Beta" });
+    const sync = (
+      (await (
+        await session.call("POST", "/v1/tokens", { name: "sync", scopes: ["sync", "read"] })
+      ).json()) as {
+        token: string;
+      }
+    ).token;
+    const repo = (
+      (await (
+        await api(fast, sync, "POST", "/v1/orgs/beta/repos", {
+          repoKey: "ef".repeat(16),
+          displayName: "beta/app",
+        })
+      ).json()) as { repo: { id: string } }
+    ).repo.id;
+    const room = `${fast.url.replace(/^http/, "ws")}/v1/repos/${repo}/room`;
+    const watcher = new WebSocket(room, {
+      headers: { Cookie: session.cookie, Origin: "http://localhost:4321" },
+    } as never);
+    const seen: string[] = [];
+    watcher.addEventListener("message", (e) => seen.push((JSON.parse(String(e.data)) as ServerMessage).type));
+    const closed = new Promise<number>((resolve) =>
+      watcher.addEventListener("close", (e) => resolve(e.code)),
+    );
+    await new Promise<void>((resolve, reject) => {
+      watcher.addEventListener("open", () => resolve());
+      watcher.addEventListener("error", () => reject(new Error("websocket failed")));
+    });
+    watcher.send(JSON.stringify({ id: "w1", type: "watch" }));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(seen).toContain("room_state");
+    expect((await session.call("POST", "/v1/auth/logout")).status).toBe(200);
+    const machine = new WebSocket(room, { headers: { Authorization: `Bearer ${sync}` } } as never);
+    await new Promise<void>((resolve) => machine.addEventListener("open", () => resolve()));
+    machine.send(
+      JSON.stringify({
+        id: "m1",
+        type: "hello",
+        protocolVersion: 1,
+        machineId: "mac-z",
+        clientVersion: "0.1.0",
+        lanes: [lane("Z", "mac-z", "zurich")],
+      }),
+    );
+    expect(await closed).toBe(4001);
+    expect(seen).not.toContain("delta");
+    machine.close();
+  });
 });

@@ -4,6 +4,7 @@ import { AgentKindSchema, TelemetryEventSchema } from "@lanekeeper/protocol";
 import { EMPTY_POLICY, evaluateCi, evaluateEdit, type Policy, parsePolicy } from "@lanekeeper/rules/policy";
 import { GitHub, generateState } from "arctic";
 import { type Context, Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
@@ -36,11 +37,19 @@ import {
   verifyPaddleSignature,
 } from "./billing/paddle.ts";
 import { applyBillingEvent, type Billing, effectivePlan, type Plan, planAllows } from "./billing/state.ts";
-import { decryptSecret, encryptSecret, newSecret, safeEqual, signState, verifyState } from "./crypto.ts";
+import {
+  decryptSecret,
+  encryptSecret,
+  newSecret,
+  safeEqual,
+  sha256Hex,
+  signState,
+  verifyState,
+} from "./crypto.ts";
 import { d1 } from "./db.ts";
 import { addDomain, type DomainRow, orgForEmail, recordFor, verifyDomain } from "./domains.ts";
 import { inBackground, reportError } from "./errors.ts";
-import { clientKey, rateLimit, tokenBucket } from "./ratelimit.ts";
+import { clientKey, edgeRateLimit, rateLimit, tokenBucket } from "./ratelimit.ts";
 import { createScimToken, scim, scimUserByEmail } from "./scim.ts";
 import { ciBreakMessage, notify, parseSettings, SLACK_SCOPES, slackApi } from "./slack.ts";
 import {
@@ -194,6 +203,39 @@ app.use("*", async (c, next) => {
   );
 });
 app.notFound((c) => apiError(c, 404, "not_found", `No route for ${c.req.method} ${c.req.path}.`));
+
+/**
+ * Security headers on every answer. The API serves JSON and redirects, never a page, so nothing it returns may
+ * render active content, be framed, sniffed into another type, leak its URL as a referrer, or sit in a shared
+ * cache (answers carry account data). A WebSocket upgrade (101) is left as is.
+ */
+app.use("*", async (c, next) => {
+  await next();
+  if (c.res.status === 101) return;
+  const h = c.res.headers;
+  h.set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'");
+  h.set("X-Content-Type-Options", "nosniff");
+  h.set("X-Frame-Options", "DENY");
+  h.set("Referrer-Policy", "no-referrer");
+  h.set("Cross-Origin-Resource-Policy", "same-site");
+  if (!h.has("Cache-Control")) h.set("Cache-Control", "no-store");
+  if (secure(c)) h.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+});
+
+/**
+ * Most bytes a request body may carry. The largest legitimate one, a usage upload at its schema's 2,000 rows, is
+ * well under it; a bigger body is refused before it is read, so it can't tie up memory on either host.
+ */
+export const MAX_BODY_BYTES = 1024 * 1024;
+app.use(
+  "*",
+  bodyLimit({
+    maxSize: MAX_BODY_BYTES,
+    onError: (c) => apiError(c, 413, "too_large", `Request bodies are limited to ${MAX_BODY_BYTES} bytes.`),
+  }),
+);
+
+app.use("*", edgeRateLimit());
 
 // The dashboard (APP_URL) calls the API from the browser with its session cookie.
 app.use("*", (c, next) =>
@@ -626,6 +668,9 @@ app.get("/repos/:repoId/room", requireAuth("sync"), async (c) => {
   for (const h of [...headers.keys()]) if (h.toLowerCase().startsWith("x-lk-")) headers.delete(h);
   headers.set("X-LK-User", p.userId);
   if (p.kind === "token") headers.set("X-LK-Token", p.tokenId);
+  // A dashboard socket is tied to its session (stored hashed), so signing out ends its live view too.
+  const session = p.kind === "session" ? getCookie(c, sessionCookieName(c.env)) : undefined;
+  if (session) headers.set("X-LK-Session", await sha256Hex(session));
   headers.set("X-LK-Login", user?.login ?? "");
   headers.set("X-LK-Repo", repo.id);
   headers.set("X-LK-Org", repo.org_id);

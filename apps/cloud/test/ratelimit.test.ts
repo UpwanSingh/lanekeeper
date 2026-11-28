@@ -1,6 +1,9 @@
 // Token-bucket rate limiter and the device-start route that uses it (apps/cloud/src/ratelimit.ts).
+
+import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
-import { ipBucket, tokenBucket } from "../src/ratelimit.ts";
+import type { App } from "../src/auth.ts";
+import { edgeRateLimit, ipBucket, tokenBucket } from "../src/ratelimit.ts";
 import { startCloud } from "./harness.ts";
 
 describe("tokenBucket", () => {
@@ -64,4 +67,35 @@ describe("device-flow rate limit", () => {
       await cloud.close();
     }
   }, 120_000);
+});
+
+describe("edgeRateLimit", () => {
+  const appWith = () => {
+    const a = new Hono<App>();
+    a.use("*", edgeRateLimit());
+    a.all("*", (c) => c.json({ ok: true }));
+    return a;
+  };
+  const env = (limit: (o: { key: string }) => Promise<{ success: boolean }>) =>
+    ({ EDGE_LIMITER: { limit }, CLIENT_IP: "203.0.113.9" }) as never;
+
+  it("keys the binding on the client address and answers 429 when it says no", async () => {
+    const keys: string[] = [];
+    const deny = env(async ({ key }) => (keys.push(key), { success: false }));
+    const r = await appWith().request("/v1/me", {}, deny);
+    expect(r.status).toBe(429);
+    expect(r.headers.get("retry-after")).toBe("60");
+    expect(await r.json()).toMatchObject({ error: { code: "rate_limited" } });
+    expect(keys).toEqual(["203.0.113.9"]);
+  });
+
+  it("lets Paddle's webhook through, and fails open without the binding or when it throws", async () => {
+    const deny = env(async () => ({ success: false }));
+    expect((await appWith().request("/v1/webhooks/paddle", { method: "POST" }, deny)).status).toBe(200);
+    expect((await appWith().request("/v1/me", {}, {} as never)).status).toBe(200);
+    const broken = env(async () => {
+      throw new Error("binding down");
+    });
+    expect((await appWith().request("/v1/me", {}, broken)).status).toBe(200);
+  });
 });

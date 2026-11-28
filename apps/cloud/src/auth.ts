@@ -26,6 +26,11 @@ export interface RoomNamespace {
   };
 }
 
+/** The slice of Cloudflare's `RateLimit` binding the API uses. */
+export interface EdgeLimiter {
+  limit(options: { key: string }): Promise<{ success: boolean }>;
+}
+
 export interface AppEnv {
   /** The API's own public URL (also governs the dev-login allow-list). */
   API_URL: string;
@@ -51,6 +56,10 @@ export interface AppEnv {
    * it on Cloudflare (there the trusted source is `cf-connecting-ip`).
    */
   CLIENT_IP?: string;
+  /** Tests only: how often (ms) a live room socket's access is re-checked; defaults to 60 s. */
+  ROOM_RECHECK_MS?: string;
+  /** Cloudflare's rate limiting binding (staging and production; ADR 0021). Absent locally and on the self-host. */
+  EDGE_LIMITER?: EdgeLimiter;
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
   /** "1" enables POST /v1/auth/dev-login for local development and tests (localhost only). */
@@ -96,7 +105,7 @@ export function sessionCookieName(env: AppEnv): string {
 
 export function apiError(
   c: Context,
-  status: 400 | 401 | 403 | 404 | 409 | 429 | 500,
+  status: 400 | 401 | 403 | 404 | 409 | 413 | 429 | 500,
   code: string,
   message: string,
 ) {

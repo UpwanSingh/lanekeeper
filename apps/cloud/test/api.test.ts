@@ -25,12 +25,35 @@ async function deviceToken(githubId: number, login: string) {
   return { start, poll, session };
 }
 
+/** The API's body limit (MAX_BODY_BYTES in src/app.ts). */
+const MAX_BODY_BYTES = 1024 * 1024;
+
 describe("cloud API", () => {
   it("answers health checks and unknown routes in the error shape", async () => {
     expect(await (await fetch(`${cloud.url}/v1/health`)).json()).toEqual({ ok: true });
     const missing = await fetch(`${cloud.url}/v1/nope`);
     expect(missing.status).toBe(404);
     expect(await missing.json()).toMatchObject({ error: { code: "not_found" } });
+  });
+
+  it("sends security headers and refuses oversized bodies before reading them", async () => {
+    const health = await fetch(`${cloud.url}/v1/health`);
+    expect(health.headers.get("content-security-policy")).toBe(
+      "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+    );
+    expect(health.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(health.headers.get("x-frame-options")).toBe("DENY");
+    expect(health.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(health.headers.get("cache-control")).toBe("no-store");
+    // Error answers carry them too.
+    expect((await fetch(`${cloud.url}/v1/nope`)).headers.get("x-frame-options")).toBe("DENY");
+    const big = await fetch(`${cloud.url}/v1/auth/device/start`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ clientName: "x".repeat(MAX_BODY_BYTES) }),
+    });
+    expect(big.status).toBe(413);
+    expect(await big.json()).toMatchObject({ error: { code: "too_large" } });
   });
 
   it("signs a CLI in with the device flow", async () => {

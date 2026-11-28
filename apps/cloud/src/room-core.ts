@@ -17,6 +17,7 @@ import type { AppEnv } from "./auth.ts";
 import { effectivePlan, planAllows } from "./billing/state.ts";
 import { d1 } from "./db.ts";
 import { reportError } from "./errors.ts";
+import { tokenBucket } from "./ratelimit.ts";
 import { clashMessage, notify } from "./slack.ts";
 import { getBilling, markActiveDev, recordClashes } from "./store.ts";
 
@@ -28,6 +29,8 @@ export interface Attachment {
   orgId: string;
   /** API token behind the socket (null for a dashboard session); re-checked while the socket lives. */
   tokenId: string | null;
+  /** SHA-256 of the dashboard session behind the socket (null for a token); re-checked the same way. */
+  sessionHash?: string | null;
   checkedAt: number;
   /** Set by the socket's hello; a socket speaks for one machine. */
   machineId: string | null;
@@ -79,9 +82,19 @@ const TABLES = [
   "CREATE TABLE IF NOT EXISTS claim_results (id TEXT PRIMARY KEY, json TEXT NOT NULL, at INTEGER NOT NULL)",
 ];
 
+/**
+ * Messages one socket may send: 200 at once, then 20 a second. A daemon sends one per edit, claim or ping, far
+ * below it; a client past it gets `rate_limited` (the sync client then reconnects with backoff) instead of making
+ * the room apply, persist and broadcast every message. Keyed by user and machine, so one token's many sockets
+ * share a budget until each says hello (and the room caps machines).
+ */
+const MESSAGE_BURST = 200;
+const MESSAGES_PER_SEC = 20;
+
 export class RoomCore {
   private room: Room;
   private readonly host: RoomHost;
+  private readonly messageLimit = tokenBucket(MESSAGE_BURST, MESSAGES_PER_SEC);
 
   constructor(host: RoomHost) {
     this.host = host;
@@ -200,14 +213,19 @@ export class RoomCore {
       repoId,
       orgId,
       tokenId: headers.get("X-LK-Token") || null,
+      sessionHash: headers.get("X-LK-Session") || null,
       checkedAt: Date.now(),
       machineId: null,
     };
   }
 
-  /** Closes the socket when its token was revoked, its user left the org, or the org's Team plan lapsed. */
+  /**
+   * Closes the socket when its token was revoked, its session ended, its user left the org, or the org's Team
+   * plan lapsed.
+   */
   private async stillAllowed(ws: RoomSocket, att: Attachment): Promise<boolean> {
-    if (Date.now() - att.checkedAt < RECHECK_MS) return true;
+    const every = Number(this.host.env.ROOM_RECHECK_MS ?? RECHECK_MS);
+    if (Date.now() - att.checkedAt < every) return true;
     const db = d1(this.host.env.DB);
     const member = await db.first(
       "SELECT 1 FROM memberships WHERE org_id = ? AND user_id = ?",
@@ -216,7 +234,13 @@ export class RoomCore {
     );
     const token = att.tokenId
       ? await db.first("SELECT 1 FROM api_tokens WHERE id = ? AND revoked_at IS NULL", att.tokenId)
-      : true;
+      : att.sessionHash
+        ? await db.first(
+            "SELECT 1 FROM web_sessions WHERE id_hash = ? AND expires_at > ?",
+            att.sessionHash,
+            new Date().toISOString(),
+          )
+        : true;
     if (!member || !token) {
       ws.close(4001, "access revoked");
       return false;
@@ -233,6 +257,13 @@ export class RoomCore {
   async message(ws: RoomSocket, message: string | ArrayBuffer): Promise<void> {
     const att = ws.attachment();
     const send = (m: ServerMessage) => ws.send(JSON.stringify(m));
+    if (this.messageLimit.allow(`${att.userId}:${att.machineId ?? "-"}`) > 0)
+      return send({
+        type: "error",
+        code: "rate_limited",
+        message: `slow down: at most ${MESSAGES_PER_SEC} messages a second`,
+        ...idOf(typeof message === "string" ? message : ""),
+      });
     if (!(await this.stillAllowed(ws, att))) return;
     const bytes =
       typeof message === "string" ? new TextEncoder().encode(message).byteLength : message.byteLength;
@@ -364,9 +395,14 @@ export class RoomCore {
     reschedule = false,
   ): Promise<void> {
     for (const m of out.reply) sender?.send(JSON.stringify(m));
+    // Watching sockets (the dashboard) rarely send anything, so their access is re-checked here, before they
+    // receive anything new: a revoked token, ended session or removed member stops seeing updates.
+    const live: RoomSocket[] = [];
+    if (out.broadcast.length)
+      for (const ws of this.host.sockets()) if (await this.stillAllowed(ws, ws.attachment())) live.push(ws);
     for (const m of out.broadcast) {
       const text = JSON.stringify(m);
-      for (const ws of this.host.sockets()) {
+      for (const ws of live) {
         try {
           ws.send(text);
         } catch (err) {
