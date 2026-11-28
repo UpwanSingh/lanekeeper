@@ -565,11 +565,13 @@ export class RoomCore {
     const now = new Date().toISOString();
     const machineId = msg.type === "hello" ? msg.machineId : (att.machineId ?? "");
     const known = this.clashIds();
+    // Machines with an open socket, which a hello never replaces (only a hello can replace a machine).
     const connected = new Set<string>();
-    for (const other of this.host.sockets()) {
-      const id = other.isOpen() ? other.attachment().machineId : null;
-      if (id) connected.add(id);
-    }
+    if (msg.type === "hello")
+      for (const other of this.host.sockets()) {
+        const id = other.isOpen() ? other.attachment().machineId : null;
+        if (id) connected.add(id);
+      }
     const out = this.room.apply(msg, { machineId, userId: att.userId, now, config: RULES, connected });
     try {
       this.persist(out, known, { machineId, messageId: msg.id });
