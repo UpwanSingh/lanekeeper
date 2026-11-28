@@ -49,6 +49,21 @@ projected parses, and logged catches. Not done: building the new base context ou
 (the second half of the index-rebuild finding); it changes ordering and wants its own measurement. `pnpm check`,
 `pnpm bench` (numbers unchanged) and `node scripts/selfhost-e2e.ts` pass.
 
+## Hardening pass: API, dashboard, room, CI (2026-11-28)
+
+ADR 0021. The dashboard build writes `_headers` (hashed CSP for its API, no framing, `noindex`; checked in Chrome
+with no CSP violations). The API sends security headers on every answer and refuses bodies over 1 MiB before
+reading them. On Cloudflare an `EDGE_LIMITER` binding caps each address at 600 requests a minute per location; it
+fails open. The room limits each socket to 20 messages a second (200 burst), and re-checks a socket's membership,
+token or session before broadcasting to it, so a signed-out or removed user stops getting updates (regression test
+fails without the fix). Actions are pinned to commit SHAs with Dependabot, and checkouts don't keep the token
+unless a later step needs it (zizmor: 0 high/medium, was 39/9). Website: `/.well-known/security.txt`, the fflate
+advisory overridden (osv-scanner clean), two titles made descriptive. Scans: gitleaks over the history (296 hits,
+all fake keys in test fixtures), semgrep registry rulesets (only the action-tag findings, now fixed, and two
+localhost URLs in audit scripts), osv-scanner, zizmor, actionlint. Windows CI: the hook replay e2e runs its
+decision test with a 2 s hook deadline, and on win32 the 100 ms p95 gate is measured above the runner's bare Node
+start-up (see Unverified).
+
 ## Environment (build machine)
 
 - macOS 26.7 arm64, Node 26.12.1, pnpm 12.23 (installed globally via npm; no corepack in Node 26), git 2.56.
@@ -89,7 +104,14 @@ projected parses, and logged catches. Not done: building the new base context ou
 
 ## Unverified in this environment
 
-- M14: nothing was published (no npm account, GHCR push, GitHub Release, tap or Action repository) and neither workflow has run on GitHub. The release signature in the dry run uses an ephemeral key; keyless Sigstore signing happens only in CI. The darwin-x64 and windows-x64 binaries were compiled but never run (no Rosetta, no Windows here). linux-x64 doesn't run under Docker's qemu emulation on this arm64 Mac: the default build aborts and the baseline build hangs. The release workflow's native smoke jobs are their first real run. Binaries are 114–140 MB. Advisory GHSA-px8p-9vwx-vf98 (moderate) affects fflate, a build-time dependency of the website's OG-image renderer (satori); it isn't shipped in the CLI.
+- M14: nothing was published (no npm account, GHCR push, GitHub Release, tap or Action repository) and neither workflow has run on GitHub. The release signature in the dry run uses an ephemeral key; keyless Sigstore signing happens only in CI. The darwin-x64 and windows-x64 binaries were compiled but never run (no Rosetta, no Windows here). linux-x64 doesn't run under Docker's qemu emulation on this arm64 Mac: the default build aborts and the baseline build hangs. The release workflow's native smoke jobs are their first real run. Binaries are 114–140 MB. Advisory GHSA-px8p-9vwx-vf98 (fflate, build-time only via satori) is now overridden to the fixed 0.7.5.
+
+- Hook latency on Windows: on the GitHub Windows runner a bare `node -e 0` takes several hundred ms and the hook's
+  pre-edit p95 was 624 ms (macOS 53 ms, Ubuntu 49 ms). There the e2e gate checks the hook's own time above that
+  machine's Node start-up; the absolute 100 ms budget is verified on macOS and Linux only. A real Windows machine
+  hasn't been measured.
+- The dashboard's and the API's new headers, the edge rate limiter, `security.txt` and the zone settings in
+  SETUP.md have not run on Cloudflare (no account). The CSP was checked in Chrome against a local static server.
 
 - Synthetic bench scenarios were written by agents that could run the tool; their perfect score is weaker evidence than it looks. Realistic upstream-derived scenarios are the less biased check.
 - Realistic scenarios are not a blind holdout either. The first 21 (Python) initially scored high P 0.83 / R 0.63; the engine was then fixed for what they exposed: Python packages below the repo root, re-exported moves, and constructor keyword breaks. Of the 12 TS/JS ones, 8 passed on first run. Then CommonJS `require('./m').name` was added and one authoring error was corrected (zod-typescript-bump omitted the R4 conflict both same-line edits cause). Expectations were otherwise not changed to fit results.

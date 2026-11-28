@@ -43,7 +43,8 @@ The sections below are filled in as each milestone lands (cloud, billing, SSO, r
   Content-Security-Policy hashed per build; ADR 0020) and copies `public/_redirects`; Pages applies both. On another
   static host, apply the same headers from its configuration. After the first deploy, verify the site in Google
   Search Console and Bing Webmaster Tools and submit `https://lanekeeper.dev/sitemap-index.xml`; optionally decide
-  on HSTS preload (hstspreload.org), which is not set.
+  on HSTS preload (hstspreload.org), which is not set. Check that `https://lanekeeper.dev/.well-known/security.txt`
+  is served (it names security@lanekeeper.dev, so that mailbox must exist).
 - Demo video: record the 30-second demo and set `PUBLIC_DEMO_VIDEO_URL` in the Pages environment; the home page
   shows it only when set.
 - Legal: have counsel review `apps/web/src/pages/privacy.astro` and `terms.astro` before launch, and set up the
@@ -65,6 +66,11 @@ The sections below are filled in as each milestone lands (cloud, billing, SSO, r
    Store its credentials as Worker secrets: `wrangler secret put GITHUB_CLIENT_ID --env production` and
    `GITHUB_CLIENT_SECRET`. Never set `DEV_LOGIN` outside local development.
 6. Routes/custom domains: `api.lanekeeper.dev` → the Worker (`wrangler deploy --env production`).
+   The `EDGE_LIMITER` rate limiting binding (ADR 0021) uses `namespace_id` 1001 (staging) and 1002 (production);
+   change them in `wrangler.jsonc` if your account already uses those ids.
+   Zone protection in the Cloudflare dashboard for `lanekeeper.dev` (not in code): turn on the WAF managed
+   ruleset, Bot Fight Mode and "Always Use HTTPS"; add a rate-limiting rule for `api.lanekeeper.dev` as an outer
+   layer (for example 1,000 requests per minute per IP, block for 1 minute). DDoS mitigation is on by default.
 7. Local development needs none of this: `pnpm --filter @lanekeeper/cloud dev` runs the Worker, D1 and the room in
    workerd; `apps/cloud/test/harness.ts` shows the local setup the tests use (`DEV_LOGIN=1` for sign-in without GitHub).
 
@@ -76,6 +82,8 @@ The sections below are filled in as each milestone lands (cloud, billing, SSO, r
   at build time. Point the custom domain `app.lanekeeper.dev` at the project.
 - The API's `APP_URL` (in `wrangler.jsonc`) must equal the dashboard origin: it is the CORS origin and the required
   `Origin` for a browser opening the room. Keep the two in step when the domain changes.
+- The build writes `dist/_headers` (CSP for that `VITE_API_URL`, no framing, `noindex`; ADR 0021). If Sentry or
+  PostHog is switched on, set their `VITE_*` variables at build time too so the CSP allows them.
 - Local development needs nothing extra: `pnpm --filter dashboard dev` (port 4321) against `pnpm --filter @lanekeeper/cloud dev`
   (port 8787). Sign in with the local "GitHub login" box (the Worker runs with `DEV_LOGIN=1`).
 
