@@ -1,5 +1,6 @@
 import type { RoomState } from "@lanekeeper/protocol";
 import { describe, expect, it } from "vitest";
+import { sameDeps } from "../src/data.ts";
 import { layoutDag } from "../src/viz/dag.ts";
 import { stackDays } from "../src/viz/history.ts";
 import { areaOf, layoutLaneMap } from "../src/viz/lanemap.ts";
@@ -161,5 +162,17 @@ describe("stackDays", () => {
       { day: "2026-11-24", high: 2, warn: 1, info: 0, total: 3 },
       { day: "2026-11-25", high: 0, warn: 0, info: 0, total: 0 },
     ]);
+  });
+});
+
+describe("useResource's input comparison", () => {
+  it("keeps data on screen only for a reload of the same inputs", () => {
+    expect(sameDeps(null, ["acme"])).toBe(false); // nothing loaded yet
+    expect(sameDeps(["acme"], ["acme"])).toBe(true); // a reload
+    expect(sameDeps(["acme"], ["beta"])).toBe(false); // another org on the same page
+    expect(sameDeps(["acme", "r1"], ["acme"])).toBe(false);
+    const org = { slug: "acme" };
+    expect(sameDeps([org], [org])).toBe(true);
+    expect(sameDeps([org], [{ slug: "acme" }])).toBe(false);
   });
 });
