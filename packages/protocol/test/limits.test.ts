@@ -6,13 +6,17 @@ import {
   GlobSchema,
   type Hunk,
   LanekeeperConfigSchema,
+  MAX_CHANGE_SET_BYTES,
   MAX_CLAIM_TARGET_LENGTH,
   MAX_GLOB_LENGTH,
   MAX_GLOB_SEGMENTS,
   MAX_HUNKS_PER_CHANGE_SET,
   MAX_HUNKS_PER_FILE,
   normalizeRemote,
+  ServerMessageSchema,
+  type SyncedChangeSet,
   SyncedChangeSetSchema,
+  shrinkChangeSet,
 } from "../src/index.ts";
 
 describe("remote normalization", () => {
@@ -97,6 +101,106 @@ describe("hunk limits", () => {
     synced.files.forEach((f, i) => {
       for (const h of files[i]!.hunks) expect(covered(f.hunks, h)).toBe(true);
     });
+  });
+});
+
+describe("change set size", () => {
+  const size = (cs: SyncedChangeSet) => JSON.stringify(cs).length;
+  const files = (n: number, hunks: (i: number) => Hunk[] = () => [hunk(1, 1)]) =>
+    Array.from({ length: n }, (_, i) => ({
+      path: `src/feature/${i}.ts`,
+      status: "M" as const,
+      hunks: hunks(i),
+    }));
+  const symbolChanges = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      laneId: "L1",
+      symbolId: `ts:src/feature/${i}.ts#exportedFunctionNumber${i}`,
+      kind: "function" as const,
+      changeType: "signature_changed" as const,
+      exported: true,
+      before: { signatureHash: "a".repeat(16), bodyHash: "b".repeat(16) },
+      after: { signatureHash: "c".repeat(16), bodyHash: "d".repeat(16) },
+    }));
+  const references = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      laneId: "L1",
+      fromSymbolId: `ts:src/use/${i}.ts#caller${i}`,
+      file: `src/use/${i}.ts`,
+      line: i + 1,
+      targetName: `exportedFunctionNumber${i}`,
+      resolved: `ts:src/feature/${i}.ts#exportedFunctionNumber${i}`,
+      confidence: 0.9,
+    }));
+  const base = (parts: Partial<SyncedChangeSet>): SyncedChangeSet => ({
+    laneId: "L1",
+    baseCommit: "c",
+    computedAt: T,
+    files: [],
+    symbolChanges: [],
+    referencesAdded: [],
+    special: [],
+    ...parts,
+  });
+
+  it("leaves a change set under the cap as it is", () => {
+    const cs = base({ files: files(10), symbolChanges: symbolChanges(10) });
+    expect(shrinkChangeSet(cs)).toEqual({ changeSet: cs, trimmed: [] });
+    expect(shrinkChangeSet(cs).changeSet).toBe(cs);
+  });
+
+  it("keeps every file and its covered lines, dropping symbol detail first, to fit the cap", () => {
+    const hunks = (i: number) => Array.from({ length: 20 }, (_, h) => hunk(10 * h + 1 + (i % 3), 2));
+    const cs = base({
+      files: files(500, hunks),
+      symbolChanges: symbolChanges(3_000),
+      referencesAdded: references(3_000),
+    });
+    expect(size(cs)).toBeGreaterThan(1_100_000);
+    const { changeSet, trimmed } = shrinkChangeSet(cs);
+    expect(size(changeSet)).toBeLessThanOrEqual(MAX_CHANGE_SET_BYTES);
+    expect(changeSet.files.map((f) => f.path)).toEqual(cs.files.map((f) => f.path));
+    cs.files.forEach((f, i) => {
+      for (const h of f.hunks) expect(covered(changeSet.files[i]!.hunks, h)).toBe(true);
+    });
+    expect(changeSet.symbolChanges).toEqual([]);
+    expect(changeSet.referencesAdded.length).toBeLessThan(cs.referencesAdded.length);
+    expect(cs.referencesAdded.slice(0, changeSet.referencesAdded.length)).toEqual(changeSet.referencesAdded);
+    expect(trimmed.join("; ")).toMatch(/symbol changes/);
+    expect(trimmed.join("; ")).toMatch(/uses/);
+  });
+
+  it("collapses hunks, then keeps the files that fit, when the file list alone is too large", () => {
+    const many = () => Array.from({ length: 200 }, (_, h) => hunk(3 * h + 1, 1));
+    const collapsible = base({ files: files(200, many) });
+    expect(size(collapsible)).toBeGreaterThan(MAX_CHANGE_SET_BYTES);
+    const collapsed = shrinkChangeSet(collapsible);
+    expect(collapsed.changeSet.files).toHaveLength(200);
+    expect(size(collapsed.changeSet)).toBeLessThanOrEqual(MAX_CHANGE_SET_BYTES);
+    collapsible.files.forEach((f, i) => {
+      for (const h of f.hunks) expect(covered(collapsed.changeSet.files[i]!.hunks, h)).toBe(true);
+    });
+    expect(collapsed.trimmed.join("; ")).toMatch(/line ranges/);
+
+    const wide = base({ files: files(20_000).map((f) => ({ ...f, path: `${f.path}/${"x".repeat(40)}` })) });
+    const cut = shrinkChangeSet(wide);
+    expect(size(cut.changeSet)).toBeLessThanOrEqual(MAX_CHANGE_SET_BYTES);
+    expect(cut.changeSet.files.length).toBeGreaterThan(5_000);
+    expect(wide.files.slice(0, cut.changeSet.files.length).map((f) => f.path)).toEqual(
+      cut.changeSet.files.map((f) => f.path),
+    );
+    expect(cut.trimmed.join("; ")).toMatch(/of 20000 files/);
+  });
+
+  it("parses the room's warning message", () => {
+    expect(
+      ServerMessageSchema.parse({
+        type: "warning",
+        id: "m1",
+        code: "change_set_trimmed",
+        message: "trimmed",
+      }),
+    ).toMatchObject({ type: "warning", code: "change_set_trimmed" });
   });
 });
 
