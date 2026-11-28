@@ -2,6 +2,7 @@
 import sitemap from "@astrojs/sitemap";
 import { defineConfig } from "astro/config";
 import headers from "./scripts/headers.ts";
+import { withLastmod } from "./scripts/lastmod.ts";
 import { siteUrl } from "./scripts/site-url.ts";
 
 export default defineConfig({
@@ -9,7 +10,7 @@ export default defineConfig({
   output: "static",
   trailingSlash: "never",
   build: { format: "file", inlineStylesheets: "always" },
-  integrations: [sitemap(), headers()],
+  integrations: [sitemap({ serialize: withLastmod }), headers()],
   // Also in public/_redirects, where Cloudflare Pages answers them with a real 301.
   redirects: { "/docs": "/docs/quick-start", "/changelog": "/docs/changelog" },
   markdown: {

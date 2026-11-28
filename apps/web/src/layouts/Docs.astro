@@ -9,8 +9,10 @@ interface Props {
   description: string;
   slug: string;
   availability?: string | undefined;
+  /** The page has a Markdown mirror at /docs/<slug>.md (content pages do; generated references don't). */
+  markdown?: boolean;
 }
-const { title, description, slug, availability } = Astro.props;
+const { title, description, slug, availability, markdown = false } = Astro.props;
 const titles = await docTitles();
 const order = DOCS_NAV.flatMap((g) => g.items);
 const i = order.indexOf(slug);
@@ -22,7 +24,7 @@ const crumbs = breadcrumbs([
   { name: title },
 ]);
 ---
-<Base title={title} description={description} jsonLd={[crumbs]}>
+<Base title={title} description={description} jsonLd={[crumbs]} markdown={markdown ? `/docs/${slug}.md` : undefined}>
   <div class="wrap docs">
     <details class="sidebar" open>
       <summary>Docs menu</summary>

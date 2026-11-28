@@ -25,7 +25,7 @@ const jsonLd = [
   ]),
 ];
 ---
-<Base title={entry.data.title} description={entry.data.description} type="article" published={entry.data.date} jsonLd={jsonLd}>
+<Base title={entry.data.title} description={entry.data.description} type="article" published={entry.data.date} jsonLd={jsonLd} markdown={`/blog/${entry.id}.md`}>
   <article class="wrap post">
     <header>
       <p class="meta muted"><time datetime={entry.data.date.toISOString().slice(0, 10)}>{fmt.format(entry.data.date)}</time>, {entry.data.author}</p>

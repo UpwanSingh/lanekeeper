@@ -73,6 +73,14 @@ that links to another of the project's hosts. Links point at `github.com/UpwanSi
 through GitHub issues and private vulnerability reporting until there are mailboxes. `pnpm deploy:web` builds and
 uploads to Pages. Not done here: the upload itself needs `wrangler login` on the user's account.
 
+## Website: readable by AI agents (2026-11-28)
+
+ADR 0023. Markdown mirrors of docs, posts and pricing (`/docs/<page>.md`, `/blog/<post>.md`, `/pricing.md`), linked
+from each page and kept out of search indexes; `/llms-full.txt`; `/llms.txt` points at the mirrors and is linked
+from the footer; sitemap `<lastmod>` from git. Lighthouse's Agentic Browsing category now gates the site (100 on
+all five landing pages, next to 100 in the four standard categories). SETUP.md: Cloudflare bot and AI-crawler
+blocking stays off for the website.
+
 ## Environment (build machine)
 
 - macOS 26.7 arm64, Node 26.12.1, pnpm 12.23 (installed globally via npm; no corepack in Node 26), git 2.56.

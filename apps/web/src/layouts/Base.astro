@@ -20,6 +20,8 @@ interface Props {
   noindex?: boolean;
   /** schema.org objects for the page (src/data/site.ts), emitted as JSON-LD in the static HTML. */
   jsonLd?: Record<string, unknown>[];
+  /** Path of the page's Markdown mirror for agents (src/data/markdown.ts), when it has one. */
+  markdown?: string | undefined;
 }
 const {
   title,
@@ -29,6 +31,7 @@ const {
   published,
   noindex = false,
   jsonLd = [],
+  markdown,
 } = Astro.props;
 const canonical = new URL(Astro.url.pathname.replace(/(\/index)?\.html$/, "") || "/", Astro.site);
 const fullTitle = bareTitle ? title : `${title} | Lanekeeper`;
@@ -48,6 +51,7 @@ const ld = jsonLd.map((o) => JSON.stringify(o).replaceAll("<", "\\u003c"));
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="sitemap" href="/sitemap-index.xml" />
     <link rel="alternate" type="application/rss+xml" title="Lanekeeper blog" href="/blog/rss.xml" />
+    {markdown && <link rel="alternate" type="text/markdown" href={markdown} />}
     <meta name="theme-color" content="#EDEAE3" />
     <meta property="og:type" content={type} />
     <meta property="og:locale" content="en_US" />

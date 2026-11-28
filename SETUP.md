@@ -83,8 +83,11 @@ The site runs free on Cloudflare Pages at `https://lanekeeper.pages.dev` until t
    The `EDGE_LIMITER` rate limiting binding (ADR 0021) uses `namespace_id` 1001 (staging) and 1002 (production);
    change them in `wrangler.jsonc` if your account already uses those ids.
    Zone protection in the Cloudflare dashboard for `lanekeeper.dev` (not in code): turn on the WAF managed
-   ruleset, Bot Fight Mode and "Always Use HTTPS"; add a rate-limiting rule for `api.lanekeeper.dev` as an outer
-   layer (for example 1,000 requests per minute per IP, block for 1 minute). DDoS mitigation is on by default.
+   ruleset and "Always Use HTTPS"; add a rate-limiting rule for `api.lanekeeper.dev` as an outer layer (for
+   example 1,000 requests per minute per IP, block for 1 minute). DDoS mitigation is on by default. For the
+   website's hostname keep Bot Fight Mode, "Block AI bots" and Cloudflare's managed robots.txt OFF: they challenge
+   or disallow AI crawlers and agents, which the site wants to reach it (ADR 0023). Bot protection can apply to
+   the API hostname only.
 7. Local development needs none of this: `pnpm --filter @lanekeeper/cloud dev` runs the Worker, D1 and the room in
    workerd; `apps/cloud/test/harness.ts` shows the local setup the tests use (`DEV_LOGIN=1` for sign-in without GitHub).
 

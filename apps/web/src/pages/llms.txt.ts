@@ -8,6 +8,7 @@ import { SITE } from "../data/site.ts";
 
 export const GET: APIRoute = async ({ site }) => {
   const docs = await getCollection("docs");
+  const mirrored = new Set(docs.map((d) => d.id));
   const meta: Record<string, { title: string; description: string }> = {
     ...Object.fromEntries(docs.map((d) => [d.id, d.data])),
     ...GENERATED_DOCS,
@@ -24,17 +25,26 @@ export const GET: APIRoute = async ({ site }) => {
     "",
     ...DOCS_NAV.flatMap((group) =>
       group.items.map((slug) =>
-        link(`/docs/${slug}`, meta[slug]?.title ?? slug, meta[slug]?.description ?? ""),
+        link(
+          mirrored.has(slug) ? `/docs/${slug}.md` : `/docs/${slug}`,
+          meta[slug]?.title ?? slug,
+          meta[slug]?.description ?? "",
+        ),
       ),
     ),
     "",
     "## Blog",
     "",
-    ...posts.map((p) => link(`/blog/${p.id}`, p.data.title, p.data.description)),
+    ...posts.map((p) => link(`/blog/${p.id}.md`, p.data.title, p.data.description)),
     "",
     "## Optional",
     "",
-    link("/pricing", "Pricing", "Free on your own machine; Team and Enterprise plans."),
+    link("/pricing.md", "Pricing", "Free on your own machine; Team and Enterprise plans."),
+    link(
+      "/llms-full.txt",
+      "Everything in one file",
+      "Every docs page, the pricing and every post as Markdown.",
+    ),
     link("/security", "Security", "How to report a vulnerability."),
     link("/privacy", "Privacy policy", "What is collected and what never is."),
     "",
