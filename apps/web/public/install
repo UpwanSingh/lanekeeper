@@ -1,73 +1,120 @@
 #!/bin/sh
-# Installs Lanekeeper from GitHub Releases and checks the download against the release's SHA256SUMS.
+# Installs Lanekeeper from GitHub Releases and checks the download against the release's SHA256SUMS. When cosign
+# is installed, it also verifies SHA256SUMS' Sigstore signature from the release workflow, so a release whose
+# assets were swapped (binary and checksums together) is refused; without cosign only the checksum is checked.
 #
-#   curl -fsSL https://lanekeeper.pages.dev/install | sh
+#   curl -fsSL https://getlanekeeper.pages.dev/install | sh
 #
 # LANEKEEPER_VERSION       a version like 0.2.0 (default: the latest release)
 # LANEKEEPER_INSTALL_DIR   where the binary goes (default: ~/.local/bin)
-# LANEKEEPER_DOWNLOAD_URL  a base URL holding the release assets, instead of GitHub
+# LANEKEEPER_DOWNLOAD_URL  an https base URL holding the release assets, instead of GitHub (plain http only on
+#                          localhost / 127.0.0.1, for testing)
+#
+# Everything runs from main, called on the last line: a download cut short defines functions and runs nothing.
 set -eu
 
 repo="UpwanSingh/lanekeeper"
+# The identity cosign expects on the signature: this repository's release workflow, signing through GitHub OIDC.
+signer_issuer="https://token.actions.githubusercontent.com"
+signer_identity='^https://github.com/'"$repo"'/\.github/workflows/release\.yml@'
+
 die() {
   echo "lanekeeper install: $*" >&2
   exit 1
 }
 
-case "$(uname -s)" in
-Darwin) os=darwin ;;
-Linux) os=linux ;;
-*) die "no binary for $(uname -s); install with npm instead: npm i -g lanekeeper" ;;
-esac
-case "$(uname -m)" in
-x86_64 | amd64) arch=x64 ;;
-arm64 | aarch64) arch=arm64 ;;
-*) die "no binary for $(uname -m); install with npm instead: npm i -g lanekeeper" ;;
-esac
-asset="lk-$os-$arch"
-
-version="${LANEKEEPER_VERSION:-latest}"
-if [ -n "${LANEKEEPER_DOWNLOAD_URL:-}" ]; then
-  base="$LANEKEEPER_DOWNLOAD_URL"
-elif [ "$version" = latest ]; then
-  base="https://github.com/$repo/releases/latest/download"
-else
-  base="https://github.com/$repo/releases/download/v${version#v}"
-fi
-dir="${LANEKEEPER_INSTALL_DIR:-$HOME/.local/bin}"
-
-tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
+# fetch <url> <file>: HTTPS only (TLS 1.2+, redirects included), unless $insecure_ok allows a loopback http URL.
 fetch() {
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL "$1" -o "$2" || die "could not download $1"
+    if [ "$insecure_ok" = 1 ]; then
+      curl --proto '=http,https' -fsSL "$1" -o "$2"
+    else
+      curl --proto '=https' --tlsv1.2 -fsSL "$1" -o "$2"
+    fi
   elif command -v wget >/dev/null 2>&1; then
-    wget -q "$1" -O "$2" || die "could not download $1"
+    if [ "$insecure_ok" = 1 ]; then
+      wget -q "$1" -O "$2"
+    else
+      wget -q --https-only "$1" -O "$2"
+    fi
   else
     die "needs curl or wget"
   fi
 }
-fetch "$base/$asset" "$tmp/$asset"
-fetch "$base/SHA256SUMS" "$tmp/SHA256SUMS"
 
-expected="$(awk -v f="$asset" '$2 == f { print $1 }' "$tmp/SHA256SUMS")"
-[ -n "$expected" ] || die "SHA256SUMS has no entry for $asset"
-if command -v sha256sum >/dev/null 2>&1; then
-  actual="$(sha256sum "$tmp/$asset" | cut -d ' ' -f 1)"
-elif command -v shasum >/dev/null 2>&1; then
-  actual="$(shasum -a 256 "$tmp/$asset" | cut -d ' ' -f 1)"
-else
-  die "needs sha256sum or shasum to check the download"
-fi
-[ "$expected" = "$actual" ] || die "checksum mismatch for $asset (expected $expected, got $actual); nothing was installed"
+main() {
+  case "$(uname -s)" in
+  Darwin) os=darwin ;;
+  Linux) os=linux ;;
+  *) die "no binary for $(uname -s); install with npm instead: npm i -g lanekeeper" ;;
+  esac
+  case "$(uname -m)" in
+  x86_64 | amd64) arch=x64 ;;
+  arm64 | aarch64) arch=arm64 ;;
+  *) die "no binary for $(uname -m); install with npm instead: npm i -g lanekeeper" ;;
+  esac
+  asset="lk-$os-$arch"
 
-mkdir -p "$dir"
-chmod 755 "$tmp/$asset"
-mv "$tmp/$asset" "$dir/lanekeeper"
-ln -sf lanekeeper "$dir/lk"
-echo "Installed lanekeeper $("$dir/lanekeeper" --version) to $dir (also as lk)."
-case ":$PATH:" in
-*":$dir:"*) ;;
-*) echo "Add $dir to your PATH to run it." ;;
-esac
-echo "Next: run lk init in a repository."
+  version="${LANEKEEPER_VERSION:-latest}"
+  if [ -n "${LANEKEEPER_DOWNLOAD_URL:-}" ]; then
+    base="${LANEKEEPER_DOWNLOAD_URL%/}"
+  elif [ "$version" = latest ]; then
+    base="https://github.com/$repo/releases/latest/download"
+  else
+    base="https://github.com/$repo/releases/download/v${version#v}"
+  fi
+  insecure_ok=0
+  case "$base" in
+  https://*) ;;
+  http://localhost | http://localhost[:/]* | http://127.0.0.1 | http://127.0.0.1[:/]*) insecure_ok=1 ;;
+  *) die "refusing to download from $base: use an https URL (plain http only for localhost)" ;;
+  esac
+  dir="${LANEKEEPER_INSTALL_DIR:-$HOME/.local/bin}"
+
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' EXIT
+  fetch "$base/$asset" "$tmp/$asset" || die "could not download $base/$asset"
+  fetch "$base/SHA256SUMS" "$tmp/SHA256SUMS" || die "could not download $base/SHA256SUMS"
+
+  # The checksums are only as trustworthy as their source: with cosign, check they come from the release workflow.
+  if command -v cosign >/dev/null 2>&1; then
+    if fetch "$base/SHA256SUMS.sigstore.json" "$tmp/SHA256SUMS.sigstore.json"; then
+      if ! out="$(cosign verify-blob "$tmp/SHA256SUMS" --bundle "$tmp/SHA256SUMS.sigstore.json" \
+        --certificate-oidc-issuer "$signer_issuer" --certificate-identity-regexp "$signer_identity" 2>&1)"; then
+        echo "$out" >&2
+        die "SHA256SUMS isn't signed by $repo's release workflow; nothing was installed"
+      fi
+      verified="signature and checksum verified"
+    elif [ "$insecure_ok" = 1 ]; then
+      verified="local download without a signature: only the checksum was checked"
+    else
+      die "could not download $base/SHA256SUMS.sigstore.json to verify the release's signature"
+    fi
+  else
+    verified="checksum verified; cosign isn't installed, so the release's signature was not checked"
+  fi
+
+  expected="$(awk -v f="$asset" '$2 == f { print $1 }' "$tmp/SHA256SUMS")"
+  [ -n "$expected" ] || die "SHA256SUMS has no entry for $asset"
+  if command -v sha256sum >/dev/null 2>&1; then
+    actual="$(sha256sum "$tmp/$asset" | cut -d ' ' -f 1)"
+  elif command -v shasum >/dev/null 2>&1; then
+    actual="$(shasum -a 256 "$tmp/$asset" | cut -d ' ' -f 1)"
+  else
+    die "needs sha256sum or shasum to check the download"
+  fi
+  [ "$expected" = "$actual" ] || die "checksum mismatch for $asset (expected $expected, got $actual); nothing was installed"
+
+  mkdir -p "$dir"
+  chmod 755 "$tmp/$asset"
+  mv "$tmp/$asset" "$dir/lanekeeper"
+  ln -sf lanekeeper "$dir/lk"
+  echo "Installed lanekeeper $("$dir/lanekeeper" --version) to $dir (also as lk; $verified)."
+  case ":$PATH:" in
+  *":$dir:"*) ;;
+  *) echo "Add $dir to your PATH to run it." ;;
+  esac
+  echo "Next: run lk init in a repository."
+}
+
+main "$@"
