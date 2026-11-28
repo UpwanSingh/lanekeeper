@@ -99,7 +99,23 @@ describe("Slack", () => {
     expect(slack.requests.some((r) => r.path === "/oauth.v2.access")).toBe(false);
     const stateCookie = (install.headers.get("set-cookie") ?? "").split(";")[0]!;
     expect(stateCookie).toMatch(/^lk_slack_state=/);
-    const done = await fetch(callback, { headers: { Cookie: stateCookie }, redirect: "manual" });
+    // The state and its cookie aren't enough on their own: the browser must be signed in as the admin who started.
+    const anonymous = await fetch(callback, { headers: { Cookie: stateCookie }, redirect: "manual" });
+    expect(anonymous.status).toBe(403);
+    expect(slack.requests.some((r) => r.path === "/oauth.v2.access")).toBe(false);
+    const install2 = await fetch(`${cloud.url}/v1/orgs/acme/slack/install`, {
+      headers: { Cookie: owner.cookie },
+      redirect: "manual",
+    });
+    const state2 = new URL(install2.headers.get("location")!).searchParams.get("state")!;
+    const stateCookie2 = (install2.headers.get("set-cookie") ?? "").split(";")[0]!;
+    const done = await fetch(
+      `${cloud.url}/v1/slack/oauth/callback?code=c&state=${encodeURIComponent(state2)}`,
+      {
+        headers: { Cookie: `${stateCookie2}; ${owner.cookie}` },
+        redirect: "manual",
+      },
+    );
     expect(done.headers.get("location")).toBe("http://localhost:4321/acme/settings?slack=connected");
     expect(slack.requests.find((r) => r.path === "/oauth.v2.access")?.headers.authorization).toBe(
       `Basic ${btoa("cid:csecret")}`,

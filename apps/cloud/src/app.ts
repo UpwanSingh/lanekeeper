@@ -32,7 +32,9 @@ import {
 } from "./auth.ts";
 import {
   type BillingProvider,
+  type PaddleConfig,
   paddle,
+  pricesConfigured,
   translatePaddleEvent,
   verifyPaddleSignature,
 } from "./billing/paddle.ts";
@@ -42,6 +44,7 @@ import {
   encryptSecret,
   newSecret,
   safeEqual,
+  secretsKey,
   sha256Hex,
   signState,
   verifyState,
@@ -69,6 +72,7 @@ import {
   activeDevCount,
   addCiReport,
   approveDevice,
+  checkoutOrg,
   clashHistory,
   createApiToken,
   createInvite,
@@ -86,13 +90,17 @@ import {
   linkRepo,
   listInvites,
   listTokens,
+  MAX_OWNED_ORGS,
   members,
+  orgAllowance,
   orgBySlug,
   orgRepos,
   pollDevice,
   type Role,
+  recordCheckout,
   removeMember,
   repoById,
+  revokeInvite,
   revokeToken,
   roleIn,
   SESSION_DAYS,
@@ -103,6 +111,7 @@ import {
   ssoUser,
   startDevice,
   subscriptionFor,
+  subscriptionOrg,
   upsertGitHubUser,
   userOrgs,
 } from "./store.ts";
@@ -271,7 +280,7 @@ app.get("/auth/config", (c) =>
     github: Boolean(c.env.GITHUB_CLIENT_ID && c.env.GITHUB_CLIENT_SECRET),
     devLogin: c.env.DEV_LOGIN === "1" && LOCAL_URL.test(c.env.API_URL),
     // Per-org SSO needs SECRETS_KEY (client secrets are stored encrypted); each org then configures its IdP.
-    sso: Boolean(c.env.SECRETS_KEY),
+    sso: Boolean(secretsKey(c.env.SECRETS_KEY)),
   }),
 );
 
@@ -560,8 +569,18 @@ app.post(
   async (c) => {
     const db = d1(c.env.DB);
     const { slug, name } = c.req.valid("json");
+    const userId = principal(c).userId;
+    const { owned, hadTrial } = await orgAllowance(db, userId);
+    if (owned >= MAX_OWNED_ORGS)
+      return apiError(
+        c,
+        403,
+        "org_limit",
+        `You already own ${MAX_OWNED_ORGS} organizations, the most one person can.`,
+      );
     if (await orgBySlug(db, slug)) return apiError(c, 409, "taken", `The name ${slug} is taken.`);
-    return c.json({ org: await createOrg(db, principal(c).userId, slug, name) }, 201);
+    // One Team trial per person: their first org has it, later ones start on Free.
+    return c.json({ org: await createOrg(db, userId, slug, name, { trial: !hadTrial }) }, 201);
   },
 );
 
@@ -692,6 +711,12 @@ async function orgPlanAllows(c: Context<App>, orgId: string, needs: Plan): Promi
 
 /** Owners and admins manage the org. */
 const canManage = (role: Role) => role === "owner" || role === "admin";
+
+/**
+ * Who may sign people in to the org or vouch for them: SSO, SCIM and verified domains are owner-only, because an
+ * admin who controlled them could sign in as anyone the IdP asserts, owners included.
+ */
+const canManageIdentity = (role: Role) => role === "owner";
 
 app.get("/orgs/:org/billing", requireAuth("read"), async (c) => {
   const m = await memberOrg(c);
@@ -914,8 +939,7 @@ app.post(
   ),
   async (c) => {
     const m = await memberOrg(c);
-    if (!m || !canManage(m.role))
-      return apiError(c, 403, "forbidden", "Only owners and admins manage domains.");
+    if (!m || !canManageIdentity(m.role)) return apiError(c, 403, "forbidden", "Only owners manage domains.");
     const db = d1(c.env.DB);
     const row = await addDomain(db, m.org.id, c.req.valid("json").domain, principal(c).userId);
     await appendAudit(db, m.org.id, "domain.add", principal(c).userId, { domain: row.domain });
@@ -925,8 +949,7 @@ app.post(
 
 app.post("/orgs/:org/domains/:domain/verify", requireAuth("admin"), requireUnscoped, async (c) => {
   const m = await memberOrg(c);
-  if (!m || !canManage(m.role))
-    return apiError(c, 403, "forbidden", "Only owners and admins manage domains.");
+  if (!m || !canManageIdentity(m.role)) return apiError(c, 403, "forbidden", "Only owners manage domains.");
   const db = d1(c.env.DB);
   const row = await db.first<DomainRow>(
     "SELECT domain, token, created_at, verified_at FROM org_domains WHERE org_id = ? AND domain = ?",
@@ -954,8 +977,7 @@ app.post("/orgs/:org/domains/:domain/verify", requireAuth("admin"), requireUnsco
 
 app.delete("/orgs/:org/domains/:domain", requireAuth("admin"), requireUnscoped, async (c) => {
   const m = await memberOrg(c);
-  if (!m || !canManage(m.role))
-    return apiError(c, 403, "forbidden", "Only owners and admins manage domains.");
+  if (!m || !canManageIdentity(m.role)) return apiError(c, 403, "forbidden", "Only owners manage domains.");
   const db = d1(c.env.DB);
   const domain = c.req.param("domain").toLowerCase();
   const r = await db.run("DELETE FROM org_domains WHERE org_id = ? AND domain = ?", m.org.id, domain);
@@ -985,7 +1007,7 @@ app.get("/orgs/:org/scim", requireAuth("read"), async (c) => {
 
 app.post("/orgs/:org/scim/token", requireAuth("admin"), requireUnscoped, async (c) => {
   const m = await memberOrg(c);
-  if (!m || !canManage(m.role)) return apiError(c, 403, "forbidden", "Only owners and admins manage SCIM.");
+  if (!m || !canManageIdentity(m.role)) return apiError(c, 403, "forbidden", "Only owners manage SCIM.");
   const db = d1(c.env.DB);
   const token = await createScimToken(db, m.org.id, principal(c).userId);
   await appendAudit(db, m.org.id, "scim.enable", principal(c).userId);
@@ -994,7 +1016,7 @@ app.post("/orgs/:org/scim/token", requireAuth("admin"), requireUnscoped, async (
 
 app.delete("/orgs/:org/scim", requireAuth("admin"), requireUnscoped, async (c) => {
   const m = await memberOrg(c);
-  if (!m || !canManage(m.role)) return apiError(c, 403, "forbidden", "Only owners and admins manage SCIM.");
+  if (!m || !canManageIdentity(m.role)) return apiError(c, 403, "forbidden", "Only owners manage SCIM.");
   const db = d1(c.env.DB);
   await db.run("DELETE FROM scim_tokens WHERE org_id = ?", m.org.id);
   await appendAudit(db, m.org.id, "scim.disable", principal(c).userId);
@@ -1031,34 +1053,85 @@ app.get(
   },
 );
 
-app.get("/orgs/:org/audit/verify", requireAuth("read"), async (c) => {
-  const m = await memberOrg(c);
-  if (!m || !canManage(m.role))
-    return apiError(c, 403, "forbidden", "Only owners and admins see the audit log.");
-  return c.json(await verifyAudit(d1(c.env.DB), m.org.id));
-});
-
+/**
+ * Verifies the chain a part at a time (VERIFY_PAGE events per request): an answer with `next` has more to check, and
+ * the next request continues from it (`after` and `hash`, the last checked event), so no request hashes the whole log.
+ */
 app.get(
-  "/orgs/:org/audit/export",
+  "/orgs/:org/audit/verify",
   requireAuth("read"),
-  valid("query", z.object({ format: z.enum(["jsonl", "csv"]).default("jsonl") })),
+  valid(
+    "query",
+    z.object({
+      after: z.coerce.number().int().min(0).optional(),
+      hash: z
+        .string()
+        .regex(/^[0-9a-f]{64}$/)
+        .optional(),
+    }),
+  ),
   async (c) => {
     const m = await memberOrg(c);
     if (!m || !canManage(m.role))
       return apiError(c, 403, "forbidden", "Only owners and admins see the audit log.");
-    const { format } = c.req.valid("query");
+    const { after, hash } = c.req.valid("query");
+    if ((after === undefined) !== (hash === undefined))
+      return apiError(
+        c,
+        400,
+        "bad_request",
+        "Send after and hash together (from the previous answer's next).",
+      );
+    return c.json(
+      await verifyAudit(
+        d1(c.env.DB),
+        m.org.id,
+        after !== undefined && hash ? { seq: after, hash } : undefined,
+      ),
+    );
+  },
+);
+
+/** Most events one export file holds; a longer log is exported in parts (`after`, from X-Next-After). */
+export const EXPORT_MAX_EVENTS = 20_000;
+
+app.get(
+  "/orgs/:org/audit/export",
+  requireAuth("read"),
+  valid(
+    "query",
+    z.object({
+      format: z.enum(["jsonl", "csv"]).default("jsonl"),
+      after: z.coerce.number().int().min(0).default(0),
+    }),
+  ),
+  async (c) => {
+    const m = await memberOrg(c);
+    if (!m || !canManage(m.role))
+      return apiError(c, 403, "forbidden", "Only owners and admins see the audit log.");
+    const { format, after: from } = c.req.valid("query");
     const db = d1(c.env.DB);
     const events = [];
-    for (let after = 0; ; ) {
+    let more = false;
+    for (let after = from; ; ) {
       const page = await listAudit(db, m.org.id, { afterSeq: after, limit: 5000 });
       if (page.length === 0) break;
+      if (events.length + page.length > EXPORT_MAX_EVENTS) {
+        events.push(...page.slice(0, EXPORT_MAX_EVENTS - events.length));
+        more = true;
+        break;
+      }
       events.push(...page);
       after = page.at(-1)!.seq;
     }
     const day = new Date().toISOString().slice(0, 10);
+    const part = from ? `-after-${from}` : "";
     return c.body(format === "csv" ? auditCsv(events) : auditJsonl(events), 200, {
       "Content-Type": format === "csv" ? "text/csv; charset=utf-8" : "application/x-ndjson",
-      "Content-Disposition": `attachment; filename="lanekeeper-audit-${m.org.slug}-${day}.${format}"`,
+      "Content-Disposition": `attachment; filename="lanekeeper-audit-${m.org.slug}-${day}${part}.${format}"`,
+      ...(more
+        ? { "X-Next-After": String(events.at(-1)!.seq), "Access-Control-Expose-Headers": "X-Next-After" }
+        : {}),
     });
   },
 );
@@ -1120,6 +1193,17 @@ app.post(
   },
 );
 
+app.delete("/orgs/:org/invites/:id", requireAuth("admin"), requireUnscoped, async (c) => {
+  const m = await memberOrg(c);
+  if (!m || !canManage(m.role))
+    return apiError(c, 403, "forbidden", "Only owners and admins withdraw invites.");
+  const db = d1(c.env.DB);
+  const id = c.req.param("id");
+  if (!(await revokeInvite(db, m.org.id, id))) return apiError(c, 404, "not_found", "No such invite.");
+  await appendAudit(db, m.org.id, "member.invite_revoke", principal(c).userId, { inviteId: id });
+  return c.json({ ok: true });
+});
+
 app.post(
   "/invites/accept",
   requireAuth(),
@@ -1134,7 +1218,12 @@ app.post(
     if (orgId && user) await appendAudit(db, orgId, "member.join", user.id, { login: user.login });
     return orgId
       ? c.json({ ok: true })
-      : apiError(c, 404, "not_found", "This invite is unknown, expired, or for a different GitHub account.");
+      : apiError(
+          c,
+          404,
+          "not_found",
+          "This invite is unknown, expired, withdrawn, or for a different GitHub account.",
+        );
   },
 );
 
@@ -1143,6 +1232,10 @@ app.delete("/orgs/:org/members/:userId", requireAuth("admin"), requireUnscoped, 
   const target = c.req.param("userId");
   if (!m || (!canManage(m.role) && target !== principal(c).userId))
     return apiError(c, 403, "forbidden", "Only owners and admins can remove other members.");
+  // As with role changes: only owners remove owners (anyone may still leave).
+  if (m.role !== "owner" && target !== principal(c).userId)
+    if ((await roleIn(d1(c.env.DB), m.org.id, target)) === "owner")
+      return apiError(c, 403, "forbidden", "Only owners remove owners.");
   const r = await removeMember(d1(c.env.DB), m.org.id, target);
   if (r === "last_owner") return apiError(c, 409, "last_owner", "An org needs at least one owner.");
   if (r === "removed")
@@ -1260,14 +1353,30 @@ app.get(
 
 // ---- billing: Paddle checkout, portal and webhooks
 
+/** The configured Paddle price ids (PADDLE_PRICE_ENTERPRISE is a comma-separated list). */
+export function paddlePrices(e: App["Bindings"]): PaddleConfig["prices"] {
+  return {
+    teamMonth: e.PADDLE_PRICE_TEAM_MONTH,
+    teamYear: e.PADDLE_PRICE_TEAM_YEAR,
+    enterprise: (e.PADDLE_PRICE_ENTERPRISE ?? "")
+      .split(",")
+      .map((p) => p.trim())
+      .filter(Boolean),
+  };
+}
+
+/**
+ * Paddle, when it is fully configured. There is no default API URL: PADDLE_API_URL names the live API or the
+ * sandbox explicitly, so a server can't quietly take sandbox (test card) payments as real ones.
+ */
 function billingProvider(c: Context<App>): BillingProvider | null {
   const e = c.env;
-  if (!e.PADDLE_API_KEY || !e.PADDLE_WEBHOOK_SECRET) return null;
+  if (!e.PADDLE_API_URL || !e.PADDLE_API_KEY || !e.PADDLE_WEBHOOK_SECRET) return null;
   return paddle({
-    apiUrl: e.PADDLE_API_URL ?? "https://sandbox-api.paddle.com",
+    apiUrl: e.PADDLE_API_URL,
     apiKey: e.PADDLE_API_KEY,
     webhookSecret: e.PADDLE_WEBHOOK_SECRET,
-    prices: { teamMonth: e.PADDLE_PRICE_TEAM_MONTH, teamYear: e.PADDLE_PRICE_TEAM_YEAR },
+    prices: paddlePrices(e),
   });
 }
 
@@ -1285,12 +1394,14 @@ app.post(
     const db = d1(c.env.DB);
     const sub = await subscriptionFor(db, m.org.id);
     const seats = await activeDevCount(db, m.org.id, new Date().toISOString().slice(0, 7));
-    const url = await provider.createCheckout(
+    const { url, transactionId } = await provider.createCheckout(
       { id: m.org.id, customerId: sub?.provider_customer_id ?? null },
       "team",
       c.req.valid("json").interval,
       seats,
     );
+    // The subscription this checkout creates is bound to this org (see the webhook).
+    await recordCheckout(db, m.org.id, transactionId);
     return c.json({ url });
   },
 );
@@ -1307,27 +1418,54 @@ app.post("/orgs/:org/billing/portal", requireAuth("admin"), requireUnscoped, asy
   return c.json({ url: await provider.portalUrl(sub.provider_customer_id, sub.provider_sub_id) });
 });
 
-/** Paddle notifications: verified, deduplicated by event id, applied in occurred_at order. */
+/**
+ * Paddle notifications: verified, deduplicated by event id, applied in occurred_at order. A subscription belongs to
+ * the org whose checkout (opened here) created it: `custom_data.org_id` alone is not trusted, since anyone can pay
+ * for a subscription that names another org and later cancel it to downgrade that org.
+ */
 app.post("/webhooks/paddle", async (c) => {
   const raw = await c.req.text();
   const secret = c.env.PADDLE_WEBHOOK_SECRET ?? "";
   if (!(await verifyPaddleSignature(c.req.header("Paddle-Signature"), raw, secret)))
     return apiError(c, 401, "bad_signature", "Signature check failed.");
+  const prices = paddlePrices(c.env);
+  // Without price ids no subscription can be classified; Paddle retries until the server is configured.
+  if (!pricesConfigured(prices)) {
+    console.error(
+      "paddle: a webhook arrived but no PADDLE_PRICE_TEAM_* is configured; answering 500 so it retries",
+    );
+    return apiError(c, 500, "not_configured", "Billing prices aren't configured on this server.");
+  }
   let body: unknown;
   try {
     body = JSON.parse(raw);
   } catch {
     return apiError(c, 400, "bad_request", "Not JSON.");
   }
-  const t = translatePaddleEvent(body, {
-    prices: { teamMonth: c.env.PADDLE_PRICE_TEAM_MONTH, teamYear: c.env.PADDLE_PRICE_TEAM_YEAR },
-  });
+  const t = translatePaddleEvent(body, { prices });
   const db = d1(c.env.DB);
   // Acknowledge events that aren't about an org's subscription; Paddle retries anything else.
   if (!t) return c.json({ ok: true, ignored: true });
   if (!(await db.first("SELECT 1 FROM orgs WHERE id = ?", t.orgId))) {
     console.warn(`paddle: event ${t.eventId} names unknown org ${t.orgId}`);
     return c.json({ ok: true, ignored: true });
+  }
+  const boundTo = t.subscriptionId ? await subscriptionOrg(db, t.subscriptionId) : null;
+  if (boundTo && boundTo !== t.orgId) {
+    console.warn(
+      `paddle: event ${t.eventId} names org ${t.orgId}, but its subscription belongs to another org`,
+    );
+    return c.json({ ok: true, ignored: true });
+  }
+  if (!boundTo) {
+    const opened = t.created && t.transactionId ? await checkoutOrg(db, t.transactionId) : null;
+    if (opened !== t.orgId) {
+      if (t.event.kind === "subscription" && !t.created)
+        // Likely an update that overtook its subscription.created: Paddle retries it after the binding exists.
+        return apiError(c, 409, "unknown_subscription", "This subscription isn't bound to an org yet.");
+      console.warn(`paddle: event ${t.eventId} isn't from a checkout opened for org ${t.orgId}; ignored`);
+      return c.json({ ok: true, ignored: true });
+    }
   }
   if (!(await firstDelivery(db, "paddle", t.eventId))) return c.json({ ok: true, duplicate: true });
   let next: Billing;
@@ -1378,7 +1516,7 @@ app.get("/orgs/:org/slack", requireAuth("read"), async (c) => {
   if (!m) return apiError(c, 404, "not_found", "No such org.");
   const i = await slackInstall(c, m.org.id);
   return c.json({
-    available: Boolean(c.env.SLACK_CLIENT_ID && c.env.SECRETS_KEY),
+    available: Boolean(c.env.SLACK_CLIENT_ID && secretsKey(c.env.SECRETS_KEY)),
     installed: Boolean(i),
     ...(i
       ? {
@@ -1390,15 +1528,17 @@ app.get("/orgs/:org/slack", requireAuth("read"), async (c) => {
   });
 });
 
-app.get("/orgs/:org/slack/install", requireAuth(), async (c) => {
+// Like every other Slack change: a signed-in browser or an unscoped admin token (never an org-scoped ci or read one).
+app.get("/orgs/:org/slack/install", requireAuth("admin"), requireUnscoped, async (c) => {
   const m = await memberOrg(c);
   if (!m || !canManage(m.role)) return apiError(c, 403, "forbidden", "Only owners and admins connect Slack.");
-  if (!c.env.SLACK_CLIENT_ID || !c.env.SECRETS_KEY)
+  const key = secretsKey(c.env.SECRETS_KEY);
+  if (!c.env.SLACK_CLIENT_ID || !key)
     return apiError(c, 500, "not_configured", "Slack isn't configured on this server.");
   // The state is also bound to this browser (as the GitHub flow's is): otherwise an admin could send someone
   // else the authorize link and connect that person's Slack workspace to their own org.
   const nonce = newSecret(24);
-  const state = await signState(c.env.SECRETS_KEY, `${m.org.id}:${principal(c).userId}:${nonce}`);
+  const state = await signState(key, "slack-state", `${m.org.id}:${principal(c).userId}:${nonce}`);
   setCookie(c, SLACK_STATE_COOKIE, nonce, {
     httpOnly: true,
     secure: secure(c),
@@ -1426,10 +1566,11 @@ app.get(
   rateLimit(oauthCallbackLimit, (c) => `slack-oauth:${clientKey(c)}`),
   async (c) => {
     const e = c.env;
-    if (!e.SLACK_CLIENT_ID || !e.SLACK_CLIENT_SECRET || !e.SECRETS_KEY)
+    const key = secretsKey(e.SECRETS_KEY);
+    if (!e.SLACK_CLIENT_ID || !e.SLACK_CLIENT_SECRET || !key)
       return apiError(c, 500, "not_configured", "Slack isn't configured.");
     const { code, state, error } = c.req.query();
-    const payload = state ? await verifyState(e.SECRETS_KEY, state) : null;
+    const payload = state ? await verifyState(key, "slack-state", state) : null;
     const browserNonce = getCookie(c, SLACK_STATE_COOKIE);
     deleteCookie(c, SLACK_STATE_COOKIE, { path: "/" });
     const [orgId, userId, nonce] = (payload ?? "").split(":") as [string, string, string | undefined];
@@ -1440,9 +1581,14 @@ app.get(
         "bad_state",
         error ?? "The Slack link expired or was opened in another browser. Connect again.",
       );
+    // The browser finishing the install must be signed in as the owner or admin who started it: the state and its
+    // cookie alone are bearer values, and the role is checked for the caller, not only for whoever the state names.
+    const caller = c.get("principal");
+    if (caller?.kind !== "session" || caller.userId !== userId)
+      return apiError(c, 403, "forbidden", "Finish connecting Slack in the browser you're signed in with.");
     const db = d1(e.DB);
     const org = await db.first<{ slug: string }>("SELECT slug FROM orgs WHERE id = ?", orgId);
-    const role = await roleIn(db, orgId, userId);
+    const role = await roleIn(db, orgId, caller.userId);
     if (!org || !role || !canManage(role))
       return apiError(c, 403, "forbidden", "Only owners and admins connect Slack.");
     const res = await fetch(`${e.SLACK_API_URL ?? "https://slack.com/api"}/oauth.v2.access`, {
@@ -1464,7 +1610,7 @@ app.get(
       orgId,
       access.team.id,
       access.team.name,
-      await encryptSecret(e.SECRETS_KEY, access.access_token),
+      await encryptSecret(key, access.access_token),
       userId,
       new Date().toISOString(),
     );
@@ -1479,8 +1625,9 @@ app.get("/orgs/:org/slack/channels", requireAuth("read"), async (c) => {
   if (!m || !canManage(m.role))
     return apiError(c, 403, "forbidden", "Only owners and admins can list channels.");
   const i = await slackInstall(c, m.org.id);
-  if (!i || !c.env.SECRETS_KEY) return apiError(c, 404, "not_found", "Slack isn't connected.");
-  const token = await decryptSecret(c.env.SECRETS_KEY, i.bot_token_enc);
+  const key = secretsKey(c.env.SECRETS_KEY);
+  if (!i || !key) return apiError(c, 404, "not_found", "Slack isn't connected.");
+  const token = await decryptSecret(key, i.bot_token_enc);
   const r = await slackApi(
     c.env,
     token,
@@ -1550,7 +1697,7 @@ app.get("/orgs/:org/sso", requireAuth("read"), async (c) => {
   if (!m) return apiError(c, 404, "not_found", "No such org.");
   const conn = await ssoConnection(d1(c.env.DB), m.org.id);
   return c.json({
-    available: Boolean(c.env.SECRETS_KEY),
+    available: Boolean(secretsKey(c.env.SECRETS_KEY)),
     configured: Boolean(conn),
     // The exact redirect URI the sign-in sends, for the admin to register with the IdP.
     redirectUri: ssoRedirectUri(c),
@@ -1593,9 +1740,9 @@ app.put(
   ),
   async (c) => {
     const m = await memberOrg(c);
-    if (!m || !canManage(m.role))
-      return apiError(c, 403, "forbidden", "Only owners and admins configure SSO.");
-    if (!c.env.SECRETS_KEY) return apiError(c, 500, "not_configured", "SSO isn't configured on this server.");
+    if (!m || !canManageIdentity(m.role)) return apiError(c, 403, "forbidden", "Only owners configure SSO.");
+    const key = secretsKey(c.env.SECRETS_KEY);
+    if (!key) return apiError(c, 500, "not_configured", "SSO isn't configured on this server.");
     const body = c.req.valid("json");
     if (body.kind === "workos" && !body.organization)
       return apiError(c, 400, "sso_invalid", "A WorkOS connection needs the WorkOS organization id.");
@@ -1616,7 +1763,7 @@ app.put(
       providerOrg: body.kind === "workos" ? (body.organization ?? null) : null,
       issuer,
       clientId: body.clientId,
-      clientSecretEnc: await encryptSecret(c.env.SECRETS_KEY, body.clientSecret),
+      clientSecretEnc: await encryptSecret(key, body.clientSecret),
       allowedDomains: [...new Set(body.allowedDomains)],
       enforced: body.enforced,
       by: principal(c).userId,
@@ -1635,7 +1782,7 @@ app.put(
 
 app.delete("/orgs/:org/sso", requireAuth("admin"), requireUnscoped, async (c) => {
   const m = await memberOrg(c);
-  if (!m || !canManage(m.role)) return apiError(c, 403, "forbidden", "Only owners and admins configure SSO.");
+  if (!m || !canManageIdentity(m.role)) return apiError(c, 403, "forbidden", "Only owners configure SSO.");
   await d1(c.env.DB).run("DELETE FROM sso_connections WHERE org_id = ?", m.org.id);
   await appendAudit(d1(c.env.DB), m.org.id, "sso.remove", principal(c).userId);
   return c.json({ ok: true });
@@ -1657,7 +1804,7 @@ app.post(
       .refine((f) => f.org || f.email, { message: "an org or an email" }),
   ),
   async (c) => {
-    const key = c.env.SECRETS_KEY;
+    const key = secretsKey(c.env.SECRETS_KEY);
     if (!key) return apiError(c, 500, "not_configured", "SSO isn't configured on this server.");
     if (c.req.header("Origin") !== c.env.APP_URL)
       return apiError(c, 403, "forbidden", "Start single sign-on from the Lanekeeper sign-in page.");
@@ -1686,7 +1833,7 @@ app.post(
     const stateId = newSecret(32);
     const nonce = newSecret(32);
     // The verifier and nonce stay in an HttpOnly cookie signed with SECRETS_KEY; the IdP only sees the state id.
-    setCookie(c, SSO_COOKIE, await signState(key, `${org.id}:${stateId}:${nonce}:${verifier}`), {
+    setCookie(c, SSO_COOKIE, await signState(key, "sso-state", `${org.id}:${stateId}:${nonce}:${verifier}`), {
       httpOnly: true,
       secure: secure(c),
       sameSite: "Lax",
@@ -1723,7 +1870,8 @@ app.get(
   rateLimit(ssoLimit, (c) => `sso:${clientKey(c)}`),
   async (c) => {
     const e = c.env;
-    if (!e.SECRETS_KEY) return apiError(c, 500, "not_configured", "SSO isn't configured on this server.");
+    const key = secretsKey(e.SECRETS_KEY);
+    if (!key) return apiError(c, 500, "not_configured", "SSO isn't configured on this server.");
     const { code, state, error, error_description: description } = c.req.query();
     const cookie = getCookie(c, SSO_COOKIE);
     deleteCookie(c, SSO_COOKIE, { path: "/" });
@@ -1735,7 +1883,7 @@ app.get(
         `The identity provider refused: ${description ?? error}`.slice(0, 300),
       );
     const [orgId, stateId, nonce, verifier] =
-      (cookie ? await verifyState(e.SECRETS_KEY, cookie) : null)?.split(":") ?? [];
+      (cookie ? await verifyState(key, "sso-state", cookie) : null)?.split(":") ?? [];
     if (!code || !state || !orgId || !stateId || !nonce || !verifier || !safeEqual(state, stateId))
       return apiError(
         c,
@@ -1760,7 +1908,7 @@ app.get(
     ]);
     if (!conn || !org) return apiError(c, 404, "not_found", "This organization no longer uses SSO.");
     try {
-      const secret = await decryptSecret(e.SECRETS_KEY, conn.client_secret_enc);
+      const secret = await decryptSecret(key, conn.client_secret_enc);
       let claims: { sub: string; email?: string; email_verified?: boolean; name?: string };
       if (conn.kind === "workos") {
         claims = await workosProfile(fetch, e.WORKOS_API_URL ?? WORKOS_API, {
@@ -1797,6 +1945,15 @@ app.get(
       const provisioned = claims.email ? await scimUserByEmail(db, orgId, claims.email) : null;
       if (provisioned && !provisioned.active)
         return apiError(c, 403, "forbidden", "Your organization's directory has deactivated your account.");
+      // Only the issuer the person was provisioned under may sign in as them: an IdP the connection was later
+      // repointed at could assert anyone's address, an owner's included.
+      if (provisioned && provisioned.ssoIssuer !== conn.issuer)
+        return apiError(
+          c,
+          403,
+          "sso_unbound",
+          "Your directory account belongs to a different identity provider than this organization's SSO now uses. Ask an owner.",
+        );
       const user = await ssoUser(db, orgId, conn.issuer, claims, provisioned?.userId);
       // A returning identity whose membership an admin removed stays out, even though the IdP still knows them.
       if (!(await roleIn(db, orgId, user.id)))

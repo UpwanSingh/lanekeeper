@@ -3,7 +3,7 @@
 // code. Contract: docs/decisions/0012.
 import { z } from "zod";
 import type { AppEnv } from "./auth.ts";
-import { decryptSecret, newId } from "./crypto.ts";
+import { decryptSecret, newId, secretsKey } from "./crypto.ts";
 import { d1 } from "./db.ts";
 
 export const SLACK_SCOPES = ["chat:write", "channels:read"];
@@ -165,7 +165,8 @@ export async function notify(
       "SELECT bot_token_enc, channel_id, settings_json FROM slack_installs WHERE org_id = ?",
       orgId,
     );
-    if (!install?.channel_id || !env.SECRETS_KEY || !parseSettings(install.settings_json)[kind]) return false;
+    const key = secretsKey(env.SECRETS_KEY);
+    if (!install?.channel_id || !key || !parseSettings(install.settings_json)[kind]) return false;
     const claimed = await db.run(
       "INSERT OR IGNORE INTO notifications (id, org_id, kind, dedupe_key, sent_at) VALUES (?, ?, ?, ?, ?)",
       newId(),
@@ -176,7 +177,7 @@ export async function notify(
     );
     if (claimed.changes === 0) return false;
     try {
-      const token = await decryptSecret(env.SECRETS_KEY, install.bot_token_enc);
+      const token = await decryptSecret(key, install.bot_token_enc);
       await slackApi(
         env,
         token,

@@ -83,9 +83,13 @@ export function getUser(db: Db, id: string): Promise<User | null> {
   return db.first<User>("SELECT * FROM users WHERE id = ?", id);
 }
 
-// ---- web sessions (dashboard): a random id in an HttpOnly cookie, stored hashed, 30-day rolling
+// ---- web sessions (dashboard): a random id in an HttpOnly cookie, stored hashed. A session lasts 30 days from its
+// last use and never more than 90 days from sign-in; its expiry moves forward at most once a day, so using the
+// dashboard isn't a database write per request.
 
 export const SESSION_DAYS = 30;
+export const SESSION_MAX_DAYS = 90;
+const DAY_MS = 86_400_000;
 
 /** A browser session; `ssoOrgId` is the org it signed in to through SSO (null for GitHub sign-in). */
 export async function createWebSession(
@@ -115,16 +119,18 @@ export async function webSession(
   const row = await db.first<{
     user_id: string;
     csrf: string;
+    created_at: string;
     expires_at: string;
     sso_org_id: string | null;
-  }>("SELECT user_id, csrf, expires_at, sso_org_id FROM web_sessions WHERE id_hash = ?", hash);
-  if (!row || row.expires_at <= iso()) return null;
-  await db.run(
-    "UPDATE web_sessions SET expires_at = ? WHERE id_hash = ?",
-    iso(Date.now() + SESSION_DAYS * 86_400_000),
-    hash,
-  );
-  return row;
+  }>("SELECT user_id, csrf, created_at, expires_at, sso_org_id FROM web_sessions WHERE id_hash = ?", hash);
+  const now = Date.now();
+  if (!row) return null;
+  const end = Date.parse(row.created_at) + SESSION_MAX_DAYS * DAY_MS;
+  if (row.expires_at <= iso(now) || end <= now) return null;
+  const next = Math.min(now + SESSION_DAYS * DAY_MS, end);
+  if (next - Date.parse(row.expires_at) >= DAY_MS)
+    await db.run("UPDATE web_sessions SET expires_at = ? WHERE id_hash = ?", iso(next), hash);
+  return { user_id: row.user_id, csrf: row.csrf, sso_org_id: row.sso_org_id };
 }
 
 export async function deleteWebSession(db: Db, id: string): Promise<void> {
@@ -168,6 +174,13 @@ export interface TokenPrincipal {
   ssoOrgId: string | null;
 }
 
+/** How stale a token's `last_used_at` may get before a use records it again (a write an hour, not per request). */
+export const LAST_USED_EVERY_MS = 3_600_000;
+
+/** Whether a `last_used_at` is old enough to record a new use. */
+export const lastUsedStale = (lastUsedAt: string | null, now = Date.now()) =>
+  !lastUsedAt || Date.parse(lastUsedAt) <= now - LAST_USED_EVERY_MS;
+
 export async function tokenPrincipal(db: Db, token: string): Promise<TokenPrincipal | null> {
   if (!/^lk_live_[0-9A-Za-z]{32}$/.test(token)) return null;
   const row = await db.first<{
@@ -176,12 +189,14 @@ export async function tokenPrincipal(db: Db, token: string): Promise<TokenPrinci
     org_id: string | null;
     scopes: string;
     sso_org_id: string | null;
+    last_used_at: string | null;
   }>(
-    "SELECT id, user_id, org_id, scopes, sso_org_id FROM api_tokens WHERE token_hash = ? AND revoked_at IS NULL",
+    "SELECT id, user_id, org_id, scopes, sso_org_id, last_used_at FROM api_tokens WHERE token_hash = ? AND revoked_at IS NULL",
     await sha256Hex(token),
   );
   if (!row) return null;
-  await db.run("UPDATE api_tokens SET last_used_at = ? WHERE id = ?", iso(), row.id);
+  if (lastUsedStale(row.last_used_at))
+    await db.run("UPDATE api_tokens SET last_used_at = ? WHERE id = ?", iso(), row.id);
   return {
     tokenId: row.id,
     userId: row.user_id,
@@ -298,13 +313,37 @@ export async function pollDevice(db: Db, deviceCode: string): Promise<DevicePoll
 
 // ---- orgs, memberships, repos
 
-export async function createOrg(db: Db, owner: string, slug: string, name: string): Promise<Org> {
+/** Most orgs one person may own; each is a room namespace and a quota share, so sign-ups can't mint them freely. */
+export const MAX_OWNED_ORGS = 5;
+
+/** How many orgs a person owns, and whether they've had their Team trial (they created an org before). */
+export async function orgAllowance(db: Db, userId: string): Promise<{ owned: number; hadTrial: boolean }> {
+  const row = await db.first<{ owned: number; created: number }>(
+    `SELECT (SELECT COUNT(*) FROM memberships WHERE user_id = ? AND role = 'owner') AS owned,
+            (SELECT COUNT(*) FROM orgs WHERE created_by = ?) AS created`,
+    userId,
+    userId,
+  );
+  return { owned: Number(row?.owned ?? 0), hadTrial: Number(row?.created ?? 0) > 0 };
+}
+
+/**
+ * Creates an org owned by `owner`. A person's first org starts with 14 days of Team (PLAN.md §22); later ones start
+ * on Free (trial already used), so new orgs can't be a way to renew the trial.
+ */
+export async function createOrg(
+  db: Db,
+  owner: string,
+  slug: string,
+  name: string,
+  opts: { trial: boolean } = { trial: true },
+): Promise<Org> {
   const org: Org = { id: newId(), slug, name, plan: "free", created_at: iso() };
+  const trialEndsAt = opts.trial ? newOrgBilling(org.created_at).trialEndsAt : org.created_at;
   await db.batch([
     {
-      // Every new org starts with 14 days of Team (PLAN.md §22).
-      sql: "INSERT INTO orgs (id, slug, name, plan, created_at, trial_ends_at) VALUES (?, ?, ?, ?, ?, ?)",
-      params: [org.id, slug, name, org.plan, org.created_at, newOrgBilling(org.created_at).trialEndsAt],
+      sql: "INSERT INTO orgs (id, slug, name, plan, created_at, trial_ends_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      params: [org.id, slug, name, org.plan, org.created_at, trialEndsAt, owner],
     },
     {
       sql: "INSERT INTO memberships (org_id, user_id, role, created_at) VALUES (?, ?, 'owner', ?)",
@@ -527,6 +566,34 @@ export function subscriptionFor(db: Db, orgId: string) {
   );
 }
 
+/** Remembers a checkout this server opened for an org (its provider transaction id). */
+export async function recordCheckout(db: Db, orgId: string, transactionId: string): Promise<void> {
+  await db.run(
+    "INSERT OR IGNORE INTO billing_checkouts (transaction_id, org_id, created_at) VALUES (?, ?, ?)",
+    transactionId,
+    orgId,
+    iso(),
+  );
+}
+
+/** The org a checkout was opened for, if this server opened it. */
+export async function checkoutOrg(db: Db, transactionId: string): Promise<string | null> {
+  const row = await db.first<{ org_id: string }>(
+    "SELECT org_id FROM billing_checkouts WHERE transaction_id = ?",
+    transactionId,
+  );
+  return row?.org_id ?? null;
+}
+
+/** The org a provider subscription is bound to, if any. */
+export async function subscriptionOrg(db: Db, subscriptionId: string): Promise<string | null> {
+  const row = await db.first<{ org_id: string }>(
+    "SELECT org_id FROM subscriptions WHERE provider_sub_id = ?",
+    subscriptionId,
+  );
+  return row?.org_id ?? null;
+}
+
 /** True the first time an event id is seen (webhook idempotency). */
 export async function firstDelivery(db: Db, provider: string, eventId: string): Promise<boolean> {
   const r = await db.run(
@@ -586,8 +653,22 @@ export function listInvites(db: Db, orgId: string) {
   );
 }
 
-/** Accepts an invite for the signed-in user; the invite names their GitHub login. */
-export async function acceptInvite(db: Db, token: string, user: { id: string; login: string }) {
+/** Withdraws a pending invite; false when the org has no such invite. */
+export async function revokeInvite(db: Db, orgId: string, id: string): Promise<boolean> {
+  const r = await db.run("DELETE FROM invites WHERE org_id = ? AND id = ?", orgId, id);
+  return r.changes > 0;
+}
+
+/**
+ * Accepts an invite for the signed-in user. The invite names a GitHub login, so only a GitHub account (a positive
+ * GitHub id; SSO and SCIM users have negative ones) with that login can accept it. It also lapses once the person
+ * who sent it is no longer an owner or admin of the org.
+ */
+export async function acceptInvite(
+  db: Db,
+  token: string,
+  user: { id: string; login: string; github_id: number },
+) {
   const hash = await sha256Hex(token);
   const inv = await db.first<{
     id: string;
@@ -595,8 +676,12 @@ export async function acceptInvite(db: Db, token: string, user: { id: string; lo
     github_login: string;
     role: Role;
     expires_at: string;
-  }>("SELECT id, org_id, github_login, role, expires_at FROM invites WHERE token_hash = ?", hash);
-  if (!inv || inv.expires_at <= iso() || inv.github_login !== user.login.toLowerCase()) return null;
+    created_by: string;
+  }>("SELECT id, org_id, github_login, role, expires_at, created_by FROM invites WHERE token_hash = ?", hash);
+  if (!inv || inv.expires_at <= iso() || user.github_id <= 0 || inv.github_login !== user.login.toLowerCase())
+    return null;
+  const inviter = await roleIn(db, inv.org_id, inv.created_by);
+  if (inviter !== "owner" && inviter !== "admin") return null;
   await db.batch([
     {
       sql: "INSERT OR IGNORE INTO memberships (org_id, user_id, role, created_at) VALUES (?, ?, ?, ?)",
@@ -647,20 +732,33 @@ export async function setMemberRole(
 
 // ---- CI reports (from the GitHub Action with a ci token)
 
+/** Pull requests whose latest report a repository keeps (the dashboard lists the latest report per PR). */
+export const MAX_CI_PRS = 100;
+
+/**
+ * Stores a report as its pull request's latest, dropping the PR's earlier reports and the reports of PRs beyond the
+ * repository's MAX_CI_PRS most recent, so a `ci` token can't grow the table without bound.
+ */
 export async function addCiReport(
   db: Db,
   r: { repoId: string; prNumber: number; headSha: string; verdict: string; json: string },
 ): Promise<void> {
-  await db.run(
-    "INSERT INTO ci_reports (id, repo_id, pr_number, head_sha, verdict, json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-    newId(),
-    r.repoId,
-    r.prNumber,
-    r.headSha,
-    r.verdict,
-    r.json,
-    iso(),
-  );
+  const id = newId();
+  await db.batch([
+    {
+      sql: "INSERT INTO ci_reports (id, repo_id, pr_number, head_sha, verdict, json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      params: [id, r.repoId, r.prNumber, r.headSha, r.verdict, r.json, iso()],
+    },
+    {
+      sql: "DELETE FROM ci_reports WHERE repo_id = ? AND pr_number = ? AND id != ?",
+      params: [r.repoId, r.prNumber, id],
+    },
+    {
+      sql: `DELETE FROM ci_reports WHERE repo_id = ? AND id NOT IN
+              (SELECT id FROM ci_reports WHERE repo_id = ? ORDER BY created_at DESC, id LIMIT ?)`,
+      params: [r.repoId, r.repoId, MAX_CI_PRS],
+    },
+  ]);
 }
 
 /** The latest report per pull request. */
@@ -673,7 +771,29 @@ export function latestCiReports(db: Db, repoId: string) {
   );
 }
 
-// ---- history stats for the dashboard
+// ---- history stats for the dashboard, and how long history is kept
+
+/** Most clash rows whose symbols one history request counts. */
+const HISTORY_TOP_ROWS = 5000;
+
+/** Days of clash history, CI reports and usage an org keeps: the plan's promise (Enterprise 365, otherwise 90). */
+export const historyDays = (plan: Plan) => (plan === "enterprise" ? 365 : 90);
+
+/** Removes an org's clash history, CI reports and usage rows older than `days` (the daily job). */
+export async function pruneHistory(db: Db, orgId: string, days: number, now = Date.now()): Promise<void> {
+  const cutoff = iso(now - days * DAY_MS);
+  await db.batch([
+    {
+      sql: "DELETE FROM clash_history WHERE repo_id IN (SELECT id FROM repos WHERE org_id = ?) AND opened_at < ?",
+      params: [orgId, cutoff],
+    },
+    {
+      sql: "DELETE FROM ci_reports WHERE repo_id IN (SELECT id FROM repos WHERE org_id = ?) AND created_at < ?",
+      params: [orgId, cutoff],
+    },
+    { sql: "DELETE FROM usage_daily WHERE org_id = ? AND day < ?", params: [orgId, cutoff.slice(0, 10)] },
+  ]);
+}
 
 export async function historyStats(db: Db, repoId: string, sinceDays: number) {
   const since = iso(Date.now() - sinceDays * 86_400_000);
@@ -690,10 +810,12 @@ export async function historyStats(db: Db, repoId: string, sinceDays: number) {
       repoId,
       since,
     ),
+    // The top symbols come from the most recent clashes only, so a busy year can't make one request parse them all.
     db.all<{ symbols_json: string }>(
-      "SELECT symbols_json FROM clash_history WHERE repo_id = ? AND opened_at >= ?",
+      "SELECT symbols_json FROM clash_history WHERE repo_id = ? AND opened_at >= ? ORDER BY opened_at DESC LIMIT ?",
       repoId,
       since,
+      HISTORY_TOP_ROWS,
     ),
   ]);
   const counts = new Map<string, number>();
@@ -758,23 +880,38 @@ export async function saveSsoConnection(
     providerOrg?: string | null;
   },
 ): Promise<void> {
-  await db.run(
-    `INSERT INTO sso_connections (org_id, issuer, client_id, client_secret_enc, allowed_domains, enforced, created_by, created_at, kind, provider_org)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT (org_id) DO UPDATE SET issuer = excluded.issuer, client_id = excluded.client_id,
-       client_secret_enc = excluded.client_secret_enc, allowed_domains = excluded.allowed_domains,
-       enforced = excluded.enforced, kind = excluded.kind, provider_org = excluded.provider_org`,
-    c.orgId,
-    c.issuer,
-    c.clientId,
-    c.clientSecretEnc,
-    c.allowedDomains.join(","),
-    c.enforced ? 1 : 0,
-    c.by,
-    iso(),
-    c.kind ?? "oidc",
-    c.providerOrg ?? null,
-  );
+  const first = !(await db.first("SELECT 1 FROM sso_connections WHERE org_id = ?", c.orgId));
+  await db.batch([
+    {
+      sql: `INSERT INTO sso_connections (org_id, issuer, client_id, client_secret_enc, allowed_domains, enforced, created_by, created_at, kind, provider_org)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (org_id) DO UPDATE SET issuer = excluded.issuer, client_id = excluded.client_id,
+              client_secret_enc = excluded.client_secret_enc, allowed_domains = excluded.allowed_domains,
+              enforced = excluded.enforced, kind = excluded.kind, provider_org = excluded.provider_org`,
+      params: [
+        c.orgId,
+        c.issuer,
+        c.clientId,
+        c.clientSecretEnc,
+        c.allowedDomains.join(","),
+        c.enforced ? 1 : 0,
+        c.by,
+        iso(),
+        c.kind ?? "oidc",
+        c.providerOrg ?? null,
+      ],
+    },
+    // The org's first connection adopts the people its directory provisioned before SSO existed. Changing the
+    // issuer later binds nobody: those people stay bound to the issuer they were provisioned under.
+    ...(first
+      ? [
+          {
+            sql: "UPDATE scim_users SET sso_issuer = ? WHERE org_id = ? AND sso_issuer IS NULL",
+            params: [c.issuer, c.orgId],
+          },
+        ]
+      : []),
+  ]);
 }
 
 /**
@@ -789,7 +926,10 @@ export async function ssoUser(
   orgId: string,
   issuer: string,
   claims: { sub: string; email?: string | undefined; name?: string | undefined },
-  /** A user already provisioned for this person (SCIM), to attach this identity to instead of a new user. */
+  /**
+   * A user already provisioned for this person (SCIM), to attach this identity to instead of a new user. The caller
+   * passes it only when the person was provisioned under this issuer (scim_users.sso_issuer).
+   */
   linkTo?: string,
 ): Promise<User> {
   const find = () =>

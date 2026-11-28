@@ -6,12 +6,13 @@ import { sha256Hex } from "@lanekeeper/protocol/hash";
 import type { AppEnv } from "./auth.ts";
 import { effectivePlan } from "./billing/state.ts";
 import { type Db, d1 } from "./db.ts";
-import { getBilling } from "./store.ts";
+import { getBilling, historyDays, pruneHistory } from "./store.ts";
 
 export const GENESIS = "0".repeat(64);
 
 export type AuditType =
   | "member.invite"
+  | "member.invite_revoke"
   | "member.join"
   | "member.remove"
   | "member.role"
@@ -159,35 +160,47 @@ export interface AuditVerdict {
   lastSeq: number;
   brokenAt?: number;
   reason?: string;
+  /** Present when there is more to check: the last checked event, to continue from in the next call. */
+  next?: { after: number; hash: string };
 }
 
-/** Walks the chain from its anchor, checking every link, every hash and that no sequence number is missing. */
-export async function verifyAudit(db: Db, orgId: string): Promise<AuditVerdict> {
+/** Most events one verification call checks (hashing is the CPU cost of a request). */
+export const VERIFY_PAGE = 1000;
+
+/**
+ * Walks up to VERIFY_PAGE events of the chain, checking every link, every hash and that no sequence number is
+ * missing. It starts at the anchor, or at `from` (the last event a previous call checked, from its `next`); a
+ * starting point the retention period has since removed starts over at the anchor.
+ */
+export async function verifyAudit(
+  db: Db,
+  orgId: string,
+  from?: { seq: number; hash: string },
+): Promise<AuditVerdict> {
   const a = await anchor(db, orgId);
-  let prev = a.hash;
-  let expected = a.seq + 1;
+  const start = from && from.seq >= a.seq ? from : a;
+  let prev = start.hash;
+  let expected = start.seq + 1;
   let count = 0;
-  for (;;) {
-    const page = await listAudit(db, orgId, { afterSeq: expected - 1, limit: 1000 });
-    if (page.length === 0) break;
-    for (const e of page) {
-      const fail = (reason: string): AuditVerdict => ({
-        ok: false,
-        count,
-        anchorSeq: a.seq,
-        lastSeq: e.seq,
-        brokenAt: e.seq,
-        reason,
-      });
-      if (e.seq !== expected) return fail(`event ${expected} is missing`);
-      if (e.prevHash !== prev) return fail(`event ${e.seq} doesn't link to the event before it`);
-      if (hashOf(prev, e) !== e.hash) return fail(`event ${e.seq} was changed after it was recorded`);
-      prev = e.hash;
-      expected++;
-      count++;
-    }
+  const page = await listAudit(db, orgId, { afterSeq: start.seq, limit: VERIFY_PAGE });
+  for (const e of page) {
+    const fail = (reason: string): AuditVerdict => ({
+      ok: false,
+      count,
+      anchorSeq: a.seq,
+      lastSeq: e.seq,
+      brokenAt: e.seq,
+      reason,
+    });
+    if (e.seq !== expected) return fail(`event ${expected} is missing`);
+    if (e.prevHash !== prev) return fail(`event ${e.seq} doesn't link to the event before it`);
+    if (hashOf(prev, e) !== e.hash) return fail(`event ${e.seq} was changed after it was recorded`);
+    prev = e.hash;
+    expected++;
+    count++;
   }
-  return { ok: true, count, anchorSeq: a.seq, lastSeq: expected - 1 };
+  const verdict: AuditVerdict = { ok: true, count, anchorSeq: a.seq, lastSeq: expected - 1 };
+  return page.length === VERIFY_PAGE ? { ...verdict, next: { after: expected - 1, hash: prev } } : verdict;
 }
 
 /** CSV with field names SIEMs map without configuration. */
@@ -239,20 +252,60 @@ export interface AuditArchive {
 }
 
 /**
- * The daily job, per org: archives each finished day not archived yet (when an archive is configured), then removes
- * events older than the retention period, moving the anchor to the last removed event so the rest still verifies.
+ * Database queries and archive writes one run of the daily job may make: under the 50 subrequests a Workers Free
+ * invocation allows. Orgs it doesn't reach wait for the next run (the cron runs every 15 minutes).
  */
-export async function auditDaily(db: Db, archive: AuditArchive | undefined, now = new Date()): Promise<void> {
+export const DAILY_BUDGET = 40;
+/** The most finishing one org costs once its archive is current: plan (2), retention, anchor, history, done mark. */
+const ORG_FINISH_COST = 7;
+/** What archiving one day costs: find it, read it, write the file, record it. */
+const ARCHIVE_DAY_COST = 4;
+
+/**
+ * The daily job, a bounded batch at a time. Per org not yet done today (least recently done first): archives each
+ * finished day with events not archived yet (when an archive is configured), removes audit events older than the
+ * retention period (moving the anchor to the last removed event so the rest still verifies), and removes clash
+ * history, CI reports and usage older than the plan keeps. It stops before `budget` queries; an org whose archive
+ * is behind resumes where it stopped. `remaining` says whether orgs are left for another run.
+ */
+export async function auditDaily(
+  db: Db,
+  archive: AuditArchive | undefined,
+  now = new Date(),
+  budget = DAILY_BUDGET,
+): Promise<{ done: number; remaining: boolean }> {
   const today = now.toISOString().slice(0, 10);
-  const orgs = await db.all<{ org_id: string; first_day: string; archived_through: string | null }>(
-    `SELECT e.org_id, substr(MIN(e.at), 1, 10) AS first_day, s.archived_through
-       FROM audit_events e LEFT JOIN audit_state s ON s.org_id = e.org_id GROUP BY e.org_id`,
+  const batch = Math.max(1, Math.floor(budget / ORG_FINISH_COST));
+  const orgs = await db.all<{
+    org_id: string;
+    archived_through: string | null;
+    retention_days: number | null;
+  }>(
+    `SELECT o.id AS org_id, s.archived_through, s.retention_days FROM orgs o
+       LEFT JOIN audit_state s ON s.org_id = o.id
+      WHERE s.daily_done_on IS NULL OR s.daily_done_on < ?
+      ORDER BY COALESCE(s.daily_done_on, ''), o.id LIMIT ?`,
+    today,
+    batch,
   );
+  let spent = 1;
+  let done = 0;
   for (const o of orgs) {
+    if (spent + ORG_FINISH_COST > budget) return { done, remaining: true };
     try {
       if (archive) {
-        let day = o.archived_through ? nextDay(o.archived_through) : o.first_day;
-        for (let n = 0; day < today && n < 31; n++, day = nextDay(day)) {
+        let from = o.archived_through ? nextDay(o.archived_through) : null;
+        for (;;) {
+          if (spent + ARCHIVE_DAY_COST + ORG_FINISH_COST > budget) return { done, remaining: true };
+          spent++;
+          const next = await db.first<{ day: string | null }>(
+            "SELECT substr(MIN(at), 1, 10) AS day FROM audit_events WHERE org_id = ? AND at >= ?",
+            o.org_id,
+            from ? `${from}T00:00:00.000Z` : "",
+          );
+          const day = next?.day;
+          if (!day || day >= today) break;
+          spent += 3;
           const events = (
             await db.all<Record<string, string | number>>(
               `SELECT seq, at, type, actor, data_json, prev_hash, hash FROM audit_events
@@ -262,34 +315,56 @@ export async function auditDaily(db: Db, archive: AuditArchive | undefined, now 
               `${nextDay(day)}T00:00:00.000Z`,
             )
           ).map(toEvent);
-          if (events.length) await archive.put(`audit/${o.org_id}/${day}.jsonl`, auditJsonl(events));
+          await archive.put(`audit/${o.org_id}/${day}.jsonl`, auditJsonl(events));
           await db.run(
             `INSERT INTO audit_state (org_id, archived_through) VALUES (?, ?)
              ON CONFLICT (org_id) DO UPDATE SET archived_through = excluded.archived_through`,
             o.org_id,
             day,
           );
+          from = nextDay(day);
         }
       }
-      const cutoff = new Date(now.getTime() - (await retentionDays(db, o.org_id)) * 86_400_000).toISOString();
+      const plan = effectivePlan(await getBilling(db, o.org_id), now.toISOString());
+      const days = o.retention_days ?? (plan === "enterprise" ? 365 : 90);
+      spent += 3;
+      const cutoff = new Date(now.getTime() - days * 86_400_000).toISOString();
       const last = await db.first<{ seq: number; hash: string }>(
         "SELECT seq, hash FROM audit_events WHERE org_id = ? AND at < ? ORDER BY seq DESC LIMIT 1",
         o.org_id,
         cutoff,
       );
-      if (!last) continue;
-      await db.batch([
-        {
-          sql: `INSERT INTO audit_state (org_id, anchor_seq, anchor_hash) VALUES (?, ?, ?)
-                ON CONFLICT (org_id) DO UPDATE SET anchor_seq = excluded.anchor_seq, anchor_hash = excluded.anchor_hash`,
-          params: [o.org_id, last.seq, last.hash],
-        },
-        { sql: "DELETE FROM audit_events WHERE org_id = ? AND seq <= ?", params: [o.org_id, last.seq] },
-      ]);
+      if (last) {
+        spent++;
+        await db.batch([
+          {
+            sql: `INSERT INTO audit_state (org_id, anchor_seq, anchor_hash) VALUES (?, ?, ?)
+                  ON CONFLICT (org_id) DO UPDATE SET anchor_seq = excluded.anchor_seq, anchor_hash = excluded.anchor_hash`,
+            params: [o.org_id, last.seq, last.hash],
+          },
+          { sql: "DELETE FROM audit_events WHERE org_id = ? AND seq <= ?", params: [o.org_id, last.seq] },
+        ]);
+      }
+      spent++;
+      await pruneHistory(db, o.org_id, historyDays(plan), now.getTime());
     } catch (err) {
       console.error(`audit: daily job for org ${o.org_id}: ${String(err)}`);
     }
+    // Done for today even after an error, so one broken org can't hold back the others; it is retried tomorrow.
+    spent++;
+    await db
+      .run(
+        `INSERT INTO audit_state (org_id, daily_done_on) VALUES (?, ?)
+         ON CONFLICT (org_id) DO UPDATE SET daily_done_on = excluded.daily_done_on`,
+        o.org_id,
+        today,
+      )
+      .catch((err) =>
+        console.error(`audit: could not mark org ${o.org_id} done for ${today}: ${String(err)}`),
+      );
+    done++;
   }
+  return { done, remaining: orgs.length === batch };
 }
 
 const nextDay = (day: string) =>

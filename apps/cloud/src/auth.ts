@@ -64,13 +64,19 @@ export interface AppEnv {
   GITHUB_CLIENT_SECRET?: string;
   /** "1" enables POST /v1/auth/dev-login for local development and tests (localhost only). */
   DEV_LOGIN?: string;
-  /** Encrypts stored third-party secrets (Slack bot tokens): 32+ random characters. */
+  /**
+   * Encrypts stored third-party secrets (Slack bot tokens, IdP client secrets) and signs the Slack and SSO OAuth
+   * state, each with its own key derived from it: 32+ random characters, or Slack and SSO stay off.
+   */
   SECRETS_KEY?: string;
+  /** Paddle's API: https://api.paddle.com, or https://sandbox-api.paddle.com for testing. No default. */
   PADDLE_API_URL?: string;
   PADDLE_API_KEY?: string;
   PADDLE_WEBHOOK_SECRET?: string;
   PADDLE_PRICE_TEAM_MONTH?: string;
   PADDLE_PRICE_TEAM_YEAR?: string;
+  /** Comma-separated Paddle price ids that make a subscription Enterprise; any price not configured is ignored. */
+  PADDLE_PRICE_ENTERPRISE?: string;
   SLACK_CLIENT_ID?: string;
   SLACK_CLIENT_SECRET?: string;
   /** Slack Web API base (tests point it at a mock). */

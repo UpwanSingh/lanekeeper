@@ -95,20 +95,30 @@ describe("billing", () => {
   });
 
   it("follows the subscription through Paddle's events, once each, in occurred_at order", async () => {
+    // The org opens a checkout here (transaction txn_1); the subscription it creates is bound to the org.
+    expect((await owner.call("POST", "/v1/orgs/bills/billing/checkout", { interval: "month" })).status).toBe(
+      200,
+    );
     expect(
       (
-        await webhook("subscription.created", "2026-11-25T10:00:00Z", subscription("active"), {
-          eventId: "evt_created",
-        })
+        await webhook(
+          "subscription.created",
+          "2026-11-25T10:00:00Z",
+          { ...subscription("active"), transaction_id: "txn_1" },
+          { eventId: "evt_created" },
+        )
       ).status,
     ).toBe(200);
     expect(await billing()).toMatchObject({ status: "active", effectivePlan: "team", seats: 3 });
     // A redelivery changes nothing; an older event arriving late is ignored.
     expect(
       await (
-        await webhook("subscription.created", "2026-11-25T10:00:00Z", subscription("active"), {
-          eventId: "evt_created",
-        })
+        await webhook(
+          "subscription.created",
+          "2026-11-25T10:00:00Z",
+          { ...subscription("active"), transaction_id: "txn_1" },
+          { eventId: "evt_created" },
+        )
       ).json(),
     ).toMatchObject({ duplicate: true });
     await webhook("subscription.updated", "2026-11-25T12:00:00Z", subscription("past_due"));
@@ -162,10 +172,61 @@ describe("billing", () => {
     expect(await r.json()).toMatchObject({ ignored: true });
   });
 
+  it("binds a subscription to the org whose checkout created it, whatever custom_data names", async () => {
+    const other = await cloud.signIn(6002, "cy");
+    const otherId = (
+      (await (await other.call("POST", "/v1/orgs", { slug: "victim", name: "Victim" })).json()) as {
+        org: { id: string };
+      }
+    ).org.id;
+    const victim = async () =>
+      (
+        (await (await other.call("GET", "/v1/orgs/victim/billing")).json()) as {
+          billing: { status: string; effectivePlan: string };
+        }
+      ).billing;
+    const named = (id: string, status: string, extra: Record<string, unknown> = {}) => ({
+      ...subscription(status),
+      id,
+      custom_data: { org_id: otherId },
+      ...extra,
+    });
+    // A subscription paid for outside this server's checkout (no transaction of ours) can't attach to the org...
+    const foreign = await webhook(
+      "subscription.created",
+      "2026-11-29T10:00:00Z",
+      named("sub_foreign", "active", { transaction_id: "txn_elsewhere" }),
+    );
+    expect(await foreign.json()).toMatchObject({ ignored: true });
+    // ...and its later events (say, a cancellation meant to downgrade the org) aren't applied either.
+    expect(
+      (await webhook("subscription.canceled", "2026-11-30T10:00:00Z", named("sub_foreign", "canceled")))
+        .status,
+    ).toBe(409);
+    // Another org's subscription can't be redirected at it.
+    const redirected = await webhook(
+      "subscription.canceled",
+      "2026-11-30T11:00:00Z",
+      named("sub_1", "canceled"),
+    );
+    expect(await redirected.json()).toMatchObject({ ignored: true });
+    expect(await victim()).toMatchObject({ status: "trialing", effectivePlan: "team" });
+    expect(await billing()).toMatchObject({ status: "active", effectivePlan: "team" });
+  });
+
+  it("never turns a price it doesn't know into a paid plan", async () => {
+    const r = await webhook("subscription.updated", "2026-12-01T10:00:00Z", {
+      ...subscription("active"),
+      items: [{ quantity: 1, price: { id: "pri_some_addon" } }],
+    });
+    expect(await r.json()).toMatchObject({ ignored: true });
+    expect(await billing()).toMatchObject({ status: "active", effectivePlan: "team" });
+  });
+
   it("opens a checkout and the customer portal through Paddle", async () => {
     const checkout = await owner.call("POST", "/v1/orgs/bills/billing/checkout", { interval: "month" });
     expect(await checkout.json()).toEqual({ url: "https://pay.example.com/?_ptxn=txn_1" });
-    const sent = JSON.parse(paddleApi.requests.find((r) => r.path === "/transactions")!.body);
+    const sent = JSON.parse(paddleApi.requests.filter((r) => r.path === "/transactions").at(-1)!.body);
     expect(sent).toMatchObject({
       items: [{ price_id: "pri_team_month", quantity: 1 }],
       custom_data: { org_id: orgId },
@@ -174,5 +235,40 @@ describe("billing", () => {
     expect(paddleApi.requests[0]?.headers.authorization).toBe("Bearer pdl_sdbx_apikey_test");
     const portal = await owner.call("POST", "/v1/orgs/bills/billing/portal");
     expect(await portal.json()).toEqual({ url: "https://customer.paddle.com/portal/x" });
+  });
+});
+
+describe("billing without full configuration", () => {
+  let bare: Cloud;
+  beforeAll(async () => {
+    // Keys and secret, but no PADDLE_API_URL (no sandbox default) and no price ids.
+    bare = await startCloud({ PADDLE_API_KEY: "pdl_live_apikey_test", PADDLE_WEBHOOK_SECRET: SECRET });
+  }, 120_000);
+  afterAll(() => bare?.close());
+
+  it("reports billing as not configured rather than defaulting to Paddle's sandbox", async () => {
+    const o = await bare.signIn(6101, "dee");
+    await o.call("POST", "/v1/orgs", { slug: "bare", name: "Bare" });
+    const checkout = await o.call("POST", "/v1/orgs/bare/billing/checkout", { interval: "month" });
+    expect(checkout.status).toBe(500);
+    expect(await checkout.json()).toMatchObject({ error: { code: "not_configured" } });
+  });
+
+  it("answers webhooks 500 (so Paddle retries) while no price ids are configured", async () => {
+    const body = JSON.stringify({
+      event_id: "evt_bare",
+      event_type: "subscription.created",
+      occurred_at: "2026-11-25T10:00:00Z",
+      data: { ...subscription("active"), custom_data: { org_id: "anything" } },
+    });
+    const ts = Math.floor(Date.now() / 1000);
+    const h1 = createHmac("sha256", SECRET).update(`${ts}:${body}`).digest("hex");
+    const r = await fetch(`${bare.url}/v1/webhooks/paddle`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Paddle-Signature": `ts=${ts};h1=${h1}` },
+      body,
+    });
+    expect(r.status).toBe(500);
+    expect(await r.json()).toMatchObject({ error: { code: "not_configured" } });
   });
 });
