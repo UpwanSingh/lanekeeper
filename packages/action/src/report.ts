@@ -50,15 +50,36 @@ export function stateInComment(body: string): string | null {
   return STATE_RE.exec(body)?.[1] ?? null;
 }
 
+const oneLine = (text: string) => text.replaceAll("\r", " ").replaceAll("\n", " ");
+
 /**
- * Analysis text in markdown: one line, no table breaks, and no @mentions or HTML (clash summaries can quote
- * symbol names, paths and, for R10, build output).
+ * Analysis text as markdown that renders as itself: one line, no table breaks, no @mentions, HTML, links,
+ * images, autolinks or emphasis. Clash summaries quote symbol names and paths, which come from pull requests
+ * (forks included), and R10 quotes build output.
  */
-const cell = (text: string) =>
-  text.replaceAll("|", "\\|").replaceAll("\n", " ").replaceAll("@", "@\u200b").replaceAll("<", "&lt;");
-/** Text from build output as an inline code span, so mentions, HTML and markdown in it don't render. */
-const code = (text: string) =>
-  `\`${text.replaceAll("`", "'").replaceAll("|", "\\|").replaceAll("\n", " ")}\``;
+export function cell(text: string): string {
+  return oneLine(text)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replace(/[\\`*_~[\]()!|]/g, "\\$&")
+    .replaceAll("://", ":\\/\\/")
+    .replaceAll("www.", "www\\.")
+    .replaceAll("@", "@​");
+}
+
+/**
+ * Text as one inline code span (nothing in it renders), fenced with more backticks than its longest backtick
+ * run so a backtick in a path can't close it. In a table cell, `|` is escaped (GitHub splits cells first).
+ */
+export function code(text: string, inTable = false): string {
+  const t = inTable ? oneLine(text).replaceAll("|", "\\|") : oneLine(text);
+  let longest = 0;
+  for (const m of t.matchAll(/`+/g)) longest = Math.max(longest, m[0].length);
+  const fence = "`".repeat(longest + 1);
+  const pad = t.startsWith("`") || t.endsWith("`") ? " " : "";
+  return `${fence}${pad}${t}${pad}${fence}`;
+}
 
 function others(c: Clash, mine: string, labels: Record<string, string>): string {
   return c.lanes
@@ -67,10 +88,11 @@ function others(c: Clash, mine: string, labels: Record<string, string>): string 
     .join(", ");
 }
 
+/** This pull request's side of the clash, as code spans for a table cell. */
 function where(c: Clash, mine: string): string {
   const locs = (c.locations ?? []).filter((l) => l.laneId === mine);
-  if (locs.length) return locs.map((l) => `\`${l.file}${l.line ? `:${l.line}` : ""}\``).join(", ");
-  return c.files.length ? c.files.map((f) => `\`${f}\``).join(", ") : "—";
+  if (locs.length) return locs.map((l) => code(`${l.file}${l.line ? `:${l.line}` : ""}`, true)).join(", ");
+  return c.files.length ? c.files.map((f) => code(f, true)).join(", ") : "—";
 }
 
 function headline(a: Analysis, mine: string, checked: number): string {
@@ -92,7 +114,7 @@ export function commentBody(
   a: Analysis,
   pull: Pull,
   checked: number,
-  opts: { droppedBuilds?: boolean } = {},
+  opts: { droppedBuilds?: boolean; notes?: readonly string[] } = {},
 ): string {
   const mine = laneOf(pull.number);
   const stateLine = `<!-- lanekeeper:state ${stateOf(a)} -->`;
@@ -101,7 +123,7 @@ export function commentBody(
     lines.push("| Severity | Clash | With | Where |", "|---|---|---|---|");
     for (const c of a.clashes)
       lines.push(
-        `| ${c.severity} | **${c.rule} ${RULE_NAMES[c.rule]}**: ${cell(c.summary)} | ${others(c, mine, a.labels)} | ${cell(where(c, mine))} |`,
+        `| ${c.severity} | **${c.rule} ${RULE_NAMES[c.rule]}**: ${cell(c.summary)} | ${others(c, mine, a.labels)} | ${where(c, mine)} |`,
       );
     lines.push("");
   }
@@ -133,6 +155,8 @@ export function commentBody(
       lines.push(`- **${c.rule}** (${others(c, mine, a.labels)}): ${cell(c.suggestion)}`);
     lines.push("", "</details>", "");
   }
+  // Lanekeeper's own notes (settings the pull request changes, a fork's missing cloud token): already markdown.
+  for (const note of opts.notes ?? []) lines.push(`_${note}_`, "");
   lines.push(
     `<sub>Lanekeeper checked ${pull.headSha.slice(0, 7)} against ${checked} open pull request${checked === 1 ? "" : "s"}. Code never left this workflow.</sub>`,
     stateLine,
