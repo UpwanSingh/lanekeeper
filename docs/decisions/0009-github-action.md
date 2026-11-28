@@ -50,16 +50,42 @@ issue comments, check runs, pagination, rate limits; "checking out pull requests
   pass alone** (stricter than PLAN.md's "this PR alone", for precision); a stale branch that breaks against
   the base is therefore not blamed on its pair.
 - Security: build/test commands never run code from a fork's head (only `head.repo == this repository`). They
-  run in a throwaway `git clone --shared --no-checkout` of the workspace (objects shared, **config not**: the
-  token actions/checkout stores as `http.…extraheader` in `.git/config` stays out of reach), checked out with
-  hooks disabled, with `INPUT_*`, `GITHUB_TOKEN` and the runner's internal tokens removed from the environment.
-  Each command runs in its own process group, so `command-timeout-minutes` kills everything it started.
+  run in a throwaway `git clone --shared --no-checkout` of the workspace, outside it (objects shared, **config
+  not**: the clone carries no `http.…extraheader` credentials), checked out with hooks disabled. Each command
+  runs in its own process group, so `command-timeout-minutes` kills everything it started.
+- Their environment is an **allowlist** (analyze.ts `commandEnv`, security review 2026-11-28; it used to be a
+  denylist that passed `GITHUB_ENV`, `GITHUB_PATH`, `GITHUB_OUTPUT`, `GITHUB_WORKSPACE` and most `ACTIONS_*`):
+  `PATH`, `HOME`, `CI`, locale, temp dirs, `RUNNER_OS`/`RUNNER_TEMP`, read-only metadata (`GITHUB_REPOSITORY`,
+  base/head ref names) and toolchain locations (`NODE_*`, `npm_config_*`, `PNPM_*`, `JAVA_HOME*`, Go, Rust,
+  Python, .NET), minus any name that looks like a credential (`TOKEN`, `SECRET`, `PASSWORD`, `AUTH`, `*_KEY`, …).
+  So the job's tokens aren't in their environment, and they can't write the workflow-command files that set
+  later steps' environment, `PATH` or outputs.
+- **What this does not give** (stated in the docs, not hidden): it is not a sandbox. The commands run as the
+  job's OS user, so another same-repository pull request's build can still read what that user can — the
+  workspace (including `.git/config`, which holds the checkout token unless `persist-credentials: false`; the
+  clone's `objects/info/alternates` names its path) and `/proc/<pid>/environ` of the Action's own process, which
+  holds `INPUT_TOKEN`, `INPUT_CLOUD-TOKEN` and the runner's tokens. That code was pushed by someone with write
+  access to the repository (fork heads are never built), but possibly someone without access to this job's
+  secrets or environments. The docs therefore say: don't give a job with build/test commands secrets or
+  permissions you wouldn't give every writer, and use `persist-credentials: false`. A real boundary (a separate
+  job or container without tokens) is future work.
+- Config and repository policy come from the **base commit** (`git cat-file blob <base>:.lanekeeper/config.yml`,
+  same for `policy.yml`), never from the checked-out pull request, which could otherwise ignore every file or
+  switch rules off to pass its own required check (security review 2026-11-28). A `config` input pointing
+  outside the repository is the workflow's own file and is read from disk. When the pull request changes these
+  files, the comment and a notice say they apply once it merges.
+- Team server: `cloud-api-url` has no default (there is no hosted service on an owned domain yet). Without it,
+  nothing is sent and the organization policy isn't fetched, with a notice when `cloud-token` is set anyway. A
+  fork's pull request gets no secrets, so with `cloud-api-url` set but no token the comment says the
+  organization policy wasn't checked.
 - Network git calls (unshallow, base and head fetches) get a 15-minute limit; pull heads are fetched together
   and, if that fails, one by one, each failure logged.
 - Report: one sticky comment, the first **bot-authored** comment carrying `<!-- lanekeeper:report -->` (a person
   can't hijack it by pasting the marker), edited in place; a hidden `<!-- lanekeeper:state … -->` fingerprint of
   what a push can recompute (clash ids and severities without R10, merge order). Text from the analysis is
-  escaped (no @mentions or HTML) and build output is shown as code. A check run
+  escaped (no @mentions, HTML, links, images, autolinks or emphasis: `&`, `<`, `>` as entities, markdown
+  punctuation backslash-escaped), and paths and build output are code spans fenced with more backticks than
+  they contain, so a backtick in a file name can't close the span. A check run
   named "Lanekeeper" (conclusion failure / neutral / success) with annotations at this pull request's clash
   lines; when the token can't create check runs (forks), `::error`/`::warning` workflow commands instead.
   Job summary and outputs (`verdict`, `clashes`, `state`) always.

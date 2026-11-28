@@ -195,6 +195,12 @@ function readYamlFile(path: string): { yaml: unknown; error: string | null } {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return { yaml: undefined, error: null };
     return { yaml: undefined, error: String(err) };
   }
+  return yamlOf(text);
+}
+
+/** YAML text as a value (`null` text: no file, `{yaml: undefined}`). */
+function yamlOf(text: string | null): { yaml: unknown; error: string | null } {
+  if (text === null) return { yaml: undefined, error: null };
   try {
     return { yaml: parseYaml(text) ?? {}, error: null };
   } catch (err) {
@@ -202,12 +208,10 @@ function readYamlFile(path: string): { yaml: unknown; error: string | null } {
   }
 }
 
-/** Loads `.lanekeeper/config.yml` (or `path`); an invalid file falls back to defaults and reports why (fail open). */
-export function loadConfig(
-  repoRoot: string,
-  path = join(repoRoot, ".lanekeeper", "config.yml"),
-): { config: LanekeeperConfig; error: string | null } {
-  const { yaml, error } = readYamlFile(path);
+function configOf({ yaml, error }: { yaml: unknown; error: string | null }): {
+  config: LanekeeperConfig;
+  error: string | null;
+} {
   if (error || yaml === undefined) return { config: DEFAULT_CONFIG, error };
   const parsed = LanekeeperConfigSchema.safeParse(yaml);
   if (parsed.success) return { config: parsed.data, error: null };
@@ -217,14 +221,38 @@ export function loadConfig(
   };
 }
 
+function policyOf({ yaml, error }: { yaml: unknown; error: string | null }): {
+  policy: Policy;
+  error: string | null;
+} {
+  if (error || yaml === undefined) return { policy: EMPTY_POLICY, error };
+  return parsePolicy(yaml);
+}
+
+/** Loads `.lanekeeper/config.yml` (or `path`); an invalid file falls back to defaults and reports why (fail open). */
+export function loadConfig(
+  repoRoot: string,
+  path = join(repoRoot, ".lanekeeper", "config.yml"),
+): { config: LanekeeperConfig; error: string | null } {
+  return configOf(readYamlFile(path));
+}
+
+/** loadConfig for the file's text (`null`: there is no file), e.g. as another commit has it. */
+export function parseConfigText(text: string | null): { config: LanekeeperConfig; error: string | null } {
+  return configOf(yamlOf(text));
+}
+
 /** Loads `.lanekeeper/policy.yml` (fail open): a missing file is an empty policy, an invalid one enforces nothing and reports why. */
 export function loadPolicy(
   repoRoot: string,
   path = join(repoRoot, ".lanekeeper", "policy.yml"),
 ): { policy: Policy; error: string | null } {
-  const { yaml, error } = readYamlFile(path);
-  if (error || yaml === undefined) return { policy: EMPTY_POLICY, error };
-  return parsePolicy(yaml);
+  return policyOf(readYamlFile(path));
+}
+
+/** loadPolicy for the file's text (`null`: there is no file). */
+export function parsePolicyText(text: string | null): { policy: Policy; error: string | null } {
+  return policyOf(yamlOf(text));
 }
 
 async function repoIdentity(repoRoot: string, commonDir: string): Promise<string> {

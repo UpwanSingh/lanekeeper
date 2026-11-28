@@ -3,6 +3,13 @@
 import { readFileSync } from "node:fs";
 import { z } from "zod";
 
+/** `url` without trailing slashes (a loop, not a regex: linear on any input). */
+export function trimSlashes(url: string): string {
+  let end = url.length;
+  while (end > 0 && url[end - 1] === "/") end--;
+  return url.slice(0, end);
+}
+
 const optional = z
   .string()
   .optional()
@@ -17,8 +24,11 @@ export const InputsSchema = z.object({
   maxPairs: z.coerce.number().int().min(0).max(50).optional(),
   failOn: z.enum(["high", "warn", "never"]).default("high"),
   cloudToken: optional,
-  /** Lanekeeper API base for team reporting (defaults to the public cloud). */
-  cloudApiUrl: z.string().url().default("https://api.lanekeeper.dev"),
+  /**
+   * Lanekeeper API base for team reporting. No default: there is no hosted service yet, and a token must never go
+   * to a server nobody configured. Without it, cloud reporting is skipped even when `cloud-token` is set.
+   */
+  cloudApiUrl: z.string().url().transform(trimSlashes).optional(),
   config: optional,
   includeDrafts: z
     .enum(["true", "false"])
@@ -127,8 +137,8 @@ export function readContext(env: NodeJS.ProcessEnv): Context {
   const event = EventSchema.parse(eventPath ? JSON.parse(readFileSync(eventPath, "utf8")) : {});
   return {
     repository,
-    serverUrl: (env.GITHUB_SERVER_URL ?? "https://github.com").replace(/\/+$/, ""),
-    apiUrl: (env.GITHUB_API_URL ?? "https://api.github.com").replace(/\/+$/, ""),
+    serverUrl: trimSlashes(env.GITHUB_SERVER_URL ?? "https://github.com"),
+    apiUrl: trimSlashes(env.GITHUB_API_URL ?? "https://api.github.com"),
     eventName: env.GITHUB_EVENT_NAME ?? "",
     workspace: env.GITHUB_WORKSPACE ?? process.cwd(),
     pull: event.pull_request ? toPull(event.pull_request, repository) : null,

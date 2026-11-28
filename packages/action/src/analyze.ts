@@ -4,7 +4,7 @@
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative, resolve } from "node:path";
 import {
   type ChangeContext,
   computeCommitChangeSet,
@@ -44,6 +44,8 @@ export interface AnalyzeOptions {
   log: (message: string) => void;
   /** Reused across pull requests of one run (the base index and change sets are cached in it). */
   context?: ChangeContext;
+  /** The Action's environment (default process.env); build/test commands get commandEnv() of it. */
+  env?: NodeJS.ProcessEnv;
 }
 
 export type CombinedOutcome = "passed" | "failed-together" | "failed-alone" | "conflict" | "error";
@@ -219,23 +221,100 @@ async function merged(o: AnalyzeOptions, commits: readonly string[]): Promise<st
 
 type CommandResult = { ok: true } | { ok: false; failure: string };
 
-/** Environment for build/test commands: never the Action's token or the runner's internal credentials. */
-function commandEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {};
-  for (const [k, v] of Object.entries(process.env)) {
-    if (k.startsWith("INPUT_") || k === "GITHUB_TOKEN" || /^ACTIONS_(RUNTIME|ID_TOKEN_REQUEST)_/.test(k))
-      continue;
-    env[k] = v;
+/** Variables build tools need, by exact name. */
+const COMMAND_ENV = new Set([
+  "PATH",
+  "Path",
+  "HOME",
+  "USER",
+  "LOGNAME",
+  "SHELL",
+  "LANG",
+  "LANGUAGE",
+  "TERM",
+  "TZ",
+  "TMPDIR",
+  "TEMP",
+  "TMP",
+  "CI",
+  "GITHUB_ACTIONS",
+  "GITHUB_REPOSITORY",
+  "GITHUB_SERVER_URL",
+  "GITHUB_EVENT_NAME",
+  "GITHUB_BASE_REF",
+  "GITHUB_HEAD_REF",
+  "RUNNER_OS",
+  "RUNNER_ARCH",
+  "RUNNER_TEMP",
+  "RUNNER_TOOL_CACHE",
+  "ImageOS",
+  "ImageVersion",
+  "pythonLocation",
+  // Windows
+  "SystemRoot",
+  "SystemDrive",
+  "windir",
+  "ComSpec",
+  "PATHEXT",
+  "USERPROFILE",
+  "APPDATA",
+  "LOCALAPPDATA",
+  "ProgramData",
+  "ProgramFiles",
+]);
+/** …and by prefix: locale, and toolchain locations (setup-node, -java, -go, -python, Rust, .NET). */
+const COMMAND_ENV_PREFIXES = [
+  "LC_",
+  "XDG_",
+  "NODE_",
+  "NPM_CONFIG_",
+  "npm_config_",
+  "PNPM_",
+  "COREPACK_",
+  "YARN_",
+  "JAVA_HOME",
+  "GOROOT",
+  "GOPATH",
+  "GOCACHE",
+  "GOMODCACHE",
+  "CARGO_",
+  "RUSTUP_",
+  "PYTHON",
+  "PIP_",
+  "DOTNET_",
+  "ANDROID_",
+  "GRADLE_",
+  "MAVEN_",
+];
+/** Never passed, whatever the name: credentials. */
+const SECRET_NAME = /TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH|PRIVATE|_KEY$|^KEY$/i;
+
+/**
+ * Environment for build/test commands (and git in their checkout): an allowlist, so the Action's inputs and
+ * token, the runner's internal tokens (ACTIONS_*), the workspace path and the workflow-command files
+ * (GITHUB_ENV, GITHUB_PATH, GITHUB_OUTPUT, GITHUB_STATE, GITHUB_STEP_SUMMARY) never reach code from another pull
+ * request. That code still runs as the job's OS user (ADR 0009).
+ */
+export function commandEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(env)) {
+    if (v === undefined || SECRET_NAME.test(k)) continue;
+    if (COMMAND_ENV.has(k) || COMMAND_ENV_PREFIXES.some((p) => k.startsWith(p))) out[k] = v;
   }
-  return env;
+  return out;
 }
 
 /** git for the build checkout: the command environment (no token), no hooks, no prompts. */
-function buildGit(args: readonly string[], cwd: string, timeoutMs: number): Promise<void> {
+function buildGit(
+  args: readonly string[],
+  cwd: string,
+  timeoutMs: number,
+  env: NodeJS.ProcessEnv,
+): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = spawn("git", ["-c", "core.hooksPath=/dev/null", ...args], {
       cwd,
-      env: { ...commandEnv(), GIT_TERMINAL_PROMPT: "0" },
+      env: { ...env, GIT_TERMINAL_PROMPT: "0" },
       stdio: ["ignore", "ignore", "pipe"],
     });
     let err = "";
@@ -256,18 +335,27 @@ function buildGit(args: readonly string[], cwd: string, timeoutMs: number): Prom
 }
 
 /**
- * Checks `commit` out into a throwaway clone and runs the commands there, stopping at the first failure. The
- * clone shares the workspace's objects (`--shared`) but not its config, so the token actions/checkout stores
- * in `.git/config` (http extraheader) and the workspace's hooks are out of reach of the commands.
+ * Checks `commit` out into a throwaway clone outside the workspace and runs the commands there, stopping at the
+ * first failure. The clone shares the workspace's objects (`--shared`) but not its config or hooks, and the
+ * commands get commandEnv(). That keeps the job's tokens out of their environment and their checkout; it is not
+ * a sandbox: they run as the job's OS user, which can read the workspace and its parent process (ADR 0009).
  */
 async function runAt(o: AnalyzeOptions, commit: string, commands: readonly string[]): Promise<CommandResult> {
-  const dir = mkdtempSync(join(process.env.RUNNER_TEMP ?? tmpdir(), "lanekeeper-"));
+  const env = commandEnv(o.env ?? process.env);
+  const temp = env.RUNNER_TEMP ?? tmpdir();
+  const inWorkspace = !relative(resolve(o.repoDir), resolve(temp)).startsWith("..");
+  const dir = mkdtempSync(join(inWorkspace ? tmpdir() : temp, "lanekeeper-"));
   try {
     const gitTimeout = Math.max(o.timeoutMs, 60_000);
-    await buildGit(["clone", "--quiet", "--shared", "--no-checkout", o.repoDir, dir], o.repoDir, gitTimeout);
-    await buildGit(["checkout", "--quiet", "--detach", commit], dir, gitTimeout);
+    await buildGit(
+      ["clone", "--quiet", "--shared", "--no-checkout", o.repoDir, dir],
+      o.repoDir,
+      gitTimeout,
+      env,
+    );
+    await buildGit(["checkout", "--quiet", "--detach", commit], dir, gitTimeout, env);
     for (const command of commands) {
-      const r = await runCommand(command, dir, o.timeoutMs);
+      const r = await runCommand(command, dir, o.timeoutMs, env);
       if (!r.ok) return r;
     }
     return { ok: true };
@@ -277,11 +365,16 @@ async function runAt(o: AnalyzeOptions, commit: string, commands: readonly strin
 }
 
 /** Runs one command in its own process group, so a timeout stops everything it started. */
-function runCommand(command: string, cwd: string, timeoutMs: number): Promise<CommandResult> {
+function runCommand(
+  command: string,
+  cwd: string,
+  timeoutMs: number,
+  env: NodeJS.ProcessEnv,
+): Promise<CommandResult> {
   return new Promise((resolve) => {
     const child = spawn("sh", ["-c", command], {
       cwd,
-      env: commandEnv(),
+      env,
       stdio: ["ignore", "pipe", "pipe"],
       detached: true,
     });

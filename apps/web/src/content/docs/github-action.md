@@ -67,9 +67,20 @@ Outputs: `verdict` (`safe`, `coordinate`, `breaks`), `clashes` (a count) and `st
 
 ## Safety
 
-- Code from a fork's pull request is never built.
-- Build and test commands run in a throwaway clone with git hooks off, and without the Action's token in their
-  environment or in the clone's git config.
+- Code from a fork's pull request is never built. With `build-command` or `test-command`, the Action builds this
+  pull request together with other open pull requests from the same repository, so their code runs in this job.
+  That code was pushed by someone with write access to the repository.
+- Build and test commands run in a throwaway clone outside the workspace, with git hooks off and a short list of
+  environment variables (`PATH`, `HOME`, `CI`, locale and toolchain locations). The Action's inputs and token,
+  the runner's internal tokens, the workspace path and the files that set later steps' environment and outputs
+  (`GITHUB_ENV`, `GITHUB_PATH`, `GITHUB_OUTPUT`) aren't passed to them, and the clone has no credentials in its
+  git config.
+- That keeps tokens out of the commands' environment, but it isn't a sandbox: the commands run as the same OS
+  user as the job, which can read the workspace and the job's other processes. Don't give a job that runs build
+  or test commands secrets or permissions you wouldn't give every writer to the repository; set
+  `persist-credentials: false` on `actions/checkout` there.
+- The config and repository policy come from the base branch, never from the pull request being checked, so a
+  pull request can't ignore files or switch rules off to pass. A change to them applies once it merges.
 - Pull requests from forks get a read-only token from GitHub. The Action then annotates the job log instead of
   creating a check run.
 - If Lanekeeper itself fails, the job gets a warning and passes; `fail-on` only applies to clashes.

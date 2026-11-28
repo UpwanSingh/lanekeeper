@@ -2,9 +2,11 @@
 // report (comment, check run, summary, exit code by fail-on). push to a base branch: re-check its open pull
 // requests and edit their comments only when the result changed. Lanekeeper's own failures never fail the job.
 import { appendFileSync } from "node:fs";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import { createChangeContext } from "@lanekeeper/analysis";
 import { gitLine, runGit } from "@lanekeeper/analysis/git";
-import { loadConfig, loadPolicy } from "@lanekeeper/daemon";
+import { loadConfig, parseConfigText, parsePolicyText } from "@lanekeeper/daemon";
+import type { LanekeeperConfig } from "@lanekeeper/protocol";
 import { evaluateCi, mergePolicies, type Policy, parsePolicy } from "@lanekeeper/rules/policy";
 import { parse as parseYaml } from "yaml";
 import { type Analysis, analyze } from "./analyze.ts";
@@ -26,6 +28,7 @@ import { GitHub, GitHubError } from "./github.ts";
 import { type Context, type Inputs, type Pull, readContext, readInputs } from "./inputs.ts";
 import {
   checkRun,
+  code,
   commentBody,
   hasBuildResults,
   MARKER,
@@ -56,7 +59,7 @@ export async function run(env: NodeJS.ProcessEnv = process.env, deps: RunDeps = 
       ...(deps.fetch ? { fetch: deps.fetch } : {}),
     });
     const now = deps.now?.() ?? new Date().toISOString();
-    if (ctx.pull) return await onPullRequest(ctx, ctx.pull, inputs, gh, now, write, deps.fetch);
+    if (ctx.pull) return await onPullRequest(ctx, ctx.pull, inputs, gh, now, write, env, deps.fetch);
     if (ctx.pushedBranch) return await onPush(ctx, ctx.pushedBranch, inputs, gh, now, write);
     write(`::notice::Lanekeeper runs on pull_request and push events; nothing to do for "${ctx.eventName}".`);
     return 0;
@@ -104,10 +107,96 @@ async function prepareGit(dir: string, base: string, pulls: readonly Pull[], wri
   return { baseCommit, present: pulls.filter((p) => !stillMissing.has(p)) };
 }
 
-function config(ctx: Context, inputs: Inputs, write: (l: string) => void) {
-  const { config, error } = loadConfig(ctx.workspace, inputs.config);
+const POLICY_PATH = ".lanekeeper/policy.yml";
+
+/**
+ * Where the config file is: a path inside the repository (read from the base commit), or a file outside it that
+ * the workflow provides (read from disk).
+ */
+function configPath(ctx: Context, inputs: Inputs): { repoPath: string } | { diskPath: string } {
+  if (!inputs.config) return { repoPath: ".lanekeeper/config.yml" };
+  const abs = resolve(ctx.workspace, inputs.config);
+  const rel = relative(ctx.workspace, abs);
+  return rel.startsWith("..") || isAbsolute(rel) ? { diskPath: abs } : { repoPath: rel.split(sep).join("/") };
+}
+
+/** A file as `commit` has it; null when it has none. */
+async function fileAt(dir: string, commit: string, path: string): Promise<string | null> {
+  const spec = `${commit}:${path}`;
+  const exists = await runGit(["cat-file", "-e", spec], { cwd: dir, okCodes: [0, 1, 128] });
+  if (exists.exitCode !== 0) return null;
+  return (await runGit(["cat-file", "blob", spec], { cwd: dir })).stdout;
+}
+
+/**
+ * The config and repository policy as the base branch has them: never the pull request's own copy, which could
+ * otherwise ignore every file or switch rules off to pass its own check. Changes to them apply once merged.
+ */
+async function baseSettings(
+  ctx: Context,
+  inputs: Inputs,
+  baseCommit: string,
+  write: (l: string) => void,
+): Promise<{ config: LanekeeperConfig; policy: Policy; files: string[] }> {
+  const where = configPath(ctx, inputs);
+  const { config, error } =
+    "diskPath" in where
+      ? loadConfig(ctx.workspace, where.diskPath)
+      : parseConfigText(await fileAt(ctx.workspace, baseCommit, where.repoPath));
   if (error) write(`::warning::Invalid Lanekeeper config, using defaults: ${error}`);
-  return config;
+  const { policy, error: policyError } = parsePolicyText(
+    await fileAt(ctx.workspace, baseCommit, POLICY_PATH),
+  );
+  if (policyError) write(`::warning::Invalid repository policy, not enforced: ${policyError}`);
+  return {
+    config,
+    policy,
+    files: ["repoPath" in where ? where.repoPath : null, POLICY_PATH].filter((f) => f !== null),
+  };
+}
+
+/** The Lanekeeper settings files this pull request changes (they take effect once it merges). */
+async function changedSettings(
+  dir: string,
+  baseCommit: string,
+  head: string,
+  files: string[],
+  write: (l: string) => void,
+): Promise<string[]> {
+  try {
+    const r = await runGit(["diff", "--name-only", `${baseCommit}...${head}`, "--", ...files], { cwd: dir });
+    return r.stdout.split("\n").filter(Boolean);
+  } catch (err) {
+    write(`Could not tell whether ${head.slice(0, 7)} changes the Lanekeeper settings: ${String(err)}`);
+    return [];
+  }
+}
+
+/** The team server to report to, or null (with a notice when only half of it is configured). */
+function cloudLink(
+  ctx: Context,
+  pull: Pull | null,
+  inputs: Inputs,
+  write: (l: string) => void,
+  notes: string[],
+): { apiBase: string; token: string; remote: string } | null {
+  if (inputs.cloudToken && inputs.cloudApiUrl)
+    return {
+      apiBase: inputs.cloudApiUrl,
+      token: inputs.cloudToken,
+      remote: `${ctx.serverUrl}/${ctx.repository}`,
+    };
+  if (inputs.cloudToken)
+    write(
+      "::notice::Lanekeeper: cloud-token is set but cloud-api-url is empty, so nothing is sent to a team server (there is no hosted Lanekeeper service yet; set cloud-api-url to your own server).",
+    );
+  else if (inputs.cloudApiUrl && pull && !pull.sameRepo) {
+    const text =
+      "This pull request comes from a fork, which gets no secrets: without `cloud-token` the organization policy was not checked and nothing was reported to the team server.";
+    write(`::notice::Lanekeeper: ${text}`);
+    notes.push(text);
+  }
+  return null;
 }
 
 async function onPullRequest(
@@ -117,22 +206,30 @@ async function onPullRequest(
   gh: GitHub,
   now: string,
   write: (l: string) => void,
+  env: NodeJS.ProcessEnv,
   fetchImpl?: typeof fetch,
 ): Promise<number> {
-  const cfg = config(ctx, inputs, write);
+  const open = (await gh.openPulls(pull.baseRef)).filter(
+    (p) => p.number !== pull.number && (inputs.includeDrafts || !p.draft),
+  );
+  const { baseCommit, present } = await prepareGit(ctx.workspace, pull.baseRef, [pull, ...open], write);
+  if (!present.some((p) => p.number === pull.number)) throw new Error(`head of #${pull.number} is missing`);
+  const { config: cfg, policy, files } = await baseSettings(ctx, inputs, baseCommit, write);
+  const notes: string[] = [];
+  const changed = await changedSettings(ctx.workspace, baseCommit, pull.headSha, files, write);
+  if (changed.length) {
+    const text = `This pull request changes ${changed.map((f) => code(f)).join(" and ")}; it was checked with the base branch's version, and the change applies once it merges.`;
+    write(`::notice::Lanekeeper: ${text}`);
+    notes.push(text);
+  }
+  const cloud = cloudLink(ctx, pull, inputs, write, notes);
   // A `ci.requireCombinedCheck` policy fails the job if no combined check can run (PLAN.md §23).
   // With a cloud token, the organization's rules come first (as on developers' machines).
-  const orgYaml = inputs.cloudToken
-    ? await orgPolicyYaml({
-        apiBase: inputs.cloudApiUrl,
-        token: inputs.cloudToken,
-        remote: `${ctx.serverUrl}/${ctx.repository}`,
-        write,
-        ...(fetchImpl ? { fetch: fetchImpl } : {}),
-      })
+  const orgYaml = cloud
+    ? await orgPolicyYaml({ ...cloud, write, ...(fetchImpl ? { fetch: fetchImpl } : {}) })
     : null;
   const orgPolicy = orgYaml ? parseOrgPolicy(orgYaml, write) : null;
-  const ciPolicy = evaluateCi(mergePolicies(orgPolicy, loadPolicy(ctx.workspace).policy));
+  const ciPolicy = evaluateCi(mergePolicies(orgPolicy, policy));
   const hasCombined = Boolean(
     (inputs.buildCommand ?? cfg.ci.buildCommand) || (inputs.testCommand ?? cfg.ci.testCommand),
   );
@@ -142,11 +239,6 @@ async function onPullRequest(
     );
     return 1;
   }
-  const open = (await gh.openPulls(pull.baseRef)).filter(
-    (p) => p.number !== pull.number && (inputs.includeDrafts || !p.draft),
-  );
-  const { baseCommit, present } = await prepareGit(ctx.workspace, pull.baseRef, [pull, ...open], write);
-  if (!present.some((p) => p.number === pull.number)) throw new Error(`head of #${pull.number} is missing`);
   const others = present.filter((p) => p.number !== pull.number);
   const a = await analyze({
     repoDir: ctx.workspace,
@@ -160,8 +252,9 @@ async function onPullRequest(
     timeoutMs: inputs.commandTimeoutMinutes * 60_000,
     now,
     log: (m) => write(m),
+    env,
   });
-  await report(ctx, pull, a, others.length, inputs, gh, write, fetchImpl);
+  await report(ctx, pull, a, others.length, inputs, gh, write, { cloud, notes, fetchImpl });
   return shouldFail(a, inputs.failOn) ? 1 : 0;
 }
 
@@ -173,9 +266,13 @@ async function report(
   inputs: Inputs,
   gh: GitHub,
   write: (l: string) => void,
-  fetchImpl?: typeof fetch,
+  opts: {
+    cloud: { apiBase: string; token: string; remote: string } | null;
+    notes: string[];
+    fetchImpl?: typeof fetch | undefined;
+  },
 ): Promise<void> {
-  const body = commentBody(a, pull, checked);
+  const body = commentBody(a, pull, checked, { notes: opts.notes });
   if (inputs.mode !== "check") {
     try {
       const existing = await gh.findComment(pull.number, MARKER);
@@ -205,15 +302,13 @@ async function report(
         .join(""),
     );
   }
-  if (inputs.cloudToken)
+  if (opts.cloud)
     await reportToCloud({
-      apiBase: inputs.cloudApiUrl,
-      token: inputs.cloudToken,
-      remote: `${ctx.serverUrl}/${ctx.repository}`,
+      ...opts.cloud,
       pull,
       analysis: a,
       write,
-      ...(fetchImpl ? { fetch: fetchImpl } : {}),
+      ...(opts.fetchImpl ? { fetch: opts.fetchImpl } : {}),
     });
 }
 
@@ -227,10 +322,10 @@ async function onPush(
 ): Promise<number> {
   // A push only updates comments, so a check-only setup has nothing to do.
   if (inputs.mode === "check") return 0;
-  const cfg = config(ctx, inputs, write);
   const open = (await gh.openPulls(branch)).filter((p) => inputs.includeDrafts || !p.draft);
   if (open.length === 0) return 0;
   const { baseCommit, present } = await prepareGit(ctx.workspace, branch, open, write);
+  const { config: cfg } = await baseSettings(ctx, inputs, baseCommit, write);
   const context = await createChangeContext(ctx.workspace, baseCommit, cfg);
   for (const pull of present) {
     // No combined builds here: one push would otherwise build every pair of open pull requests.
