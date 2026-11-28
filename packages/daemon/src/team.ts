@@ -12,10 +12,30 @@ import { type Engine, loadConfig } from "./engine.ts";
 import { daemonPaths } from "./paths.ts";
 import { SyncClient, type SyncLink } from "./sync.ts";
 
-export const DEFAULT_API_URL = "https://api.lanekeeper.dev";
+export const NO_SERVER_MESSAGE =
+  "No team server configured: pass --server <url> or set LANEKEEPER_API_URL (the hosted Lanekeeper service isn't open yet).";
 
+/**
+ * The team server: the override (`--server`), else LANEKEEPER_API_URL, else the one server this machine is signed
+ * in to. There is no default: no hosted service runs on a domain Lanekeeper owns yet, and a token or lane data
+ * must never go to a server nobody chose.
+ */
 export function apiUrl(override?: string): string {
-  return (override ?? process.env.LANEKEEPER_API_URL ?? DEFAULT_API_URL).replace(/\/+$/, "");
+  const chosen = override || process.env.LANEKEEPER_API_URL || onlySignedInServer();
+  if (!chosen) throw new Error(NO_SERVER_MESSAGE);
+  return trimSlashes(chosen);
+}
+
+function onlySignedInServer(): string | undefined {
+  const servers = Object.keys(readCredentials().servers);
+  return servers.length === 1 ? servers[0] : undefined;
+}
+
+/** `url` without trailing slashes (a loop, not a regex: linear on any input). */
+export function trimSlashes(url: string): string {
+  let end = url.length;
+  while (end > 0 && url[end - 1] === "/") end--;
+  return url.slice(0, end);
 }
 
 function home(): string {
@@ -72,6 +92,7 @@ const LinkSchema = z.object({
     .string()
     .regex(/^[0-9a-f]{16}$/)
     .optional(),
+  shareIntents: z.boolean().optional(),
 });
 
 export function linkPath(commonDir: string): string {
@@ -218,7 +239,7 @@ export function startTeamSync(
     engine,
     store: engine.store,
     log: opts.log,
-    shareIntents: sync.shareIntents,
+    shareIntents: shareIntents(engine.repoRoot, sync.shareIntents, link, opts.log),
     ...(hasher ? { hasher } : {}),
   });
   engine.onLocalChange = () => client.publish();
@@ -251,6 +272,29 @@ export function startTeamSync(
     },
     mode,
   };
+}
+
+/** Repositories whose ignored `sync.shareIntents` was already logged by this daemon. */
+const ignoredShareIntents = new Set<string>();
+
+/**
+ * Whether sessions' intents (the start of each prompt) are sent to the team: only when this developer opted in
+ * on this machine (`shareIntents` in the clone's sync link, outside the repository). The committed config can't
+ * turn it on: a merged change or a checked-out branch would otherwise start sending everyone's prompts.
+ */
+export function shareIntents(
+  repoRoot: string,
+  repoSetting: boolean,
+  link: SyncLink,
+  log: (m: string) => void,
+): boolean {
+  if (repoSetting && !link.shareIntents && !ignoredShareIntents.has(repoRoot)) {
+    ignoredShareIntents.add(repoRoot);
+    log(
+      "sync: sync.shareIntents in .lanekeeper/config.yml is ignored; sharing your prompts' intents is your own choice, made on this machine (shareIntents in the sync link).",
+    );
+  }
+  return link.shareIntents === true;
 }
 
 /** Says why some teammates' lanes are left out: they sync with another key, or with plain names. */

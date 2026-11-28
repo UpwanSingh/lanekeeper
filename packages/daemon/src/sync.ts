@@ -36,6 +36,11 @@ export interface SyncLink {
    * back to plain names takes `lk sync plain`.
    */
   hashed?: string;
+  /**
+   * This developer's opt-in to send sessions' one-line intents (the start of each prompt) to the team. Only this
+   * per-clone file can turn it on, never the committed config.
+   */
+  shareIntents?: boolean;
 }
 
 export interface SyncOptions {
@@ -46,7 +51,7 @@ export interface SyncOptions {
   engine: Engine;
   store: Store;
   log: (message: string) => void;
-  /** Send sessions' one-line intents (`sync.shareIntents`). */
+  /** Send sessions' one-line intents: the developer's own opt-in (team.ts shareIntents()). */
   shareIntents: boolean;
   /** Reconnect delays (ms); tests shorten them. */
   backoff?: { minMs: number; maxMs: number };

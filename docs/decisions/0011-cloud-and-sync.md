@@ -71,6 +71,18 @@ testing; hono.dev; GitHub OAuth web flow; arctic 3.7 type definitions). Versions
   - `sync.hashedSymbols: true` keeps sync off (fails closed) until hashing exists.
   - The repo key is an unsalted hash and `displayName` (org/repo) is sent: the server does learn which repository
     is linked; the docs say so.
+- Security review (2026-11-28) outcomes:
+  - No default team server. `api.lanekeeper.dev` isn't a domain Lanekeeper owns (ADR 0022), so a built-in default
+    would hand device-flow logins, tokens and lane data to whoever registers it. The server is `--server`, else
+    `LANEKEEPER_API_URL`, else the one server this machine is signed in to; otherwise `lk login`/`lk sync` fail
+    with "No team server configured: pass --server <url> or set LANEKEEPER_API_URL (the hosted Lanekeeper
+    service isn't open yet)". The Action's `cloud-api-url` has no default either (ADR 0009).
+  - Session intents (the first characters of each prompt) are sent only when the developer opts in on their own
+    machine: `shareIntents: true` in the clone's `.git/lanekeeper/sync.json`. `sync.shareIntents` in the
+    committed config is ignored (logged once per daemon), since a merged change or a checked-out branch would
+    otherwise start sending everyone's prompts. Intents are synced as one line of at most 120 characters.
+  - Other machines' strings are data in agent text (ADR 0007): the daemon keeps remote lane names, branches and
+    logins to git-ref characters (≤ 60) and intents to one line (≤ 120) as it mirrors the room.
 
 ## Consequences
 
