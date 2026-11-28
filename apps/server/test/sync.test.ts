@@ -264,7 +264,7 @@ describe("team sync through the self-hosted server", () => {
   });
 
   it("audits the room's clashes, archives finished days, and keeps the chain verifiable after retention", async () => {
-    const { appendAudit, auditDaily } = await import("@lanekeeper/cloud/audit");
+    const { appendAudit, appendAuditMany, auditDaily } = await import("@lanekeeper/cloud/audit");
     const { d1 } = await import("@lanekeeper/cloud/db");
     const { fileArchive } = await import("../src/main.ts");
     const { readdirSync, readFileSync } = await import("node:fs");
@@ -298,6 +298,13 @@ describe("team sync through the self-hosted server", () => {
     const orgId = (orgDir as string) ?? "";
     await appendAudit(d1(server.env.DB), orgId, "budget.update", "system", { monthlyUsd: 5 });
     expect(await verify()).toEqual({ ok: true, count: 1, anchorSeq: lastSeq, lastSeq: lastSeq + 1 });
+    // Several events in one batch (how the room records clashes) chain one after another.
+    await appendAuditMany(d1(server.env.DB), orgId, [
+      { type: "clash.open", actor: "system", data: { clashId: "c1" } },
+      { type: "clash.resolve", actor: "system", data: { clashId: "c0" } },
+      { type: "clash.resolve", actor: "system", data: { clashId: "c1" } },
+    ]);
+    expect(await verify()).toEqual({ ok: true, count: 4, anchorSeq: lastSeq, lastSeq: lastSeq + 4 });
   });
 
   it("hands each machine the organization's policy, which its engine then enforces", async () => {

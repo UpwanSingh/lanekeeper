@@ -136,6 +136,24 @@ describe("billing", () => {
     expect(await billing()).toMatchObject({ status: "canceled", effectivePlan: "free" });
   });
 
+  it("applies Paddle's retry of an event whose billing write failed", async () => {
+    const db = (await cloud.env()).DB;
+    // Make the billing write fail once: the subscriptions table is briefly missing.
+    await db.prepare("ALTER TABLE subscriptions RENAME TO subscriptions_off").run();
+    const send = () =>
+      webhook("subscription.updated", "2026-11-28T09:00:00Z", subscription("active", 5), {
+        eventId: "evt_retried",
+      });
+    try {
+      expect((await send()).status).toBe(500);
+    } finally {
+      await db.prepare("ALTER TABLE subscriptions_off RENAME TO subscriptions").run();
+    }
+    const retry = await send();
+    expect(await retry.json()).toEqual({ ok: true });
+    expect(await billing()).toMatchObject({ status: "active", seats: 5 });
+  });
+
   it("ignores events that aren't about an org", async () => {
     const r = await webhook("subscription.created", "2026-11-25T10:00:00Z", {
       ...subscription("active"),

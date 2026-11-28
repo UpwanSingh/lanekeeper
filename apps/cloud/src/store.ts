@@ -538,6 +538,11 @@ export async function firstDelivery(db: Db, provider: string, eventId: string): 
   return r.changes > 0;
 }
 
+/** Undoes firstDelivery when the event couldn't be applied, so the provider's retry is processed. */
+export async function forgetDelivery(db: Db, provider: string, eventId: string): Promise<void> {
+  await db.run("DELETE FROM webhook_events WHERE provider = ? AND event_id = ?", provider, eventId);
+}
+
 export async function activeDevCount(db: Db, orgId: string, month: string): Promise<number> {
   const row = await db.first<{ n: number }>(
     "SELECT COUNT(*) AS n FROM active_devs WHERE org_id = ? AND month = ?",

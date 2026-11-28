@@ -122,6 +122,36 @@ describe("repository room over WebSockets", () => {
     await expect(connect(undefined, "lk_live_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx")).rejects.toThrow();
   });
 
+  it("tells a plain-GET probe why the room would refuse it (the dashboard's reconnect check)", async () => {
+    const unknown = await api(cloud, token, "GET", "/v1/repos/nope/room");
+    expect(unknown.status).toBe(404);
+    expect(await unknown.json()).toMatchObject({ error: { code: "not_found" } });
+    // An org whose trial has ended.
+    const session = await cloud.signIn(2002, "lapsed-owner");
+    const { org } = (await (
+      await session.call("POST", "/v1/orgs", { slug: "lapsed", name: "Lapsed" })
+    ).json()) as {
+      org: { id: string };
+    };
+    const { repo } = (await (
+      await session.call("POST", "/v1/orgs/lapsed/repos", {
+        repoKey: "ef".repeat(16),
+        displayName: "lapsed/app",
+      })
+    ).json()) as { repo: { id: string } };
+    const db = (await cloud.env()).DB;
+    await db
+      .prepare("UPDATE orgs SET trial_ends_at = ? WHERE id = ?")
+      .bind("2000-01-01T00:00:00.000Z", org.id)
+      .run();
+    // The dashboard's own probe: a credentialed GET from its origin.
+    const lapsed = await fetch(`${cloud.url}/v1/repos/${repo.id}/room`, {
+      headers: { Cookie: session.cookie, Origin: "http://localhost:4321" },
+    });
+    expect(lapsed.status).toBe(403);
+    expect(await lapsed.json()).toMatchObject({ error: { code: "plan_required" } });
+  });
+
   it("shows two machines each other's lanes and the clash between them within 2 seconds", async () => {
     const a = await connect();
     const b = await connect();

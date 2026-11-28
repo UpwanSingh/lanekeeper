@@ -12,7 +12,7 @@ import {
 } from "@lanekeeper/protocol";
 import { Room, type RoomOutput, type RoomSnapshot } from "@lanekeeper/room";
 import { rulesConfigFrom } from "@lanekeeper/rules";
-import { auditFromEnv } from "./audit.ts";
+import { appendAuditMany, auditFromEnv } from "./audit.ts";
 import type { AppEnv } from "./auth.ts";
 import { effectivePlan, planAllows } from "./billing/state.ts";
 import { d1 } from "./db.ts";
@@ -385,17 +385,21 @@ export class RoomCore {
     const orgId = this.meta("org");
     const next = this.room.nextAlarm();
     // The audit log records clashes the room opened (not ones it re-sent) and those it resolved.
-    if (orgId && repoId) {
-      for (const clash of opened.filter((c) => !known.has(c.id)))
-        await auditFromEnv(this.host.env, orgId, "clash.open", "system", {
-          repoId,
-          clashId: clash.id,
-          rule: clash.rule,
-          severity: clash.severity,
-        });
-      for (const clashId of resolved)
-        await auditFromEnv(this.host.env, orgId, "clash.resolve", "system", { repoId, clashId });
-    }
+    if (orgId && repoId)
+      await appendAuditMany(d1(this.host.env.DB), orgId, [
+        ...opened
+          .filter((c) => !known.has(c.id))
+          .map((clash) => ({
+            type: "clash.open" as const,
+            actor: "system",
+            data: { repoId, clashId: clash.id, rule: clash.rule, severity: clash.severity },
+          })),
+        ...resolved.map((clashId) => ({
+          type: "clash.resolve" as const,
+          actor: "system",
+          data: { repoId, clashId },
+        })),
+      ]);
     await Promise.all([
       repoId && (opened.length || resolved.length)
         ? recordClashes(d1(this.host.env.DB), repoId, opened, resolved, now)

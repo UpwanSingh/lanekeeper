@@ -92,10 +92,14 @@ describe("Slack", () => {
       redirect: "manual",
     });
     expect(forged.status).toBe(400);
-    const done = await fetch(
-      `${cloud.url}/v1/slack/oauth/callback?code=c&state=${encodeURIComponent(authorize.searchParams.get("state")!)}`,
-      { redirect: "manual" },
-    );
+    const callback = `${cloud.url}/v1/slack/oauth/callback?code=c&state=${encodeURIComponent(authorize.searchParams.get("state")!)}`;
+    // A valid state opened in another browser (no state cookie from the install) is refused before Slack is asked.
+    const elsewhere = await fetch(callback, { redirect: "manual" });
+    expect(elsewhere.status).toBe(400);
+    expect(slack.requests.some((r) => r.path === "/oauth.v2.access")).toBe(false);
+    const stateCookie = (install.headers.get("set-cookie") ?? "").split(";")[0]!;
+    expect(stateCookie).toMatch(/^lk_slack_state=/);
+    const done = await fetch(callback, { headers: { Cookie: stateCookie }, redirect: "manual" });
     expect(done.headers.get("location")).toBe("http://localhost:4321/acme/settings?slack=connected");
     expect(slack.requests.find((r) => r.path === "/oauth.v2.access")?.headers.authorization).toBe(
       `Basic ${btoa("cid:csecret")}`,

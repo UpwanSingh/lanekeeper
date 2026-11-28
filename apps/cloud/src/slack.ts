@@ -194,7 +194,11 @@ export async function notify(
           kind,
           dedupeKey,
         )
-        .catch(() => {});
+        .catch((e) =>
+          console.error(
+            `slack: could not release dedupe claim ${kind}/${dedupeKey} for org ${orgId}: ${e instanceof Error ? e.message : String(e)}`,
+          ),
+        );
       throw err;
     }
   } catch (err) {

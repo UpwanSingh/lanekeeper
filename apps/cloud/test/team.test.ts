@@ -160,6 +160,12 @@ describe("team API", () => {
       perDay: unknown[];
     };
     expect(history.days).toBe(30);
+    // A bad query string answers in the API's error shape, like a bad body does.
+    const bad = await owner.call("GET", `/v1/repos/${repoId}/history?days=0`);
+    expect(bad.status).toBe(400);
+    expect(await bad.json()).toMatchObject({
+      error: { code: "bad_request", message: expect.stringMatching(/^days: /) },
+    });
     const overview = (await (await owner.call("GET", "/v1/orgs/team/overview")).json()) as {
       repos: { display_name: string; live: { lanes: number } }[];
     };

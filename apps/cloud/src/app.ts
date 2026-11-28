@@ -35,7 +35,7 @@ import {
   translatePaddleEvent,
   verifyPaddleSignature,
 } from "./billing/paddle.ts";
-import { applyBillingEvent, effectivePlan, type Plan, planAllows } from "./billing/state.ts";
+import { applyBillingEvent, type Billing, effectivePlan, type Plan, planAllows } from "./billing/state.ts";
 import { decryptSecret, encryptSecret, newSecret, safeEqual, signState, verifyState } from "./crypto.ts";
 import { d1 } from "./db.ts";
 import { addDomain, type DomainRow, orgForEmail, recordFor, verifyDomain } from "./domains.ts";
@@ -69,6 +69,7 @@ import {
   DEVICE_INTERVAL_S,
   deleteWebSession,
   firstDelivery,
+  forgetDelivery,
   getBilling,
   getUser,
   historyStats,
@@ -120,20 +121,23 @@ const oauthCallbackLimit = tokenBucket(60, 1); // 60 at once, then 1 a second pe
 const ssoLimit = tokenBucket(30, 0.5); // SSO starts and callbacks: 30 at once, then one every 2 s per IP
 const telemetryLimit = tokenBucket(60, 1); // CLI usage events: 60 at once, then 1 a second per IP
 
-/** zod validation failures in the API's error shape. */
-const json = <S extends z.ZodType>(schema: S) =>
-  zValidator("json", schema, (r, c) => {
+/** Validates a request part with zod; failures answer in the API's error shape, whichever part it was. */
+const valid = <T extends "json" | "query" | "form", S extends z.ZodType>(target: T, schema: S) =>
+  zValidator(target, schema, (r, c) => {
     if (!r.success)
       return c.json(
         {
           error: {
             code: "bad_request",
-            message: r.error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; "),
+            message: r.error.issues
+              .map((i) => `${i.path.join(".") || (target === "json" ? "body" : target)}: ${i.message}`)
+              .join("; "),
           },
         },
         400,
       );
   });
+const json = <S extends z.ZodType>(schema: S) => valid("json", schema);
 
 app.onError((err, c) => {
   if (err instanceof HTTPException) return err.getResponse();
@@ -578,7 +582,7 @@ app.get("/repos/:repoId", requireAuth("read", "sync"), async (c) => {
 app.get(
   "/repos/:repoId/clashes",
   requireAuth("read", "sync"),
-  zValidator(
+  valid(
     "query",
     z.object({
       state: z.enum(["open", "acknowledged", "resolved"]).optional(),
@@ -601,8 +605,6 @@ app.get(
  * headers set here (any sent by the client are replaced).
  */
 app.get("/repos/:repoId/room", requireAuth("sync"), async (c) => {
-  if (c.req.header("Upgrade")?.toLowerCase() !== "websocket")
-    return apiError(c, 400, "upgrade_required", "Connect with a WebSocket (Upgrade: websocket).");
   const p = principal(c);
   // Browsers send cookies on cross-site WebSocket upgrades: a session may only connect from the dashboard.
   if (p.kind === "session" && c.req.header("Origin") !== c.env.APP_URL)
@@ -616,6 +618,10 @@ app.get("/repos/:repoId/room", requireAuth("sync"), async (c) => {
       "plan_required",
       "Team sync needs the Team plan (the trial has ended). Local tools keep working.",
     );
+  // Checked after access and plan, so the dashboard's plain-GET probe (a refused upgrade has no status in a
+  // browser) learns why it was refused.
+  if (c.req.header("Upgrade")?.toLowerCase() !== "websocket")
+    return apiError(c, 400, "upgrade_required", "Connect with a WebSocket (Upgrade: websocket).");
   const headers = new Headers(c.req.raw.headers);
   for (const h of [...headers.keys()]) if (h.toLowerCase().startsWith("x-lk-")) headers.delete(h);
   headers.set("X-LK-User", p.userId);
@@ -676,7 +682,7 @@ app.post("/repos/:repoId/usage", requireAuth("sync"), json(UsageUploadSchema), a
 app.get(
   "/orgs/:org/usage",
   requireAuth("read"),
-  zValidator(
+  valid(
     "query",
     z.object({
       month: z
@@ -954,7 +960,7 @@ app.delete("/orgs/:org/scim", requireAuth("admin"), requireUnscoped, async (c) =
 app.get(
   "/orgs/:org/audit",
   requireAuth("read"),
-  zValidator(
+  valid(
     "query",
     z.object({
       after: z.coerce.number().int().min(0).optional(),
@@ -989,7 +995,7 @@ app.get("/orgs/:org/audit/verify", requireAuth("read"), async (c) => {
 app.get(
   "/orgs/:org/audit/export",
   requireAuth("read"),
-  zValidator("query", z.object({ format: z.enum(["jsonl", "csv"]).default("jsonl") })),
+  valid("query", z.object({ format: z.enum(["jsonl", "csv"]).default("jsonl") })),
   async (c) => {
     const m = await memberOrg(c);
     if (!m || !canManage(m.role))
@@ -1195,7 +1201,7 @@ app.get("/repos/:repoId/ci-reports", requireAuth("read"), async (c) => {
 app.get(
   "/repos/:repoId/history",
   requireAuth("read"),
-  zValidator("query", z.object({ days: z.coerce.number().int().min(1).max(365).default(7) })),
+  valid("query", z.object({ days: z.coerce.number().int().min(1).max(365).default(7) })),
   async (c) => {
     const repo = await memberRepo(c);
     if (!repo) return apiError(c, 404, "not_found", "No such repository.");
@@ -1278,16 +1284,25 @@ app.post("/webhooks/paddle", async (c) => {
     return c.json({ ok: true, ignored: true });
   }
   if (!(await firstDelivery(db, "paddle", t.eventId))) return c.json({ ok: true, duplicate: true });
-  const current = await getBilling(db, t.orgId);
-  const next = applyBillingEvent(current, t.event);
-  // An out-of-order (older) event changes nothing; don't let its provider ids revert the newer ones.
-  if (next === current) return c.json({ ok: true, stale: true });
-  await saveBilling(db, t.orgId, next, {
-    name: "paddle",
-    customerId: t.customerId,
-    subscriptionId: t.subscriptionId,
-    priceId: t.priceId,
-  });
+  let next: Billing;
+  try {
+    const current = await getBilling(db, t.orgId);
+    next = applyBillingEvent(current, t.event);
+    // An out-of-order (older) event changes nothing; don't let its provider ids revert the newer ones.
+    if (next === current) return c.json({ ok: true, stale: true });
+    await saveBilling(db, t.orgId, next, {
+      name: "paddle",
+      customerId: t.customerId,
+      subscriptionId: t.subscriptionId,
+      priceId: t.priceId,
+    });
+  } catch (err) {
+    // The change wasn't stored: forget the delivery so Paddle's retry applies it instead of being a duplicate.
+    await forgetDelivery(db, "paddle", t.eventId).catch((e) =>
+      console.error(`paddle: could not release event ${t.eventId} for retry: ${String(e)}`),
+    );
+    throw err;
+  }
   await appendAudit(db, t.orgId, "billing.update", "system", {
     event: t.eventId,
     status: next.status,
@@ -1334,7 +1349,17 @@ app.get("/orgs/:org/slack/install", requireAuth(), async (c) => {
   if (!m || !canManage(m.role)) return apiError(c, 403, "forbidden", "Only owners and admins connect Slack.");
   if (!c.env.SLACK_CLIENT_ID || !c.env.SECRETS_KEY)
     return apiError(c, 500, "not_configured", "Slack isn't configured on this server.");
-  const state = await signState(c.env.SECRETS_KEY, `${m.org.id}:${principal(c).userId}`);
+  // The state is also bound to this browser (as the GitHub flow's is): otherwise an admin could send someone
+  // else the authorize link and connect that person's Slack workspace to their own org.
+  const nonce = newSecret(24);
+  const state = await signState(c.env.SECRETS_KEY, `${m.org.id}:${principal(c).userId}:${nonce}`);
+  setCookie(c, SLACK_STATE_COOKIE, nonce, {
+    httpOnly: true,
+    secure: secure(c),
+    sameSite: "Lax",
+    path: "/",
+    maxAge: 600,
+  });
   const url = new URL("https://slack.com/oauth/v2/authorize");
   url.searchParams.set("client_id", c.env.SLACK_CLIENT_ID);
   url.searchParams.set("scope", SLACK_SCOPES.join(","));
@@ -1342,6 +1367,8 @@ app.get("/orgs/:org/slack/install", requireAuth(), async (c) => {
   url.searchParams.set("state", state);
   return c.redirect(url.toString());
 });
+
+const SLACK_STATE_COOKIE = "lk_slack_state";
 
 const OAuthAccess = z.object({
   access_token: z.string(),
@@ -1357,14 +1384,16 @@ app.get(
       return apiError(c, 500, "not_configured", "Slack isn't configured.");
     const { code, state, error } = c.req.query();
     const payload = state ? await verifyState(e.SECRETS_KEY, state) : null;
-    if (error || !code || !payload)
+    const browserNonce = getCookie(c, SLACK_STATE_COOKIE);
+    deleteCookie(c, SLACK_STATE_COOKIE, { path: "/" });
+    const [orgId, userId, nonce] = (payload ?? "").split(":") as [string, string, string | undefined];
+    if (error || !code || !payload || !nonce || !browserNonce || !safeEqual(browserNonce, nonce))
       return apiError(
         c,
         400,
         "bad_state",
-        error ?? "The Slack link expired or was tampered with. Connect again.",
+        error ?? "The Slack link expired or was opened in another browser. Connect again.",
       );
-    const [orgId, userId] = payload.split(":") as [string, string];
     const db = d1(e.DB);
     const org = await db.first<{ slug: string }>("SELECT slug FROM orgs WHERE id = ?", orgId);
     const role = await roleIn(db, orgId, userId);
@@ -1575,7 +1604,7 @@ app.post(
   "/auth/sso/start",
   rateLimit(ssoLimit, (c) => `sso:${clientKey(c)}`),
   // The org's short name, or a work email whose domain the org verified.
-  zValidator(
+  valid(
     "form",
     z
       .object({ org: SLUG.optional(), email: z.string().trim().max(320).optional() })

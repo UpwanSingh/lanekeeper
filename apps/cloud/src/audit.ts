@@ -67,13 +67,26 @@ async function anchor(db: Db, orgId: string): Promise<{ seq: number; hash: strin
  * Appends one event to the org's chain. Two writers racing for the same sequence number collide on the primary key;
  * the loser re-reads the head and tries again, so the chain stays linear.
  */
-export async function appendAudit(
+export function appendAudit(
   db: Db,
   orgId: string,
   type: AuditType,
   actor: string,
   data: Record<string, unknown> = {},
 ): Promise<void> {
+  return appendAuditMany(db, orgId, [{ type, actor, data }]);
+}
+
+/**
+ * Appends several events in order with one head read and one transaction, retrying the whole batch when another
+ * writer took a sequence number first (so a room resolving ten clashes makes two D1 round-trips, not twenty).
+ */
+export async function appendAuditMany(
+  db: Db,
+  orgId: string,
+  events: { type: AuditType; actor: string; data?: Record<string, unknown> }[],
+): Promise<void> {
+  if (!events.length) return;
   for (let attempt = 0; attempt < 5; attempt++) {
     try {
       const head =
@@ -81,24 +94,26 @@ export async function appendAudit(
           "SELECT seq, hash FROM audit_events WHERE org_id = ? ORDER BY seq DESC LIMIT 1",
           orgId,
         )) ?? (await anchor(db, orgId));
-      const event = { seq: head.seq + 1, at: new Date().toISOString(), type, actor, data };
-      const hash = hashOf(head.hash, event);
-      await db.run(
-        "INSERT INTO audit_events (org_id, seq, at, type, actor, data_json, prev_hash, hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        orgId,
-        event.seq,
-        event.at,
-        type,
-        actor,
-        canonicalJson(data),
-        head.hash,
-        hash,
-      );
+      const at = new Date().toISOString();
+      let prev = head;
+      const statements = events.map((e) => {
+        const data = e.data ?? {};
+        const event = { seq: prev.seq + 1, at, type: e.type, actor: e.actor, data };
+        const hash = hashOf(prev.hash, event);
+        const params = [orgId, event.seq, at, e.type, e.actor, canonicalJson(data), prev.hash, hash];
+        prev = { seq: event.seq, hash };
+        return {
+          sql: "INSERT INTO audit_events (org_id, seq, at, type, actor, data_json, prev_hash, hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+          params,
+        };
+      });
+      await db.batch(statements);
       return;
     } catch (err) {
       const conflict = /UNIQUE|PRIMARY KEY|constraint/i.test(String(err));
       if (!conflict || attempt === 4) {
-        console.error(`audit: could not record ${type} for org ${orgId}: ${String(err)}`);
+        const types = [...new Set(events.map((e) => e.type))].join(", ");
+        console.error(`audit: could not record ${types} for org ${orgId}: ${String(err)}`);
         return;
       }
     }
