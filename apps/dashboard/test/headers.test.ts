@@ -19,7 +19,7 @@ describe("dashboard headers", () => {
   it("lets the page reach only its API (HTTP and WebSocket) and the report hosts that are switched on", () => {
     const off = csp(headersFile([], { apiUrl: "https://api.lanekeeper.dev/" }));
     expect(off).toContain("connect-src 'self' https://api.lanekeeper.dev wss://api.lanekeeper.dev;");
-    expect(off).toContain("form-action 'self' https://api.lanekeeper.dev");
+    expect(off).toContain("form-action 'self' https://api.lanekeeper.dev https:");
     expect(off).toContain("upgrade-insecure-requests");
     const on = csp(
       headersFile([], {
@@ -40,5 +40,7 @@ describe("dashboard headers", () => {
     expect(csp(file)).toContain("frame-ancestors 'none'");
     expect(file).toContain("X-Frame-Options: DENY");
     expect(file).toContain("X-Robots-Tag: noindex, nofollow");
+    // The SSO form post must carry the dashboard's Origin (no-referrer would make it "null").
+    expect(file).toContain("Referrer-Policy: strict-origin-when-cross-origin");
   });
 });

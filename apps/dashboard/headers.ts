@@ -45,7 +45,9 @@ export function headersFile(scriptHashes: string[], o: HeaderOptions): string {
     "img-src 'self' data:",
     "font-src 'self'",
     ["connect-src 'self'", api, ws, ...reports].join(" "),
-    `form-action 'self' ${api}`,
+    // The SSO form posts to the API, which redirects to the org's identity provider; browsers check redirects
+    // after a form post against form-action too, and each org picks its own IdP, so any HTTPS target is allowed.
+    `form-action 'self' ${api} https:`,
     "manifest-src 'self'",
     "base-uri 'none'",
     "frame-ancestors 'none'",
@@ -58,7 +60,8 @@ export function headersFile(scriptHashes: string[], o: HeaderOptions): string {
     "  Strict-Transport-Security: max-age=31536000; includeSubDomains",
     "  X-Content-Type-Options: nosniff",
     "  X-Frame-Options: DENY",
-    "  Referrer-Policy: no-referrer",
+    // Not no-referrer: under it a form post sends `Origin: null`, and the API's SSO start requires the dashboard's.
+    "  Referrer-Policy: strict-origin-when-cross-origin",
     "  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()",
     "  Cross-Origin-Opener-Policy: same-origin",
     "  X-Robots-Tag: noindex, nofollow",
