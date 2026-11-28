@@ -33,3 +33,6 @@ minimumReleaseAgeExclude:
   - miniflare@5.20261123.1-beta
   - wrangler@4.168.0
   - "@types/react@19.3.2"
+overrides:
+  # GHSA-px8p-9vwx-vf98: satori's opentype.js pins fflate 0.7.3 (website OG images, build time only).
+  fflate@<0.7.5: 0.7.5

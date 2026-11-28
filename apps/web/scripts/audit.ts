@@ -78,6 +78,12 @@ function metadataProblems(): string[] {
     if (!/frame-ancestors 'none'/.test(csp) || /'unsafe-inline'/.test(csp.split("style-src")[0] ?? ""))
       problems.push("_headers: the CSP must forbid framing and inline scripts");
   }
+  // RFC 9116: a contact, and an Expires in the future (a stale file tells researchers nobody is listening).
+  const securityTxt = join(dist, ".well-known", "security.txt");
+  const sec = existsSync(securityTxt) ? readFileSync(securityTxt, "utf8") : "";
+  const expires = Date.parse(/^Expires: (.*)$/m.exec(sec)?.[1] ?? "");
+  if (!/^Contact: mailto:/m.test(sec) || !(expires > Date.now()))
+    problems.push("/.well-known/security.txt needs a Contact and an Expires in the future");
   return problems;
 }
 

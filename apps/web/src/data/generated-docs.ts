@@ -1,7 +1,7 @@
 // Docs pages built from code and data rather than Markdown (no astro:content import: scripts use this too).
 export const GENERATED_DOCS: Record<string, { title: string; description: string }> = {
   rules: {
-    title: "Rules",
+    title: "Clash rules",
     description: "The ten clash rules: what each one catches, how severe it is, and an example.",
   },
   cli: {

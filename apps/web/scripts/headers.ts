@@ -59,7 +59,7 @@ export function headersFile(scriptHashes: string[]): string {
     "  X-Content-Type-Options: nosniff",
     "  X-Frame-Options: DENY",
     "  Referrer-Policy: strict-origin-when-cross-origin",
-    "  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+    "  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()",
     "  Cross-Origin-Opener-Policy: same-origin",
     "/_astro/*",
     "  Cache-Control: public, max-age=31536000, immutable",
