@@ -27,6 +27,11 @@ showed that one member of an org (any GitHub account can start a trial org) coul
   one member's four hellos with lanes dated 2099 filled the room for good (a removed member's lanes were never
   dropped); a change set over the per-lane cap was refused, leaving the lane's stale one in the room; the self-host
   closed sockets during ordinary reconnect bursts; a user's old machines with lanes blocked new ones for 14 days.
+- A second review found: a machine the room forgot to make room for its user's newer one kept its socket, and the
+  room still applied what it sent, so a member's 14 sockets put 200 lanes in the room past their 50 (the caps
+  count only registered machines, and the removal of a member found none of those lanes); the self-host and the
+  Durable Object applied messages from a socket closed while they waited; lanes stored dated in the future before
+  the clamp were never clamped.
 
 Platform facts relied on (developers.cloudflare.com/durable-objects/platform/limits/, retrieved 2026-11-28):
 received WebSocket messages up to 32 MiB (the page lists no limit for sent ones); 30 s default CPU per request for
@@ -62,14 +67,20 @@ most a quarter of the room: 50 lanes, 25 claims, 2,500,000 bytes, so one member 
 Over a cap the message is refused with `bad_message` and a sentence naming the cap. A new
 machine past the user's 10 replaces that user's least recently seen machine without lanes, or else their least
 recently seen machine with lanes unseen for an hour (an old devcontainer; its lanes and claims leave with it);
-never another user's machine with lanes. A change set over the per-lane cap is not refused: the room stores and
+never another user's machine with lanes, and never a machine with an open socket (the host passes the connected
+machines in), so connected machines can't evict each other by reconnecting: an 11th connected machine is refused
+with `rate_limited`. A machine the room doesn't know (forgotten, removed, or never said hello) may send only
+`hello`, `ping`, `watch` and `clash_ack` (checked against the user, as the dashboard sends it); anything else is
+refused with `forbidden` ("this machine was forgotten; reconnect"), and the room core closes the socket of every
+machine the room forgets (4003), so the client reconnects and says hello again. A change set over the per-lane cap is not refused: the room stores and
 broadcasts `shrinkChangeSet`'s copy (every file with its hunks, collapsed to 100, 10, then 1 per file if needed,
 then the files that fit; then special changes and uses as far as they fit; symbol changes all or none, since a
 partial list could read as a removal) and replies with a `warning` (`change_set_trimmed`, naming what was left
 out) before the ack. Refusing kept the lane's previous change set, so teammates silently missed the new edits'
 clashes. Clashes: at most 20 per rule per lane pair, 20 uses or files listed in one, 500 per room (most severe
 kept). A lane's `lastActivityAt` is the client's only if it is not later than the room's receive time (otherwise
-the receive time), so a client can't postpone ageing or forgetting by dating lanes in the future. Lanes quiet for
+the receive time), so a client can't postpone ageing or forgetting by dating lanes in the future; a lane stored
+in the future before this clamp makes the next alarm due at once, and the alarm clamps it. Lanes quiet for
 14 days leave the room; machines without lanes unseen for 14 days are forgotten (also in storage). A change recomputes only what it can affect:
 pairs with the changed lanes, new or removed claims, and every claim of a lane that left, was relabeled or changed
 key. A property test checks after every step of random sessions that a full recompute would change nothing.
@@ -88,6 +99,10 @@ key. A property test checks after every step of random sessions that a full reco
   row (1011), since a reconnect goes through the API's full check. The same query reads membership as the outer
   row: a user no longer in the org has every machine dropped from the room (lanes and claims with them, stored and
   broadcast) and their other sockets closed; a revoked token or ended session drops only that socket's machine.
+- A message whose socket was closed while it awaited the access checks (another message's check removed its user,
+  say) is dropped before the room applies it, so it can't put back what the removal took out. Both hosts tell by
+  the socket's ready state (`isOpen`), not by whether it is still listed: `ws` and the Durable Object list a socket
+  the room closed until the closing handshake ends.
 - Sends: a send that throws, or a message over 30 MB, closes that socket (1011) so it reconnects and resyncs; the
   others still get the message.
 - Clash history and audit: clash changes go to a `clash_log` table in the room's own storage in the same
@@ -101,7 +116,10 @@ is closed with 1008. Past 256 waiting messages (above the room's burst of 200) e
 with `rate_limited` and its id, unapplied, as the Workers room answers a client past its rate limit, and the socket
 stays open. While any message waits the socket is paused, which stops `ws` reading from TCP but not delivering
 frames it has already read, so it bounds nothing by itself (a reconnect burst of 33 small messages used to close
-the socket under the old 32-message bound). Messages left for a socket that closed are skipped. A file-backed room with
+the socket under the old 32-message bound). Messages a socket queued are skipped once it is closing or closed
+(its ready state is no longer OPEN), including when the room closed it: `ws` emits "close", and the room stops
+listing the socket, only after the closing handshake, so checking the list let queued messages through. A
+file-backed room with
 no sockets and no work for 10 minutes is closed with its SQLite handle and reopened from its file on the next
 request, which first runs the alarm to catch up.
 

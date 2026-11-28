@@ -236,6 +236,48 @@ describe("repository room over WebSockets", () => {
     m.ws.close();
   });
 
+  it("never replaces a member's connected machine with their next one", async () => {
+    const fresh = (
+      (await (
+        await api(cloud, token, "POST", "/v1/orgs/acme/repos", {
+          repoKey: "ef".repeat(16),
+          displayName: "acme/connected",
+        })
+      ).json()) as { repo: { id: string } }
+    ).repo.id;
+    const hello = (machineId: string) => ({
+      id: `h-${machineId}`,
+      type: "hello",
+      protocolVersion: 1,
+      machineId,
+      clientVersion: "0.1.0",
+      lanes: [],
+    });
+    // The room's MAX_MACHINES_PER_USER, each machine on its own open socket.
+    const sockets = [];
+    for (let i = 0; i < 10; i++) {
+      const s = await connect(`/v1/repos/${fresh}/room`);
+      s.send(hello(`conn-${i}`));
+      await s.next((x) => x.type === "room_state");
+      sockets.push(s);
+    }
+    const extra = await connect(`/v1/repos/${fresh}/room`);
+    extra.send(hello("conn-new"));
+    expect(await extra.next((x) => x.type === "error" && x.id === "h-conn-new")).toMatchObject({
+      code: "rate_limited",
+      message: expect.stringMatching(/connected/),
+    });
+    // The first machine is still in the room: its lane is taken.
+    sockets[0]!.send({
+      id: "u-0",
+      type: "lane_update",
+      lane: lane("conn-0-L", "conn-0", "conn"),
+      changeSet: changeSet("conn-0-L", {}),
+    });
+    expect(await sockets[0]!.next((x) => x.type === "ack" && x.id === "u-0")).toBeTruthy();
+    for (const s of [...sockets, extra]) s.ws.close();
+  });
+
   it("answers a socket that floods the room with rate_limited instead of applying every message", async () => {
     const m = await connect();
     for (let i = 0; i < 260; i++) m.send({ type: "ping", id: `p${i}` });

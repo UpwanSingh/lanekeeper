@@ -9,6 +9,7 @@ function roomSocket(ws: WebSocket): RoomSocket {
   return {
     send: (text) => ws.send(text),
     close: (code, reason) => ws.close(code, reason),
+    isOpen: () => ws.readyState === WebSocket.OPEN,
     attachment: () => ws.deserializeAttachment() as Attachment,
     attach: (att) => ws.serializeAttachment(att),
   };

@@ -41,12 +41,17 @@ class FakeWs extends EventEmitter {
   sent: string[] = [];
   closed: number | null = null;
   paused = 0;
+  /** `ws`'s ready states: OPEN, then CLOSED once closed. */
+  readyState = 1;
   send(text: string) {
     this.sent.push(text);
   }
+  /** Like `ws` itself: closing, and "close" only once the closing handshake ends (here: never). */
+  lingers = false;
   close(code: number) {
     this.closed = code;
-    this.emit("close");
+    this.readyState = this.lingers ? 2 : 3;
+    if (!this.lingers) this.emit("close");
   }
   pause() {
     this.paused++;
@@ -109,6 +114,21 @@ describe("self-hosted room host", () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(ws.closed).toBeNull();
     expect(ws.sent.filter((t) => t.includes('"pong"'))).toHaveLength(5);
+    room.close();
+  });
+
+  it("skips what a socket queued once the room closed it, though it is still listed until the handshake ends", async () => {
+    const room = new NodeRoom(openDb(":memory:"), await env());
+    const ws = new FakeWs();
+    ws.lingers = true;
+    room.join(ws as unknown as WebSocket, att());
+    for (let i = 0; i < 5; i++)
+      ws.emit("message", Buffer.from(JSON.stringify({ id: `p${i}`, type: "ping" })), false);
+    // The room closes the socket (its member removed, say) before it gets to the queued messages.
+    ws.close(4001);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(room.sockets.has(ws as unknown as WebSocket)).toBe(true);
+    expect(ws.sent).toEqual([]);
     room.close();
   });
 

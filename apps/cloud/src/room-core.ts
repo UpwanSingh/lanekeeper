@@ -51,6 +51,8 @@ export interface RoomSql {
 export interface RoomSocket {
   send(text: string): void;
   close(code: number, reason: string): void;
+  /** False once either side began closing it (a socket the room closed may still be listed and have messages). */
+  isOpen(): boolean;
   attachment(): Attachment;
   attach(att: Attachment): void;
 }
@@ -507,6 +509,9 @@ export class RoomCore {
       });
     if (!(await this.recheck(ws, att))) return;
     await this.recheckWatchers(ws);
+    // Closed while this message awaited the checks (its user removed, its machine forgotten): nobody is left to
+    // answer, and applying it could put back what the removal just took out. Nothing awaits from here to apply.
+    if (!ws.isOpen()) return;
     if (typeof message !== "string" || bytes > MAX_SYNC_MESSAGE_BYTES)
       return send({
         type: "error",
@@ -560,7 +565,12 @@ export class RoomCore {
     const now = new Date().toISOString();
     const machineId = msg.type === "hello" ? msg.machineId : (att.machineId ?? "");
     const known = this.clashIds();
-    const out = this.room.apply(msg, { machineId, userId: att.userId, now, config: RULES });
+    const connected = new Set<string>();
+    for (const other of this.host.sockets()) {
+      const id = other.isOpen() ? other.attachment().machineId : null;
+      if (id) connected.add(id);
+    }
+    const out = this.room.apply(msg, { machineId, userId: att.userId, now, config: RULES, connected });
     try {
       this.persist(out, known, { machineId, messageId: msg.id });
     } catch (err) {
@@ -704,9 +714,28 @@ export class RoomCore {
     return pending();
   }
 
+  /**
+   * Closes the sockets of machines the room forgot: the room refuses what they send until they say hello again,
+   * so the client reconnects (and re-registers, if it still has room).
+   */
+  private closeForgotten(machineIds: readonly string[]): void {
+    if (!machineIds.length) return;
+    const gone = new Set(machineIds);
+    for (const ws of this.host.sockets()) {
+      const id = ws.attachment().machineId;
+      if (!id || !gone.has(id) || !ws.isOpen()) continue;
+      try {
+        ws.close(4003, "this machine was forgotten; reconnect");
+      } catch (err) {
+        console.warn(`room: dropping a closed socket: ${String(err)}`);
+      }
+    }
+  }
+
   /** Replies, broadcasts, records history, and (after changes or on alarms) schedules the next alarm. */
   private async deliver(out: RoomOutput, sender: RoomSocket | null, reschedule = false): Promise<void> {
     if (sender) for (const m of out.reply) this.deliverTo(sender, JSON.stringify(m));
+    this.closeForgotten(out.forgottenMachines ?? []);
     for (const m of out.broadcast) {
       const text = JSON.stringify(m);
       for (const ws of this.host.sockets()) this.deliverTo(ws, text);
@@ -717,7 +746,7 @@ export class RoomCore {
         `room: ${out.newHighClashes.length - alerts.length} high clashes opened without a Slack alert`,
       );
     const more = await this.flushClashLog();
-    const next = this.room.nextAlarm();
+    const next = this.room.nextAlarm(new Date().toISOString());
     const times = [next ? Date.parse(next) : null, more ? this.flushedAt + CLASH_LOG_FLUSH_MS : null].filter(
       (t): t is number => t !== null,
     );

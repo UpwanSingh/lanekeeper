@@ -11,7 +11,7 @@ import type { AppEnv, RoomNamespace } from "@lanekeeper/cloud/auth";
 import { type Attachment, RoomCore, type RoomSocket, type RoomSummary } from "@lanekeeper/cloud/room-core";
 import { MAX_SYNC_MESSAGE_BYTES } from "@lanekeeper/protocol";
 import { type Db, openDb } from "@lanekeeper/store/sqlite";
-import { type WebSocket, WebSocketServer } from "ws";
+import { WebSocket, WebSocketServer } from "ws";
 
 /** Repository ids are base62 (newId); anything else never names a file. */
 const REPO_ID = /^[A-Za-z0-9]{1,64}$/;
@@ -61,6 +61,7 @@ export class NodeRoom {
     return {
       send: (text) => ws.send(text),
       close: (code, reason) => ws.close(code, reason),
+      isOpen: () => ws.readyState === WebSocket.OPEN,
       attachment: () => this.sockets.get(ws) as Attachment,
       attach: (att) => void this.sockets.set(ws, att),
     };
@@ -87,8 +88,11 @@ export class NodeRoom {
       ws.pause();
       this.run(async () => {
         try {
-          // A socket closed while its messages waited has nobody left to answer.
-          if (this.sockets.has(ws)) await this.core.message(this.socket(ws), message as string | ArrayBuffer);
+          // A socket closed while its messages waited has nobody left to answer, and what it sent must not undo
+          // what the room did when it closed it (a removed member's lanes). `ws` emits "close" only once the
+          // closing handshake ends, so the socket's own state says, not whether it is still listed.
+          if (ws.readyState === WebSocket.OPEN)
+            await this.core.message(this.socket(ws), message as string | ArrayBuffer);
         } finally {
           const left = this.queued.get(ws);
           if (left) {

@@ -34,15 +34,21 @@ interface Harness {
   send(ws: FakeSocket, msg: object): Promise<void>;
   rows(sql: string): Promise<number>;
   breakDb(broken: boolean): void;
+  /** Runs `fn` as the next D1 statement is prepared (something else happening while a message awaits). */
+  duringNextQuery(fn: () => void): void;
 }
 
 async function harness(): Promise<Harness> {
   const { db: real } = await openServerDb(":memory:");
   let queries = 0;
   let broken = false;
+  let hook: (() => void) | null = null;
   const db: Database = {
     prepare(sql) {
       queries++;
+      const run = hook;
+      hook = null;
+      run?.();
       if (broken) throw new Error("D1 is unreachable");
       return real.prepare(sql);
     },
@@ -133,6 +139,7 @@ async function harness(): Promise<Harness> {
       const ws: FakeSocket = {
         inbox: [],
         closed: null,
+        isOpen: () => ws.closed === null,
         send(text) {
           if (ws.failSends) throw new Error("socket write failed");
           ws.inbox.push(JSON.parse(text) as ServerMessage);
@@ -154,6 +161,9 @@ async function harness(): Promise<Harness> {
     rows: async (sql) => Number(((await real.prepare(sql).bind().first()) as { n: number } | null)?.n ?? 0),
     breakDb: (b) => {
       broken = b;
+    },
+    duringNextQuery: (fn) => {
+      hook = fn;
     },
   };
 }
@@ -309,6 +319,70 @@ describe("access re-checks", () => {
     await h.send(sender, { id: id(), type: "ping" });
     // One query per re-checked socket (20), the sender's, and the org's plan (cached for the window).
     expect(h.queries() - before).toBeLessThanOrEqual(25);
+  });
+});
+
+describe("forgotten machines", () => {
+  // The room's FORGET_AFTER_MS and MAX_MACHINES_PER_USER (@lanekeeper/room).
+  const FORGET_AFTER_MS = 14 * 24 * 60 * 60_000;
+  const MAX_MACHINES_PER_USER = 10;
+  const laneUpdate = (laneId: string, machineId: string) => ({
+    id: id(),
+    type: "lane_update",
+    lane: lane(laneId, machineId),
+    changeSet: changeSet(laneId, ["x.ts"]),
+  });
+
+  it("closes the socket of a machine the room forgot", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const quiet = h.connect("bea", "t-bea");
+    const busy = h.connect("ana", "t-ana");
+    await h.send(quiet, hello("mac-bea"));
+    await h.send(busy, hello("mac-ana", [lane("A", "mac-ana")]));
+    // Two weeks of pings only: the room forgets the machine without lanes, and its socket goes with it.
+    vi.setSystemTime(Date.now() + FORGET_AFTER_MS + 60_000);
+    await h.send(busy, laneUpdate("A", "mac-ana"));
+    await h.core.alarm();
+    expect(quiet.closed).toMatchObject({ code: 4003, reason: expect.stringMatching(/forgotten/) });
+    expect(busy.closed).toBeNull();
+  });
+
+  it("never replaces a member's connected machine with their next one", async () => {
+    const machines = Array.from({ length: MAX_MACHINES_PER_USER }, (_, i) => {
+      const ws = h.connect("bea", "t-bea");
+      return { ws, machineId: `bea-${i}` };
+    });
+    for (const m of machines) await h.send(m.ws, hello(m.machineId));
+    const extra = h.connect("bea", "t-bea");
+    await h.send(extra, hello("bea-new"));
+    expect(errors(extra)).toEqual([
+      expect.objectContaining({ code: "rate_limited", message: expect.stringMatching(/connected/) }),
+    ]);
+    for (const [i, m] of machines.entries()) {
+      expect(m.ws.closed).toBeNull();
+      if (i === 3) continue;
+      await h.send(m.ws, laneUpdate(`${m.machineId}-L`, m.machineId));
+      expect(errors(m.ws)).toEqual([]);
+    }
+    // Once one without lanes disconnects, the new machine takes its place.
+    machines[3]!.ws.close(1000, "bye");
+    extra.inbox.length = 0;
+    await h.send(extra, hello("bea-new"));
+    expect(errors(extra)).toEqual([]);
+  });
+
+  it("drops a message whose socket was closed while it waited for the access check", async () => {
+    const owner = h.connect("ana", "t-ana");
+    const laptop = h.connect("bea", "t-bea");
+    await h.send(owner, hello("mac-ana"));
+    await h.send(laptop, hello("bea-1"));
+    // Another message's check closes this socket (a removed member's purge) while this one awaits its own.
+    h.duringNextQuery(() => laptop.close(4001, "access revoked"));
+    const sent = laptop.inbox.length;
+    await h.send(laptop, laneUpdate("B1", "bea-1"));
+    expect(h.core.summary().lanes).toBe(0);
+    expect(laptop.inbox.length).toBe(sent);
+    expect(owner.inbox.some((m) => m.type === "delta")).toBe(false);
   });
 });
 
