@@ -335,6 +335,72 @@ describe("machines", () => {
     expect(room.snapshot().machines?.["bea-1"]).toBe("bea");
   });
 
+  it("refuses messages from a machine it forgot, so its lanes can't escape the member's caps", () => {
+    const room = new Room();
+    // The 11th to 14th hellos each forget the user's oldest machine; those sockets keep sending.
+    for (let k = 0; k < MAX_MACHINES_PER_USER + 4; k++)
+      apply(room, `m${k}`, hello(`m${k}`), at(k), "mallory");
+    for (const m of ["m0", "m1", "m2", "m3"]) {
+      const out = apply(room, m, update(lane(`${m}-L`, m)), at(20), "mallory");
+      expect(error(out)).toMatchObject({ code: "forbidden", message: expect.stringMatching(/forgotten/) });
+      expect(apply(room, m, claim(`${m}-L`, "src/**"), at(20), "mallory").reply[0]).toMatchObject({
+        code: "forbidden",
+      });
+    }
+    expect(room.state().lanes).toEqual([]);
+    // A registered machine is unaffected, and once the member is removed nothing of theirs is left.
+    expect(error(apply(room, "m13", update(lane("m13-L", "m13")), at(20), "mallory"))).toBeUndefined();
+    room.removeMachines(room.machinesOf("mallory"), at(21), config);
+    expect(room.state().lanes).toEqual([]);
+    // Pings and watches still get answers (the host closes such a socket, and it reconnects).
+    expect(apply(room, "m0", { id: id(), type: "ping" }, at(22), "mallory").reply[0]?.type).toBe("pong");
+  });
+
+  it("never forgets a connected machine to make room for its user's next one", () => {
+    const room = new Room();
+    const connected = new Set<string>();
+    const join = (m: string, now: string) => {
+      const out = room.apply(hello(m), { machineId: m, userId: "ana", now, config, connected });
+      if (!error(out)) connected.add(m);
+      return out;
+    };
+    for (let i = 0; i < MAX_MACHINES_PER_USER; i++) join(`m${i}`, at(i));
+    const refused = join("m-new", at(30));
+    expect(error(refused)).toMatchObject({
+      code: "rate_limited",
+      message: expect.stringMatching(/connected/),
+    });
+    expect(room.machinesOf("ana")).toHaveLength(MAX_MACHINES_PER_USER);
+    // Once one disconnects, it is the one replaced, however recently it was seen.
+    connected.delete("m7");
+    const out = join("m-new", at(31));
+    expect(error(out)).toBeUndefined();
+    expect(out.forgottenMachines).toEqual(["m7"]);
+  });
+
+  it("brings a stored lane active in the future back to the clock on the next alarm", () => {
+    const future = "2099-01-01T00:00:00.000Z";
+    const room = new Room({
+      version: 1,
+      lanes: [lane("A", "mac-a", { lastActivityAt: future })],
+      changeSets: [changeSet("A")],
+      claims: [],
+      clashes: [],
+      seen: {},
+      machines: { "mac-a": "ana" },
+    });
+    // Due at once, not after the lane's future activity.
+    expect(room.nextAlarm(T0)).toBe(T0);
+    const out = room.tick(T0, config);
+    expect(out.broadcast[0]).toMatchObject({
+      type: "delta",
+      delta: { lanes: [{ id: "A", lastActivityAt: T0, status: "active" }] },
+    });
+    expect(room.nextAlarm(T0)).toBe(at(15));
+    room.tick(new Date(Date.parse(T0) + FORGET_AFTER_MS).toISOString(), config);
+    expect(room.state().lanes).toEqual([]);
+  });
+
   it("refuses a user's new machine when all of theirs hold lanes", () => {
     const room = new Room();
     for (let i = 0; i < MAX_MACHINES_PER_USER; i++)

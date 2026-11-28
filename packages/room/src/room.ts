@@ -65,6 +65,11 @@ export interface RoomContext {
   userId: string;
   now: string;
   config: RulesConfig;
+  /**
+   * Machines with an open socket in the room, as the host knows them: never forgotten to make room for another
+   * machine, so connected machines can't evict each other by reconnecting.
+   */
+  connected?: ReadonlySet<string>;
 }
 
 export interface RoomOutput {
@@ -210,11 +215,15 @@ export class Room {
     };
   }
 
-  /** When the host should call tick() next: the earliest claim expiry or lane status change. */
-  nextAlarm(): string | null {
+  /**
+   * When the host should call tick() next: the earliest claim expiry or lane status change, or `now` when a lane
+   * is active later than `now` (stored before the room clamped activity times; tick() clamps it).
+   */
+  nextAlarm(now?: string): string | null {
     const times: number[] = [...this.claims.values()].map((c) => Date.parse(c.expiresAt));
     for (const l of this.lanes.values()) {
       const t = Date.parse(l.lastActivityAt);
+      if (now !== undefined && t > Date.parse(now)) return now;
       if (l.status === "active") times.push(t + IDLE_AFTER_MS);
       else if (l.status === "idle") times.push(t + STALE_AFTER_MS);
       else times.push(t + FORGET_AFTER_MS);
@@ -238,6 +247,11 @@ export class Room {
     if (owner && owner !== ctx.userId)
       return refuse(msg.id, "forbidden", `machine ${machineId} belongs to another user`);
     if (msg.type === "hello") return this.hello(msg, { ...ctx, machineId });
+    // A machine the room forgot (replaced by its user's newer one, or removed) speaks for nothing until it says
+    // hello again: its lanes would escape the per-member caps and the removal. Acknowledging a clash is allowed
+    // (the dashboard does it without a machine; it is checked against the user).
+    if (!owner && msg.type !== "clash_ack")
+      return refuse(msg.id, "forbidden", "this machine was forgotten; reconnect");
     if (owner) this.machineSeen.set(machineId, ctx.now);
     const seen = this.seen.get(ctx.machineId) ?? [];
     if (seen.includes(msg.id))
@@ -274,6 +288,13 @@ export class Room {
     const forgottenMachines = this.forgetMachines(t);
     const aged: SyncedLane[] = [];
     for (const l of this.lanes.values()) {
+      // A lane stored active in the future (before the room clamped activity times) is active now.
+      if (Date.parse(l.lastActivityAt) > t) {
+        const next = received(l, now);
+        this.lanes.set(l.id, next);
+        aged.push(next);
+        continue;
+      }
       const quiet = t - Date.parse(l.lastActivityAt);
       const status = quiet >= STALE_AFTER_MS ? "stale" : quiet >= IDLE_AFTER_MS ? "idle" : l.status;
       if (status !== l.status && l.status !== "merged") {
@@ -339,9 +360,14 @@ export class Room {
    * The machine to forget so a new machine of `userId` fits: past MAX_MACHINES_PER_USER (or MAX_MACHINES in the
    * room), the least recently seen machine without lanes, the user's own first; a user at their cap may also
    * replace their own machine with lanes unseen for EVICT_UNSEEN_MS (an old devcontainer), whose lanes then
-   * leave. Never another user's machine with lanes. Returns null when none can go, undefined when there is room.
+   * leave. Never another user's machine with lanes, and never a connected machine. Returns null when none can
+   * go, undefined when there is room.
    */
-  private victimFor(userId: string, now: string): string | null | undefined {
+  private victimFor(
+    userId: string,
+    now: string,
+    connected: ReadonlySet<string> = new Set(),
+  ): string | null | undefined {
     const mine = this.machinesOf(userId);
     const atCap = mine.length >= MAX_MACHINES_PER_USER;
     if (!atCap && this.machines.size < MAX_MACHINES) return undefined;
@@ -350,11 +376,13 @@ export class Room {
     const unseen = (m: string) => Date.parse(this.machineSeen.get(m) ?? now) < recent;
     const bySeen = (a: string, b: string) =>
       (this.machineSeen.get(a) ?? "").localeCompare(this.machineSeen.get(b) ?? "");
+    const offline = (m: string) => !connected.has(m);
     const candidates = (atCap ? mine : [...this.machines.keys()])
-      .filter((m) => !withLanes.has(m))
+      .filter((m) => offline(m) && !withLanes.has(m))
       .filter((m) => mine.includes(m) || unseen(m))
       .sort(bySeen);
-    if (!candidates.length && atCap) candidates.push(...mine.filter(unseen).sort(bySeen));
+    if (!candidates.length && atCap)
+      candidates.push(...mine.filter((m) => offline(m) && unseen(m)).sort(bySeen));
     return candidates[0] ?? null;
   }
 
@@ -387,14 +415,16 @@ export class Room {
     // Checked before the machine is registered, so a refused hello leaves nothing behind.
     if (msg.lanes.length > MAX_LANES_PER_MACHINE)
       return refuse(msg.id, "bad_message", `at most ${MAX_LANES_PER_MACHINE} lanes per machine`);
-    const victim = this.machines.has(ctx.machineId) ? undefined : this.victimFor(ctx.userId, ctx.now);
+    const victim = this.machines.has(ctx.machineId)
+      ? undefined
+      : this.victimFor(ctx.userId, ctx.now, ctx.connected);
     if (victim === null)
       return refuse(
         msg.id,
         "rate_limited",
         this.machines.size >= MAX_MACHINES
           ? `this room already has ${MAX_MACHINES} machines`
-          : `you already have ${MAX_MACHINES_PER_USER} machines with lanes in this room; remove lanes from one first`,
+          : `you already have ${MAX_MACHINES_PER_USER} machines in this room, connected or with lanes; disconnect one or remove its lanes first`,
       );
     const reported = new Set(msg.lanes.map((l) => l.id));
     // Lanes this machine no longer has (worktrees removed while it was offline) leave the room, as do those of
