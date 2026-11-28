@@ -18,13 +18,28 @@ const REPO_ID = /^[A-Za-z0-9]{1,64}$/;
 /** setTimeout's longest delay; a later alarm re-arms when this fires. */
 const MAX_TIMER_MS = 2 ** 31 - 1;
 const EMPTY: RoomSummary = { lanes: 0, agents: 0, openHigh: 0, openWarn: 0 };
+/**
+ * Messages one socket may have waiting for the room, by count and by bytes. While any are waiting the socket is
+ * paused (TCP pushes back on the client); a socket past either bound is closed with 1008, so one client can't
+ * fill the server's memory while the room works through a slow message.
+ */
+export const MAX_QUEUED_MESSAGES = 32;
+export const MAX_QUEUED_BYTES = 8 * MAX_SYNC_MESSAGE_BYTES;
+/** A room with no sockets and nothing to do for this long is closed (its state stays in its SQLite file). */
+export const ROOM_IDLE_MS = 10 * 60_000;
 
-class NodeRoom {
+export class NodeRoom {
   readonly core: RoomCore;
   readonly sockets = new Map<WebSocket, Attachment>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   /** Messages are handled one at a time per room, as a Durable Object's input gate does. */
   private queue: Promise<void> = Promise.resolve();
+  /** Tasks queued and not yet finished. */
+  private pending = 0;
+  /** Messages and bytes each socket has queued. */
+  private readonly queued = new Map<WebSocket, { count: number; bytes: number }>();
+  /** When the room last had a socket or a task. */
+  lastActive = Date.now();
   private readonly db: Db;
 
   constructor(db: Db, env: AppEnv) {
@@ -51,18 +66,63 @@ class NodeRoom {
 
   join(ws: WebSocket, att: Attachment): void {
     this.sockets.set(ws, att);
+    this.lastActive = Date.now();
     ws.on("message", (data: Buffer, isBinary: boolean) => {
+      const q = this.queued.get(ws) ?? { count: 0, bytes: 0 };
+      if (q.count + 1 > MAX_QUEUED_MESSAGES || q.bytes + data.byteLength > MAX_QUEUED_BYTES) {
+        console.warn("room: closing a socket that sent faster than the room could take its messages");
+        ws.close(1008, "too many messages waiting; slow down");
+        return;
+      }
+      this.queued.set(ws, { count: q.count + 1, bytes: q.bytes + data.byteLength });
+      ws.pause();
       const message = isBinary
         ? data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength)
         : data.toString("utf8");
-      this.run(() => this.core.message(this.socket(ws), message as string | ArrayBuffer));
+      this.run(async () => {
+        try {
+          await this.core.message(this.socket(ws), message as string | ArrayBuffer);
+        } finally {
+          const left = this.queued.get(ws);
+          if (left) {
+            left.count--;
+            left.bytes -= data.byteLength;
+            if (left.count === 0) {
+              this.queued.delete(ws);
+              ws.resume();
+            }
+          }
+        }
+      });
     });
-    ws.on("close", () => this.sockets.delete(ws));
+    ws.on("close", () => {
+      this.sockets.delete(ws);
+      this.queued.delete(ws);
+      this.lastActive = Date.now();
+    });
     ws.on("error", (err) => console.warn(`room: socket error: ${err.message}`));
   }
 
   private run(task: () => Promise<void>): void {
-    this.queue = this.queue.then(task).catch((err) => console.error(`room: ${String(err)}`));
+    this.pending++;
+    this.lastActive = Date.now();
+    this.queue = this.queue
+      .then(task)
+      .catch((err) => console.error(`room: ${String(err)}`))
+      .finally(() => {
+        this.pending--;
+        this.lastActive = Date.now();
+      });
+  }
+
+  /** Catches up on what came due while the room was closed (claims expired, clash records to write). */
+  wake(): void {
+    this.run(() => this.core.alarm());
+  }
+
+  /** Whether the room has had no socket and no work for `idleMs`. */
+  idle(now: number, idleMs: number): boolean {
+    return this.sockets.size === 0 && this.pending === 0 && now - this.lastActive >= idleMs;
   }
 
   private arm(at: number | null): void {
@@ -90,10 +150,34 @@ export class NodeRooms {
   private readonly wss = new WebSocketServer({ noServer: true, maxPayload: 2 * MAX_SYNC_MESSAGE_BYTES });
   private readonly dir: string | null;
   private env: AppEnv | null = null;
+  private readonly sweeper: ReturnType<typeof setInterval>;
 
   constructor(dir: string | null) {
     this.dir = dir;
     if (dir) mkdirSync(dir, { recursive: true, mode: 0o700 });
+    this.sweeper = setInterval(() => this.sweep(), 60_000);
+    this.sweeper.unref();
+  }
+
+  /** Rooms open in memory (for tests and memory checks). */
+  open(): number {
+    return this.rooms.size;
+  }
+
+  /**
+   * Closes rooms idle for `idleMs`, with their SQLite handles; a later request opens them again from their files.
+   * In-memory rooms (no `dir`) stay, since closing would lose them. Returns how many closed.
+   */
+  sweep(now = Date.now(), idleMs = ROOM_IDLE_MS): number {
+    if (!this.dir) return 0;
+    let closed = 0;
+    for (const [repoId, room] of this.rooms)
+      if (room.idle(now, idleMs)) {
+        room.close();
+        this.rooms.delete(repoId);
+        closed++;
+      }
+    return closed;
   }
 
   /** The API environment rooms use for D1 re-checks, clash history and Slack (set once the server has it). */
@@ -112,6 +196,7 @@ export class NodeRooms {
     if (!room) {
       room = new NodeRoom(openDb(this.file(repoId) ?? ":memory:"), this.env);
       this.rooms.set(repoId, room);
+      room.wake();
     }
     return room;
   }
@@ -124,8 +209,13 @@ export class NodeRooms {
     return {
       getByName: (repoId) => ({
         fetch: async (req) => {
-          const att = onAccept ? this.room(repoId).core.accept(req.headers) : null;
-          if (!att) return new Response("expected an authenticated WebSocket upgrade", { status: 400 });
+          const core = onAccept ? this.room(repoId).core : null;
+          const att = core?.accept(req.headers) ?? null;
+          if (!core || !att)
+            return new Response("expected an authenticated WebSocket upgrade", { status: 400 });
+          const refusal = core.refusal(att);
+          if (refusal)
+            return Response.json({ error: { code: "rate_limited", message: refusal } }, { status: 429 });
           onAccept?.(repoId, att);
           return new Response(null, { status: 200 });
         },
@@ -171,6 +261,7 @@ export class NodeRooms {
   }
 
   close(): void {
+    clearInterval(this.sweeper);
     for (const room of this.rooms.values()) room.close();
     this.rooms.clear();
     this.wss.close();
