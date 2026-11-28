@@ -45,15 +45,16 @@ The sections below are filled in as each milestone lands (cloud, billing, SSO, r
 
 ### Website (apps/web)
 
-The site runs free on Cloudflare Pages, project `getlanekeeper` (`lanekeeper.pages.dev` belongs to an unrelated
-project), with the custom domain `lanekeeper.dev`, bought on Cloudflare Registrar (ADR 0022). Mail to security@,
-privacy@, legal@ and sales@lanekeeper.dev is forwarded by Cloudflare Email Routing; the site names those addresses.
+The site runs free on Cloudflare as a Worker with static assets only (`lanekeeper-site`, `apps/web/wrangler.jsonc`;
+ADR 0022), at the custom domain `lanekeeper.dev`, bought on Cloudflare Registrar. Mail to security@, privacy@,
+legal@ and sales@lanekeeper.dev is forwarded by Cloudflare Email Routing; the site names those addresses.
 
-- First deploy: `pnpm --filter @lanekeeper/cloud exec wrangler login`, then `pnpm deploy:web`. It builds and creates
-  the Pages project if needed, then stops until `lanekeeper.dev` is attached: Cloudflare dashboard → Workers &
-  Pages → `getlanekeeper` → Custom domains → add `lanekeeper.dev` (and `www.lanekeeper.dev`, redirected to the
-  apex with a Redirect Rule). Run `pnpm deploy:web` again; it deploys once the project serves the domain.
-  `getlanekeeper.pages.dev` keeps answering; every page's canonical URL names `lanekeeper.dev`.
+- Deploy: `pnpm --filter @lanekeeper/cloud exec wrangler login` once, then `pnpm deploy:web` (builds, checks the
+  config's custom domain is SITE_URL's host, deploys; Cloudflare creates the domain's DNS record and certificate).
+  `www.lanekeeper.dev` isn't served: add a proxied DNS record and a Redirect Rule to the apex if you want it.
+- Zone settings: keep Cloudflare Web Analytics' automatic injection OFF for lanekeeper.dev (the CSP blocks its
+  beacon and the privacy policy promises no third-party trackers), and Bot Fight Mode, "Block AI bots" and the
+  managed robots.txt OFF (ADR 0023).
 
 - Make the repository public: the site links to `github.com/UpwanSingh/lanekeeper` (header, footer, releases, the
   plugin marketplace path) and names its private vulnerability reporting as the second security contact. In the

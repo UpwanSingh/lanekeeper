@@ -71,3 +71,17 @@ privacy@, legal@ and sales@. `SITE_URL` now defaults to `https://lanekeeper.dev`
 security page and `security.txt` give security@lanekeeper.dev first and GitHub private vulnerability reporting
 second; privacy, legal and sales questions go to their mailboxes. The CLI still has no default team server: none is
 hosted yet, and `api.lanekeeper.dev` only becomes a default once the API runs there.
+
+## Amendment (2026-11-28, night): served as a Worker with static assets
+
+Creating a classic Pages project failed on this account (Cloudflare API error 8000000; wrangler now "delegates
+Pages to Workers"), and run from `apps/cloud` that delegation would have deployed the API's config. The site is
+deployed instead as a Worker with static assets only, `lanekeeper-site` (`apps/web/wrangler.jsonc`): no script
+runs, so asset requests aren't billable invocations; Cloudflare applies `dist/_headers` and `dist/_redirects` to
+the files it serves (checked against the Workers static-assets docs: up to 100 header rules, 2,000 characters a
+line); `html_handling: drop-trailing-slash` matches `trailingSlash: "never"`; `not_found_handling: 404-page`
+returns `404.html` with a 404. `lanekeeper.dev` is the Worker's custom domain (DNS record and certificate created
+by Cloudflare); `workers.dev` and preview URLs are off. `pnpm deploy:web` runs wrangler from `apps/web`, so it
+never reads the API's config, and refuses to deploy unless the config's custom domain is SITE_URL's host. First
+deployed 2026-11-28 (version e4dbee92); verified live: HTTP→HTTPS 301, security headers, 404 status, trailing-slash
+307, `/docs` 301, `security.txt`, `llms.txt`, Markdown mirrors with `X-Robots-Tag: noindex`, sitemap.

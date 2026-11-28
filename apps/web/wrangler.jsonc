@@ -1,0 +1,19 @@
+{
+  // The website as a Cloudflare Worker with static assets only (ADR 0022 amendment): no script runs, so requests
+  // aren't billable invocations, and Cloudflare applies dist/_headers and dist/_redirects to the files it serves.
+  // `pnpm deploy:web` builds and deploys it; the custom domain is created with its DNS record and certificate.
+  "$schema": "../cloud/node_modules/wrangler/config-schema.json",
+  "name": "lanekeeper-site",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "./dist",
+    // build.format "file" + trailingSlash "never": /docs/quick-start serves docs/quick-start.html, and
+    // /docs/quick-start/ redirects to it.
+    "html_handling": "drop-trailing-slash",
+    // Unknown paths get dist/404.html with a real 404 status.
+    "not_found_handling": "404-page"
+  },
+  "routes": [{ "pattern": "lanekeeper.dev", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false
+}
