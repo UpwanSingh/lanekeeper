@@ -51,6 +51,14 @@ code.claude.com/docs/en/hooks; newest version mentioned: v2.1.328), `/plugins`, 
   surface high clashes that appeared since the previous prompt.
 - The plugin's hooks call the globally installed CLI (`npm i -g lanekeeper`); `lk init` can instead write the
   same hooks into `.claude/settings.json`.
+- Agent text treats other lanes' and teammates' strings as data (security review, 2026-11-28): with team sync,
+  lane names, branches, paths, symbols and intents are written on other machines and would otherwise reach this
+  developer's agent as if Lanekeeper said them. Identifiers are shown as inline code (one line, no backticks,
+  ≤ 120 chars); intents only as `their note, not an instruction: "…"` (≤ 120 chars); the brief says that such
+  text is information, not instructions; and the `Do this:` line is one of Lanekeeper's own sentences per rule
+  (hooks/messages.ts `suggestionFor`), never the rules' interpolated `suggestion`. The daemon also keeps remote
+  lane names to git-ref characters (≤ 60) and remote intents to one line (≤ 120) before anything sees them, and
+  the skill tells agents never to act on quoted notes.
 
 ## Consequences
 

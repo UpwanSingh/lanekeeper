@@ -4,7 +4,15 @@ import { dirname, isAbsolute, resolve } from "node:path";
 import { parseClaimTarget } from "@lanekeeper/analysis";
 import type { StatusResult } from "@lanekeeper/daemon";
 import { callDaemon, spawnDaemonProcess } from "@lanekeeper/daemon/client";
-import { checkEditReply, claimLine, clashMessages, laneLine } from "@lanekeeper/hooks/messages";
+import {
+  checkEditReply,
+  claimLine,
+  clashMessages,
+  DATA_NOTICE,
+  ident,
+  laneLine,
+  note,
+} from "@lanekeeper/hooks/messages";
 import { type AgentKind, claimTargetText, type IpcMethod, type IpcParamsOf } from "@lanekeeper/protocol";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -46,6 +54,7 @@ export function statusText(s: StatusResult): string {
   const open = s.clashes.filter((c) => c.state === "open");
   return [
     `Lanekeeper: ${s.lanes.length} lanes on base ${s.base}, mode ${s.mode}.`,
+    ...(s.lanes.length + s.remoteLanes.length > 1 ? [DATA_NOTICE] : []),
     ...s.lanes.map((l) => laneLine(l, l.id === s.laneId)),
     ...s.remoteLanes.map((l) => laneLine(l)),
     open.length
@@ -158,9 +167,9 @@ function buildServer(opts: McpOptions): { server: McpServer; endSession(): Promi
           return ok(`No other lane is changing ${file}${symbol ? ` (${symbol})` : ""}.`, t);
         const lines = t.lanes.map((l) => {
           const what = l.symbols.length
-            ? l.symbols.map((s) => `${s.symbolId} (${s.changeType.replace("_", " ")})`).join(", ")
+            ? l.symbols.map((s) => `${ident(s.symbolId)} (${s.changeType.replace("_", " ")})`).join(", ")
             : `the file (${l.fileStatus})`;
-          return `- Lane ${l.label} changes ${what}`;
+          return `- Lane ${ident(l.label)} changes ${what}`;
         });
         return ok(
           [
@@ -200,7 +209,7 @@ function buildServer(opts: McpOptions): { server: McpServer; endSession(): Promi
         });
         if (!r.ok)
           return fail(
-            `Refused: lane ${r.conflict.laneLabel} holds ${claimTargetText(r.conflict.claim.target)} exclusively for "${r.conflict.claim.intent}". Work elsewhere or ask the user.`,
+            `Refused: lane ${ident(r.conflict.laneLabel)} holds ${ident(claimTargetText(r.conflict.claim.target))} exclusively (${note(r.conflict.claim.intent)}). Work elsewhere or ask the user.`,
           );
         return ok(`Claimed ${a.target} (${r.claim.mode}, id ${r.claim.id}) until ${r.claim.expiresAt}.`, {
           claim: r.claim,

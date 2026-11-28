@@ -360,17 +360,20 @@ export class SyncClient {
       (l) => (l.keyFingerprint ?? null) !== key && l.status !== "stale" && l.status !== "merged",
     ).length;
     const twin = (l: SyncedLane) => lanes.some((o) => o.id !== l.id && o.label === l.label);
+    // Names and intents written on other machines reach this machine's agents: names keep to git-ref
+    // characters (so they read as names), intents to one short line (agent text quotes them as notes).
     const remote: RemoteLane[] = lanes.map((l) => {
       const cs = this.room.changeSets.find((c) => c.laneId === l.id);
+      const login = l.owner.login ? remoteName(l.owner.login) : null;
       return {
         id: l.id,
-        label: `${l.label} (${l.owner.login || l.machineId.slice(0, 8)}${twin(l) ? `, ${l.machineId.slice(0, 6)}` : ""})`,
+        label: `${remoteName(l.label)} (${login || l.machineId.slice(0, 8)}${twin(l) ? `, ${l.machineId.slice(0, 6)}` : ""})`,
         machineId: l.machineId,
-        owner: l.owner.login ?? null,
-        branch: l.branch,
-        baseRef: l.baseRef,
+        owner: login,
+        branch: l.branch === null ? null : remoteName(l.branch),
+        baseRef: remoteName(l.baseRef),
         status: l.status,
-        agents: l.agents,
+        agents: l.agents.map(({ intent, ...a }) => (intent ? { ...a, intent: intentLine(intent) } : a)),
         changedSymbols: cs?.symbolChanges.length ?? 0,
         changedFiles: cs?.files.length ?? 0,
       };
@@ -379,7 +382,9 @@ export class SyncClient {
     return this.o.engine.setRemote({
       lanes: remote,
       changeSets: this.room.changeSets.filter((c) => remoteIds.has(c.laneId)) as LaneChangeSet[],
-      claims: this.room.claims.filter((c) => remoteIds.has(c.laneId)),
+      claims: this.room.claims
+        .filter((c) => remoteIds.has(c.laneId))
+        .map((c) => (intentLine(c.intent) === c.intent ? c : { ...c, intent: intentLine(c.intent) })),
     });
   }
 
@@ -400,7 +405,7 @@ export class SyncClient {
       agents: agents.map((a) => ({
         sessionId: a.sessionId,
         kind: a.kind,
-        ...(this.o.shareIntents && !this.o.hasher && a.intent ? { intent: a.intent } : {}),
+        ...(this.o.shareIntents && !this.o.hasher && a.intent ? { intent: intentLine(a.intent) } : {}),
       })),
       lastActivityAt: lane.lastActivityAt,
       status: lane.status,
@@ -484,6 +489,23 @@ export class SyncClient {
       for (const claimId of ids) this.enqueue({ id: randomUUID(), type: "claim_renew", claimId, ttlMinutes });
     },
   };
+}
+
+/**
+ * A name from another machine (lane label, branch, login) in git-ref characters, at most 60 of them. Hash tokens
+ * (`~…`, hashed mode) pass unchanged, so they still turn back into names this machine knows.
+ */
+export function remoteName(text: string): string {
+  return text.replace(/[^\p{L}\p{N}_.~/-]+/gu, "-").slice(0, 60) || "-";
+}
+
+/**
+ * An intent as it is synced, both ways: one line (the room refuses control characters, and a prompt often has
+ * several lines) of at most 120 characters.
+ */
+export function intentLine(text: string): string {
+  const line = text.replace(/[\s\p{Cc}]+/gu, " ").trim();
+  return line.length > 120 ? `${line.slice(0, 119)}…` : line;
 }
 
 function emptyChangeSet(laneId: string, baseCommit: string): SyncedChangeSet {
