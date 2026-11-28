@@ -38,11 +38,12 @@ jobs:
       version: ${{ steps.plan.outputs.version }}
       mode: ${{ steps.plan.outputs.mode }}
     steps:
-      - uses: actions/checkout@v5
+      # changesets/action pushes the version branch with these credentials.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0  # zizmor: ignore[artipacked]
         with:
           fetch-depth: 0
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -50,7 +51,7 @@ jobs:
       - name: Version pull request
         id: changesets
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-        uses: changesets/action@v2.1.2
+        uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
         with:
           commit-message: Version packages
           pr-title: Version packages
@@ -88,13 +89,15 @@ jobs:
     if: needs.plan.outputs.mode != 'none'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version-file: .nvmrc
           cache: pnpm
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ env.BUN_VERSION }}
       - run: pnpm install --frozen-lockfile
@@ -104,7 +107,7 @@ jobs:
       - run: node scripts/release/homebrew.ts "$VERSION" dist-release/SHA256SUMS dist-release/lanekeeper.rb
         env:
           VERSION: ${{ needs.plan.outputs.version }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release
           path: dist-release/
@@ -127,8 +130,10 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release
           path: dist-release
@@ -151,12 +156,12 @@ jobs:
       contents: read
       id-token: write # npm trusted publishing (OIDC); provenance is attached automatically
     steps:
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
       - run: npm install -g npm@11 # trusted publishing needs npm ≥ 11.5.1
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release
           path: dist-release
@@ -177,19 +182,21 @@ jobs:
       packages: write
       id-token: write # keyless cosign signature for the image
     steps:
-      - uses: actions/checkout@v5
-      - uses: docker/setup-qemu-action@v4
-      - uses: docker/setup-buildx-action@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - id: image
         run: echo "name=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/lanekeeper-server" >> "$GITHUB_OUTPUT"
       - if: needs.plan.outputs.mode == 'publish'
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - id: build
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: apps/server/Dockerfile
@@ -201,7 +208,7 @@ jobs:
             ${{ steps.image.outputs.name }}:${{ needs.plan.outputs.version }}
             ${{ steps.image.outputs.name }}:latest
       - if: needs.plan.outputs.mode == 'publish'
-        uses: sigstore/cosign-installer@v4.1.4
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - if: needs.plan.outputs.mode == 'publish'
         env:
           IMAGE: ${{ steps.image.outputs.name }}
@@ -216,11 +223,11 @@ jobs:
       contents: write
       id-token: write # keyless cosign signature for SHA256SUMS
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release
           path: dist-release
-      - uses: sigstore/cosign-installer@v4.1.4
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Sign SHA256SUMS (keyless, GitHub OIDC)
         run: cosign sign-blob --yes --bundle dist-release/SHA256SUMS.sigstore.json dist-release/SHA256SUMS
       - name: Create the release
@@ -241,7 +248,7 @@ jobs:
       ACTION_REPO_TOKEN: ${{ secrets.ACTION_REPO_TOKEN }}
       HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release
           path: dist-release

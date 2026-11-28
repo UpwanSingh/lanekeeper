@@ -1,0 +1,10 @@
+# Keeps the SHA-pinned actions current (each update is a reviewed PR that moves the pin and its version comment).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
