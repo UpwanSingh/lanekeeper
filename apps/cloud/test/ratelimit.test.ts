@@ -98,4 +98,11 @@ describe("edgeRateLimit", () => {
     });
     expect((await appWith().request("/v1/me", {}, broken)).status).toBe(200);
   });
+
+  it("exempts only the webhook route itself, not any path that ends like it", async () => {
+    const deny = env(async () => ({ success: false }));
+    expect((await appWith().request("/v1/x/webhooks/paddle", {}, deny)).status).toBe(429);
+    expect((await appWith().request("/v1/me/webhooks/paddle", { method: "POST" }, deny)).status).toBe(429);
+    expect((await appWith().request("/v1/webhooks/paddle", {}, deny)).status).toBe(429);
+  });
 });

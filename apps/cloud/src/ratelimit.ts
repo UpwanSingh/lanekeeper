@@ -99,17 +99,22 @@ export function rateLimit(limiter: Limiter, key: (c: Context<App>) => string): M
 /** Requests one address may make per minute in each Cloudflare location (wrangler.jsonc `ratelimits`). */
 export const EDGE_LIMIT_PER_MINUTE = 600;
 
+/** The one route the edge limit skips. */
+export const PADDLE_WEBHOOK_PATH = "/v1/webhooks/paddle";
+
 /**
  * The API-wide limit on Cloudflare (ADR 0021): the rate limiting binding counts per location across every
  * isolate, which the in-memory buckets above can't. It is a flood guard sized far above any person or office
  * (the dashboard and a team's daemons stay well under it); the per-route buckets still pace the sensitive
- * routes. Paddle's webhook is exempt (all customers' events arrive from Paddle's few addresses), and when the
- * binding is missing or fails the request goes through: the limiter must never take the API down itself.
+ * routes. Paddle's webhook (exactly `POST /v1/webhooks/paddle`) is exempt: all customers' events arrive from
+ * Paddle's few addresses. When the binding is missing or fails the request goes through: the limiter must never
+ * take the API down itself.
  */
 export function edgeRateLimit(): MiddlewareHandler<App> {
   return async (c, next) => {
     const limiter = c.env.EDGE_LIMITER;
-    if (limiter && !c.req.path.endsWith("/webhooks/paddle")) {
+    const paddleWebhook = c.req.method === "POST" && c.req.path === PADDLE_WEBHOOK_PATH;
+    if (limiter && !paddleWebhook) {
       let allowed = true;
       try {
         allowed = (await limiter.limit({ key: clientKey(c) })).success;
