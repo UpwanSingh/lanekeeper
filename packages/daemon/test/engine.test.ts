@@ -175,6 +175,27 @@ describe("Engine", () => {
     expect(engine.status().lanes.map((l) => l.label)).not.toContain("lima");
   });
 
+  it("never reports a merge conflict on an ignored path as a clash", async () => {
+    const generated = "line 1\nline 2\nline 3\n";
+    const { engine, moscow, berlin } = await setup("ignore:\n  - generated/**\n", {
+      "generated/out.txt": generated,
+    });
+    // Both lanes touch src/app.ts (so the pair goes through git merge-tree) without overlapping, and both
+    // rewrite the same line of the ignored file, which merge-tree reports as conflicted.
+    moscow.write({
+      "src/app.ts": `// moscow\n${APP}`,
+      "generated/out.txt": generated.replace("line 2", "moscow 2"),
+    });
+    berlin.write({
+      "src/app.ts": `${APP}// berlin\n`,
+      "generated/out.txt": generated.replace("line 2", "berlin 2"),
+    });
+    await engine.refresh();
+    const clashes = engine.status().clashes;
+    expect(clashes.flatMap((c) => c.files)).not.toContain("generated/out.txt");
+    expect(clashes.filter((c) => c.rule === "R4")).toEqual([]);
+  });
+
   it("falls back to defaults when the config file is invalid", async () => {
     const { engine } = await setup("mode: sometimes\n");
     expect(engine.config.mode).toBe("warn");

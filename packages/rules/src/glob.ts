@@ -51,9 +51,27 @@ function stem(glob: string): string {
   return glob.split(/[*?{[]/)[0]!.replace(/\/$/, "");
 }
 
+/** The literal directories a wildcard glob starts with: its stem cut back to the last whole path segment. */
+function dirStem(glob: string): string {
+  const literal = glob.split(/[*?{[]/)[0]!;
+  return literal.slice(0, literal.lastIndexOf("/") + 1).replace(/\/$/, "");
+}
+
+/**
+ * Whether a recursive glob (`**`) can reach into the directory another wildcard glob starts in. A literal path
+ * is already decided exactly by matching it against the glob.
+ */
+function reaches(outer: string, inner: string): boolean {
+  if (!outer.includes("**") || !/[*?{[]/.test(inner)) return false;
+  const o = dirStem(outer);
+  const i = dirStem(inner);
+  return o === "" || i === o || i.startsWith(`${o}/`);
+}
+
 /**
  * Whether two claim targets can cover the same code: equal symbols; globs where either matches the other's
- * literal prefix; a symbol whose file a glob matches.
+ * literal prefix, or a recursive glob reaches the other's directory (over-approximated: refusing an exclusive
+ * claim by mistake is better than granting two); a symbol whose file a glob matches.
  */
 export function claimTargetsOverlap(a: ClaimTarget, b: ClaimTarget): boolean {
   if (a.type === "symbol" && b.type === "symbol") return a.symbolId === b.symbolId;
@@ -62,7 +80,9 @@ export function claimTargetsOverlap(a: ClaimTarget, b: ClaimTarget): boolean {
       a.glob === b.glob ||
       matchesGlob(stem(b.glob), a.glob) ||
       matchesGlob(stem(a.glob), b.glob) ||
-      stem(a.glob) === stem(b.glob)
+      stem(a.glob) === stem(b.glob) ||
+      reaches(a.glob, b.glob) ||
+      reaches(b.glob, a.glob)
     );
   }
   const symbol = a.type === "symbol" ? a.symbolId : (b as { symbolId: string }).symbolId;

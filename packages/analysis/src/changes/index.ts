@@ -19,7 +19,14 @@ import {
   snapshotWorktree,
 } from "../git/index.ts";
 import { isSkippedPath, type ParsedFile, type ParsedSymbol } from "../parse/index.ts";
-import { contentKey, diffFile, type FileDiff, pairRenames, subtractRefs } from "./file-changes.ts";
+import {
+  contentKey,
+  diffFile,
+  type FileDiff,
+  gitBlobOid,
+  pairRenames,
+  subtractRefs,
+} from "./file-changes.ts";
 import { findExport } from "./resolve.ts";
 import {
   buildSymbolIndex,
@@ -332,7 +339,7 @@ export async function projectEdit(
     if (baseBlob) cache?.baseBlobs.set(oldPath, baseBlob);
   }
   const before = baseBlob ? await parseCached(ctx.parseCache, oldPath, baseBlob.oid, baseBlob.content) : null;
-  const after = await parseCached(ctx.parseCache, path, contentKey(next), next);
+  const after = await parseCached(ctx.parseCache, path, gitBlobOid(next), next);
 
   // Same view as the full computation (all of the lane's files), with this file's projected version.
   const overlay = new Map(ctx.laneCache.get(current.laneId)?.overlay ?? []);

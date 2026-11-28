@@ -9,6 +9,7 @@ import {
   defaultBase,
   emptyChangeSet,
   gitCommonDir,
+  includedPath,
   listWorktrees,
   mergeTree,
   type PendingEdit,
@@ -662,8 +663,10 @@ export class Engine {
           mergeTree(this.repoRoot, sa, sb).then(
             (r) => {
               if (this.mergeCache.size > 2000) this.mergeCache.clear();
-              this.mergeCache.set(`${sa}|${sb}`, r.conflictedPaths);
-              out.set(pairKey(a.laneId, b.laneId), r.conflictedPaths);
+              // Ignored and always-skipped files never make a clash, here as in the change sets.
+              const conflicted = r.conflictedPaths.filter((path) => includedPath(this.config, path));
+              this.mergeCache.set(`${sa}|${sb}`, conflicted);
+              out.set(pairKey(a.laneId, b.laneId), conflicted);
             },
             (err: unknown) => this.log(`merge-tree ${a.laneId}/${b.laneId}: ${String(err)}`),
           ),

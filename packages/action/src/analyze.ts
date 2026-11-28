@@ -5,7 +5,12 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type ChangeContext, computeCommitChangeSet, createChangeContext } from "@lanekeeper/analysis";
+import {
+  type ChangeContext,
+  computeCommitChangeSet,
+  createChangeContext,
+  includedPath,
+} from "@lanekeeper/analysis";
 import { mergeCommit, mergeTree } from "@lanekeeper/analysis/git";
 import {
   type Clash,
@@ -90,7 +95,11 @@ export async function analyze(o: AnalyzeOptions): Promise<Analysis> {
       if (!set || shared === 0) return;
       overlap.set(p.number, shared);
       const r = await mergeTree(o.repoDir, o.pull.headSha, p.headSha);
-      mergeConflicts.set(pairKey(mine.laneId, set.laneId), r.conflictedPaths);
+      // Ignored and always-skipped files never make a clash, here as in the change sets.
+      mergeConflicts.set(
+        pairKey(mine.laneId, set.laneId),
+        r.conflictedPaths.filter((path) => includedPath(o.config, path)),
+      );
     }),
   );
 

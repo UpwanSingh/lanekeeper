@@ -193,23 +193,28 @@ export async function buildSymbolIndex(
   const entries = await lsTree(cwd, commit);
   for (const e of entries) index.paths.add(e.path);
   const wanted = entries.filter((e) => isAnalyzable(e.path) && include(e.path));
+  // One cache read per file (each is a row read and a JSON parse with the SQLite cache): undefined = not cached,
+  // null = cached but skipped. Files are added in tree order once all are known.
+  const indexed = wanted.map((e): IndexedFile | null | undefined => {
+    const hit = cache.get(e.path, e.oid);
+    return hit && (hit.skipped ? null : toIndexed(hit));
+  });
   // Read missing blobs in bounded batches so a large monorepo never holds every file in memory at once.
-  const missing = wanted.filter((e) => !cache.get(e.path, e.oid));
-  for (let i = 0; i < missing.length; i += INDEX_BATCH) {
-    const batch = missing.slice(i, i + INDEX_BATCH);
+  const missing = wanted.flatMap((e, i) => (indexed[i] === undefined ? [{ e, i }] : []));
+  for (let b = 0; b < missing.length; b += INDEX_BATCH) {
+    const batch = missing.slice(b, b + INDEX_BATCH);
     const blobs = await catFileBatch(
       cwd,
-      batch.map((e) => e.oid),
+      batch.map(({ e }) => e.oid),
     );
-    for (const e of batch) {
+    for (const { e, i } of batch) {
       const blob = blobs.get(e.oid);
-      if (blob) await parseCached(cache, e.path, e.oid, blob.content);
+      if (!blob) continue;
+      const parsed = await parseCached(cache, e.path, e.oid, blob.content);
+      indexed[i] = parsed.skipped ? null : toIndexed(parsed);
     }
   }
-  for (const e of wanted) {
-    const parsed = cache.get(e.path, e.oid);
-    if (parsed && !parsed.skipped) index.add(toIndexed(parsed));
-  }
+  for (const f of indexed) if (f) index.add(f);
   const tsconfig = entries.find((e) => e.path === "tsconfig.json");
   if (tsconfig) {
     const blob = (await catFileBatch(cwd, [tsconfig.oid])).get(tsconfig.oid);

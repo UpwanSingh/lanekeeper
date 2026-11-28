@@ -629,6 +629,22 @@ describe("claimTargetsOverlap", () => {
     expect(claimTargetsOverlap(glob("notes/**"), sym("ts:notes/%231.ts#x"))).toBe(true);
     expect(claimTargetsOverlap(glob("x/**"), sym("garbage"))).toBe(false);
   });
+
+  it("treats a recursive glob with a file filter as covering every glob under its directory", () => {
+    const glob = (g: string) => ({ type: "path" as const, glob: g });
+    // Neither stem is a .ts file, yet both can hold src/api/x.ts: two exclusive holders must not both be granted.
+    expect(claimTargetsOverlap(glob("src/**/*.ts"), glob("src/api/*.ts"))).toBe(true);
+    expect(claimTargetsOverlap(glob("src/api/*.ts"), glob("src/**/*.ts"))).toBe(true);
+    expect(claimTargetsOverlap(glob("**/*.test.ts"), glob("lib/x/*.ts"))).toBe(true);
+    expect(claimTargetsOverlap(glob("src/au*/**/*.ts"), glob("src/auth/api/*.ts"))).toBe(true);
+    // Sibling directories, and a one-level glob that can't reach deeper, stay apart.
+    expect(claimTargetsOverlap(glob("src/a/**"), glob("src/b/**"))).toBe(false);
+    expect(claimTargetsOverlap(glob("src/a/**/*.ts"), glob("src/ab/*.ts"))).toBe(false);
+    expect(claimTargetsOverlap(glob("src/*.ts"), glob("src/api/*.ts"))).toBe(false);
+    // A literal path is matched exactly, not over-approximated.
+    expect(claimTargetsOverlap(glob("src/**/*.md"), glob("src/api/x.ts"))).toBe(false);
+    expect(claimTargetsOverlap(glob("src/**/*.ts"), glob("src/api/x.ts"))).toBe(true);
+  });
 });
 
 describe("keyword arguments", () => {

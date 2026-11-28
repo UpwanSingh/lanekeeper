@@ -2,10 +2,12 @@ import { DEFAULT_CONFIG, type LaneChangeSet, LanekeeperConfigSchema } from "@lan
 import { afterEach, describe, expect, it } from "vitest";
 import { type Files, type FixtureRepo, makeRepo } from "../../../e2e/fixtures/make-repo.ts";
 import {
+  buildSymbolIndex,
   type ChangeContext,
   computeChangeSet,
   createChangeContext,
   includedPath,
+  MemoryParseCache,
   projectEdit,
 } from "../src/changes/index.ts";
 
@@ -341,6 +343,41 @@ describe("caching and projection", () => {
     wt.write({ "src/y.ts": moved });
     const full = (await computeChangeSet("m", wt.dir, ctx)).changeSet;
     expect(full.referencesAdded).toEqual(projected.referencesAdded);
+  });
+
+  it("reads each file from the parse cache once when rebuilding the base index", async () => {
+    const { repo, base } = await setup({
+      "src/auth.ts": AUTH,
+      "src/a.ts": "export const a = 1;\n",
+      "README.md": "x\n",
+    });
+    const cache = new MemoryParseCache();
+    let gets = 0;
+    const counting = {
+      get: (path: string, key: string) => {
+        gets++;
+        return cache.get(path, key);
+      },
+      set: (path: string, key: string, parsed: Parameters<MemoryParseCache["set"]>[2]) =>
+        cache.set(path, key, parsed),
+    };
+    await buildSymbolIndex(repo.dir, base, counting);
+    gets = 0;
+    const warm = await buildSymbolIndex(repo.dir, base, counting);
+    expect(gets).toBe(2); // the two analyzable files, once each
+    expect(warm.lookupName("login")).toEqual(["ts:src/auth.ts#login"]);
+  });
+
+  it("caches a projected file's parse under the blob id git gives the written file", async () => {
+    // The refresh after the write looks the file up by its git blob id: the pre-edit parse must be found there.
+    const { repo, ctx } = await setup({ "src/auth.ts": AUTH });
+    const wt = repo.addWorktree("p");
+    const { changeSet } = await computeChangeSet("p", wt.dir, ctx);
+    const content = "export function n(a: number) {\n  return a + 1;\n}\n";
+    await projectEdit(changeSet, wt.dir, ctx, { file: "src/n.ts", content });
+    wt.write({ "src/n.ts": content });
+    const oid = wt.git("hash-object", "src/n.ts");
+    expect(ctx.parseCache.get("src/n.ts", oid)?.symbols.map((sym) => sym.name)).toEqual(["n"]);
   });
 });
 

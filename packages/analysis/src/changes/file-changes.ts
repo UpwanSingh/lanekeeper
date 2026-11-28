@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   hex16,
   type ReferenceAdded,
@@ -351,4 +352,16 @@ export function pairRenames(
 
 export function contentKey(content: string): string {
   return hex16(content);
+}
+
+/**
+ * The id git gives a blob of `content` (SHA-1 of `blob <bytes>\0<content>`), so a parse of pending content is
+ * found again under the same key once the file is written and snapshotted. Git filters (autocrlf, clean) that
+ * change the stored bytes only cost the cache hit.
+ */
+export function gitBlobOid(content: string): string {
+  return createHash("sha1")
+    .update(`blob ${Buffer.byteLength(content)}\0`)
+    .update(content)
+    .digest("hex");
 }
