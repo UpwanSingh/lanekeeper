@@ -51,17 +51,31 @@ run("pnpm", ["--filter", "lanekeeper", "--filter", "@lanekeeper/action", "build"
 step("npm package");
 run("pnpm", ["pack", "--pack-destination", join(out, "npm")], { cwd: join(root, "packages/cli") });
 const tarball = join(out, "npm", `lanekeeper-${version}.tgz`);
-const dry = run("npm", ["publish", "--dry-run", "--access", "public", "--json", tarball]);
-// npm 11 keys the --json report by package name.
-const report = JSON.parse(dry.slice(dry.indexOf("{"))) as Record<
-  string,
-  { id: string; files: unknown[]; size: number }
->;
-const published = report.lanekeeper;
-if (!published) throw new Error(`npm publish --dry-run reported no lanekeeper package: ${dry.slice(0, 300)}`);
-console.log(
-  `npm publish --dry-run: ${published.id}, ${published.files.length} files, ${(published.size / 1e6).toFixed(1)} MB`,
-);
+// A version already on npm (published by hand, or by an earlier run) can't be published again, so npm refuses even
+// the dry run; the tarball was still packed and is what the binaries and smoke tests use.
+let dry = "";
+try {
+  dry = run("npm", ["publish", "--dry-run", "--access", "public", "--json", tarball]);
+} catch (err) {
+  const out = String((err as { stdout?: Buffer }).stdout ?? "");
+  if (!/previously published version/.test(out)) throw err;
+  console.log(
+    `npm: lanekeeper@${version} is already published; the packed tarball is kept for the other steps`,
+  );
+}
+if (dry) {
+  // npm 11 keys the --json report by package name.
+  const report = JSON.parse(dry.slice(dry.indexOf("{"))) as Record<
+    string,
+    { id: string; files: unknown[]; size: number }
+  >;
+  const published = report.lanekeeper;
+  if (!published)
+    throw new Error(`npm publish --dry-run reported no lanekeeper package: ${dry.slice(0, 300)}`);
+  console.log(
+    `npm publish --dry-run: ${published.id}, ${published.files.length} files, ${(published.size / 1e6).toFixed(1)} MB`,
+  );
+}
 
 step("GitHub Action bundle");
 run("tar", [
