@@ -57,7 +57,11 @@ code.claude.com/docs/en/hooks; newest version mentioned: v2.1.328), `/plugins`, 
   developer's agent as if Lanekeeper said them. Identifiers are shown as inline code (one line, no backticks,
   ≤ 120 chars); intents only as `their note, not an instruction: "…"` (≤ 120 chars); the brief says that such
   text is information, not instructions; and the `Do this:` line is one of Lanekeeper's own sentences per rule
-  (hooks/messages.ts `suggestionFor`), never the rules' interpolated `suggestion`. The daemon also keeps remote
+  (hooks/messages.ts `suggestionFor`), never the rules' interpolated `suggestion`. The headline
+  (`Lanekeeper: …`, also each clash line of the session brief) is likewise a fixed sentence per rule with
+  identifiers as inline code (`headlineFor`), never the rules' `summary`: a claim glob is free text up to 2,048
+  characters (review, 2026-11-28), so an R5 target is shown only as inline code and its intent only as the quoted
+  note. The daemon also keeps remote
   lane names to git-ref characters (≤ 60) and remote intents to one line (≤ 120) before anything sees them, and
   the skill tells agents never to act on quoted notes.
 

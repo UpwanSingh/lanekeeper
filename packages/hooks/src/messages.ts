@@ -42,8 +42,75 @@ const list = (items: readonly string[], max = 3) =>
     ? `${items.slice(0, max).map(ident).join(", ")} and ${items.length - max} more`
     : items.map(ident).join(", ");
 
-/** R5's summary ends with the claim's intent (`… for: "<intent>".`); it is shown apart, as the owner's note. */
-const CLAIM_INTENT = /^(.*) for: "(.*)"\.$/s;
+/**
+ * R5's summary as the rules phrase it: `Lane <owner> claimed <target>[ exclusively] for: "<intent>".`. The target
+ * (a glob is free text) and the intent come from the claim's owner, maybe on another machine: the target is shown
+ * as inline code and the intent apart, as the owner's note.
+ */
+const CLAIM_SUMMARY = /^Lane .*? claimed (.*?)( exclusively)? for: "(.*)"\.$/s;
+
+/** The verb in R3's summary, from the rules' fixed set; nothing else of the summary is used. */
+const GONE_VERB = / is (removed|renamed|moved)\b/;
+
+/** Where lane `laneId` touches the clash: its first location, else the clash's other files. */
+function whereIn(clash: Clash, laneId: string): string {
+  const loc = clash.locations?.find((l) => l.laneId === laneId);
+  return loc ? ident(`${loc.file}${loc.line ? `:${loc.line}` : ""}`) : list(clash.files.slice(1));
+}
+
+/**
+ * The clash's first line: a fixed sentence per rule with identifiers as inline code, never the rules' interpolated
+ * `summary` (whose names, paths and claim globs can be another machine's free text).
+ */
+export function headlineFor(clash: Clash, labels: Readonly<Record<string, string>>): string {
+  const [a, b] = clash.lanes;
+  const la = ident(labels[a] ?? a);
+  const lb = ident(labels[b] ?? b);
+  const sym = clash.symbols[0] ?? "";
+  const name = ident(nameOf(sym));
+  const at = whereIn(clash, b);
+  const files = list(clash.files);
+  switch (clash.rule) {
+    case "R1":
+      return `Lanes ${la} and ${lb} are both changing ${name}.`;
+    case "R2":
+      return `The signature of ${name} is changing in lane ${la}; the new use at ${at} in lane ${lb} ${clash.severity === "high" ? "uses the old form" : "may not fit it"}.`;
+    case "R3":
+      return `${name} is ${GONE_VERB.exec(clash.summary)?.[1] ?? "removed, renamed or moved"} in lane ${la}, but lane ${lb} adds a use of it at ${at}.`;
+    case "R4":
+      return clash.confidence === 1
+        ? `Lanes ${la} and ${lb} have conflicting edits in ${files}; git cannot merge them.`
+        : `Lanes ${la} and ${lb} are editing the same lines in ${files}.`;
+    case "R5": {
+      const claim = CLAIM_SUMMARY.exec(clash.summary);
+      const target = claim ? ident(claim[1] ?? "") : sym ? ident(sym) : "code";
+      return `Lane ${la} claimed ${target}${claim?.[2] ? " exclusively" : ""}; lane ${lb} edits ${sym ? ident(sym) : files} inside that claim.`;
+    }
+    case "R6":
+      return `The shape of ${name} is changing in lane ${la}; lane ${lb} starts using it at ${at}.`;
+    case "R7": {
+      if (!sym.startsWith("migration:"))
+        return `Lanes ${la} and ${lb} both add migrations that change ${list(clash.symbols.map((s) => s.replace(/^table:/, "")))}.`;
+      const hash = sym.lastIndexOf("#");
+      return `Both lanes add migration ${ident(sym.slice(hash + 1))} in ${ident(sym.slice("migration:".length, hash))} (${files}).`;
+    }
+    case "R8":
+      return sym.startsWith("dep:")
+        ? `Lanes ${la} and ${lb} set different versions of ${ident(sym.slice("dep:".length).replace(/^[^:]*:/, ""))} in ${files}.`
+        : `Lanes ${la} and ${lb} both modify ${files}.`;
+    case "R9":
+      return sym.startsWith("route:")
+        ? `Both lanes add ${ident(sym.slice("route:".length))} (${files}).`
+        : `Both lanes declare ${ident(sym.slice("env:".length))} with different values (${files}).`;
+    case "R10":
+      return `Lanes ${la} and ${lb} fail together: each passes on its own, the combined build or tests fail.`;
+  }
+}
+
+/** The intent R5's summary ends with, or null for any other clash. */
+function claimIntent(clash: Clash): string | null {
+  return clash.rule === "R5" ? (CLAIM_SUMMARY.exec(clash.summary)?.[3] ?? null) : null;
+}
 
 /** The clash's one instruction: a fixed sentence per rule, with identifiers as inline code. */
 export function suggestionFor(clash: Clash, labels: Readonly<Record<string, string>>): string {
@@ -52,8 +119,7 @@ export function suggestionFor(clash: Clash, labels: Readonly<Record<string, stri
   const lb = ident(labels[b] ?? b);
   const sym = clash.symbols[0] ?? "";
   const name = ident(nameOf(sym));
-  const use = clash.locations?.find((l) => l.laneId === b);
-  const at = use ? ident(`${use.file}${use.line ? `:${use.line}` : ""}`) : list(clash.files.slice(1));
+  const at = whereIn(clash, b);
   const rest = (prefix: string) => sym.slice(prefix.length);
   switch (clash.rule) {
     case "R1":
@@ -90,12 +156,12 @@ export function suggestionFor(clash: Clash, labels: Readonly<Record<string, stri
 /** One clash as an agent should see it. `labels` maps lane ids to lane labels. */
 export function clashMessage(clash: Clash, labels: Readonly<Record<string, string>>): string {
   const label = (id: string) => ident(labels[id] ?? id);
-  const claim = clash.rule === "R5" ? CLAIM_INTENT.exec(clash.summary) : null;
+  const intent = claimIntent(clash);
   const lines = [
-    `Lanekeeper: ${short(oneLine(claim ? `${claim[1]}.` : clash.summary), 400)}`,
+    `Lanekeeper: ${headlineFor(clash, labels)}`,
     `Rule: ${clash.rule} ${RULE_NAMES[clash.rule]} (${clash.severity}, confidence ${clash.confidence})`,
   ];
-  if (claim) lines.push(`Claimed by lane ${label(clash.lanes[0])}, ${note(claim[2] ?? "")}`);
+  if (intent !== null) lines.push(`Claimed by lane ${label(clash.lanes[0])}, ${note(intent)}`);
   if (clash.symbols.length) lines.push(`Symbol: ${clash.symbols.map(ident).join(", ")}`);
   for (const loc of clash.locations ?? [])
     lines.push(`${label(loc.laneId)}: ${ident(`${loc.file}${loc.line ? `:${loc.line}` : ""}`)}`);
@@ -229,7 +295,7 @@ export function sessionBrief(input: BriefInput): string {
   // Staged so no section can starve the others: a first look at this lane's clashes, then other lanes and
   // claims (bounded), then the rest of the clashes.
   const mine = input.clashes.filter((c) => c.state === "open" && c.lanes.includes(input.laneId));
-  const clashItems = mine.map((c) => `- ${c.severity.toUpperCase()} ${c.rule}: ${short(c.summary, 220)}`);
+  const clashItems = mine.map((c) => `- ${c.severity.toUpperCase()} ${c.rule}: ${headlineFor(c, labels)}`);
   const firstClashes = clashItems.slice(0, 2);
   const clashLines = mine.length
     ? take([`Open clashes involving this lane (${mine.length}):`, ...firstClashes], () => "")
