@@ -77,6 +77,23 @@ export function fileArchive(dir: string): { put(key: string, value: string): Pro
   };
 }
 
+/** Daily-job batches one run may take (5 orgs each); the rest wait for the next run. */
+export const MAX_DAILY_BATCHES = 200;
+
+/**
+ * Runs the daily job's bounded batches back to back (no subrequest limit here) until every org is done, or at
+ * most `max` of them: an org whose "done today" mark can't be written comes back in every batch, and must not
+ * keep the loop spinning. Returns how many batches ran.
+ */
+export async function runDailyBatches(
+  batch: () => Promise<{ remaining: boolean }>,
+  max = MAX_DAILY_BATCHES,
+): Promise<number> {
+  for (let n = 1; n <= max; n++) if (!(await batch()).remaining) return n;
+  console.error(`audit daily: stopped after ${max} batches with orgs still left; the next run continues`);
+  return max;
+}
+
 /** The caller's IP as this host can vouch for it: the proxy's last `x-forwarded-for` entry, or the socket. */
 function clientAddress(incoming: IncomingMessage, trustProxy: boolean): string {
   if (trustProxy) {
@@ -129,10 +146,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   if (seatTimer > 0)
     timer = setInterval(() => {
       if (env.PADDLE_API_KEY) void syncSeats(env).catch((err) => console.error("seat sync", err));
-      // No subrequest limit here: run the bounded batches back to back until every org is done.
-      void (async () => {
-        while ((await auditDaily(d1(db), env.AUDIT_ARCHIVE)).remaining);
-      })().catch((err) => console.error("audit daily", err));
+      void runDailyBatches(() => auditDaily(d1(db), env.AUDIT_ARCHIVE)).catch((err) =>
+        console.error("audit daily", err),
+      );
     }, seatTimer);
 
   const trustProxy = opts.trustProxy ?? false;

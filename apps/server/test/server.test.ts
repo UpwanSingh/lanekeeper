@@ -5,8 +5,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type RunningServer, startServer } from "../src/main.ts";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { MAX_DAILY_BATCHES, type RunningServer, runDailyBatches, startServer } from "../src/main.ts";
 
 let server: RunningServer;
 
@@ -387,5 +387,22 @@ describe("self-hosted Lanekeeper server", () => {
       await s.close();
       await sentry.close();
     }
+  });
+});
+
+describe("daily jobs", () => {
+  it("stops after a bounded number of batches when an org never gets marked done", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    let calls = 0;
+    const stuck = async () => {
+      calls++;
+      return { remaining: true };
+    };
+    expect(await runDailyBatches(stuck)).toBe(MAX_DAILY_BATCHES);
+    expect(calls).toBe(MAX_DAILY_BATCHES);
+    expect(logged).toHaveBeenCalledWith(expect.stringMatching(/stopped after 200 batches/));
+    logged.mockRestore();
+    let left = 3;
+    expect(await runDailyBatches(async () => ({ remaining: --left > 0 }))).toBe(3);
   });
 });
