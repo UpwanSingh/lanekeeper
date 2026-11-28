@@ -115,7 +115,7 @@ const TABLES = [
 
 /**
  * Messages one socket may send: 200 at once, then 20 a second. A daemon sends one per edit, claim or ping, far
- * below it; a client past it gets `rate_limited` (the sync client then reconnects with backoff) instead of making
+ * below it; a client past it gets `rate_limited` (the sync client waits, then resends only the refused messages) instead of making
  * the room apply, persist and broadcast every message. Keyed by user and machine, so one token's many sockets
  * share a budget until each says hello; each user also has a budget across all their machines, so made-up machine
  * ids don't multiply it, and a budget of bytes, since a message can be 1.5 MB.
