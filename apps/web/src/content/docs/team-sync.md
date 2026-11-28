@@ -18,7 +18,8 @@ lk sync on --org acme        # link this repository to your team
 ```
 
 Until the hosted service exists there is no default server: pass your own with `--server` (or set
-`LANEKEEPER_API_URL`), and `lk login` says so when neither is set.
+`LANEKEEPER_API_URL`), and `lk login` says so when neither is set. After that, `lk whoami`, `lk sync` and the
+daemon use the server you signed in to, as long as it is the only one.
 
 `lk sync on` links the repository on this machine and sets `sync.enabled: true` in `.lanekeeper/config.yml` if
 the file doesn't say otherwise; commit that so teammates sync too. `lk sync status` shows the connection, and

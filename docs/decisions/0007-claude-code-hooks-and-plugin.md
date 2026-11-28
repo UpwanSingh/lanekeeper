@@ -47,8 +47,9 @@ code.claude.com/docs/en/hooks; newest version mentioned: v2.1.328), `/plugins`, 
 - PreToolUse: block mode + a qualifying clash → `deny` with the clash messages; warn mode → no decision, and
   newly introduced clashes as `additionalContext` so Claude sees them before continuing. PostToolUse:
   `recordEdit`, new clashes as `additionalContext`. SessionStart: register the session, brief ≤ 1,500 chars.
-  UserPromptSubmit: store the first 200 characters of the prompt as the session intent (local only) and
-  surface high clashes that appeared since the previous prompt.
+  UserPromptSubmit: store the first 200 characters of the prompt as the session intent (local only; after
+  `lk sync intents on` the daemon syncs it as one line of at most 120 characters) and surface high clashes that
+  appeared since the previous prompt.
 - The plugin's hooks call the globally installed CLI (`npm i -g lanekeeper`); `lk init` can instead write the
   same hooks into `.claude/settings.json`.
 - Agent text treats other lanes' and teammates' strings as data (security review, 2026-11-28): with team sync,

@@ -9,6 +9,7 @@ import {
   apiUrl,
   callDaemon,
   DaemonUnavailable,
+  NO_SERVER_MESSAGE,
   readCredentials,
   readLink,
   removeLink,
@@ -26,7 +27,8 @@ import { enableInConfig, hashedInConfig } from "./sync-config.ts";
 const SERVER_OPTION: CommandDef["options"] extends (infer O)[] | undefined ? O : never = {
   name: "server",
   type: "string",
-  description: "Team server URL (or LANEKEEPER_API_URL). There is no hosted server yet, so one is required.",
+  description:
+    "Team server URL (or LANEKEEPER_API_URL; default: the one server you signed in to). There is no hosted server yet.",
 };
 
 const ApiError = z.object({ error: z.object({ code: z.string(), message: z.string() }) });
@@ -75,17 +77,20 @@ function signedIn(server: string): { token: string; login: string } {
 }
 
 /**
- * The --server option's value, or LANEKEEPER_API_URL. There is no built-in default: no hosted service exists yet,
- * and a default on a domain the project doesn't own would send sign-ins and lane data to whoever registers it.
+ * The --server option's value, else LANEKEEPER_API_URL, else the one server this machine is signed in to (the
+ * daemon's own rule, apiUrl). There is no built-in default: no hosted service exists yet, and a default on a domain
+ * the project doesn't own would send sign-ins and lane data to whoever registers it.
  */
 function serverOf(ctx: Ctx): string {
-  const given = typeof ctx.values.server === "string" ? ctx.values.server : process.env.LANEKEEPER_API_URL;
-  if (!given)
+  try {
+    return apiUrl(typeof ctx.values.server === "string" ? ctx.values.server : undefined);
+  } catch (err) {
+    if (!(err instanceof Error) || err.message !== NO_SERVER_MESSAGE) throw err;
     throw new TeamError(
       "no_server",
-      "No team server is configured: there is no hosted Lanekeeper service yet. Pass --server <url> (or set LANEKEEPER_API_URL) for a self-hosted server.",
+      "No team server is configured: there is no hosted Lanekeeper service yet. Pass --server <url> (or set LANEKEEPER_API_URL) for a self-hosted server; after lk login --server <url>, the other team commands use that server.",
     );
-  return apiUrl(given);
+  }
 }
 
 export const teamCommands = (VERSION: string): CommandDef[] => [
@@ -270,7 +275,7 @@ export const teamCommands = (VERSION: string): CommandDef[] => [
         writeLink(commonDir, choice === "on" ? { ...rest, shareIntents: true } : rest);
         print(
           choice === "on"
-            ? "This clone now shares a one-line intent of each prompt (first 200 characters) with the team."
+            ? "This clone now shares a one-line intent of each prompt (at most 120 characters) with the team."
             : "This clone no longer shares intents.",
         );
         await restart();

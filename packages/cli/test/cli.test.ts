@@ -337,3 +337,66 @@ describe("team commands without a server", () => {
     }
   });
 });
+
+describe("team commands after lk login --server", () => {
+  /** Runs lk without blocking this process, so the mock server can answer while the CLI waits. */
+  const lkAsync = (cwd: string, env: NodeJS.ProcessEnv, ...args: string[]) =>
+    new Promise<{ code: number; out: string; err: string }>((resolve) => {
+      execFile(
+        process.execPath,
+        [BIN, ...args],
+        { cwd, env: { ...env, NO_COLOR: "1" }, timeout: 60_000 },
+        (err, out, stderr) =>
+          resolve({ code: err ? Number((err as { code?: number }).code ?? 1) : 0, out, err: stderr }),
+      );
+    });
+
+  it("use the one server this machine is signed in to, with no --server or LANEKEEPER_API_URL", async () => {
+    const home = mkdtempSync(join(tmpdir(), "lk-home-"));
+    const server = await mockServer((r) =>
+      r.path === "/v1/me"
+        ? { body: { user: { login: "dee" }, orgs: [{ slug: "acme", name: "Acme", role: "owner" }] } }
+        : r.path === "/v1/orgs/acme/repos"
+          ? { body: { repo: { id: "repo_1" } } }
+          : { status: 404, body: { error: { code: "not_found", message: "no" } } },
+    );
+    const repo = makeRepo({ "src/a.ts": "export const a = 1;\n" });
+    repos.push(repo);
+    repo.git("remote", "add", "origin", "git@github.com:acme/app.git");
+    const env = { ...withoutEndpoints(), LANEKEEPER_HOME: home };
+    try {
+      writeFileSync(
+        join(home, "credentials.json"),
+        JSON.stringify({ servers: { [server.url]: { token: "lk_live_x", login: "dee" } } }),
+      );
+      const whoami = await lkAsync(repo.dir, env, "whoami");
+      expect(whoami.code, whoami.err).toBe(0);
+      expect(whoami.out).toBe(`dee on ${server.url}\n  acme (owner)\n`);
+      const on = await lkAsync(repo.dir, env, "sync", "on", "--org", "acme");
+      expect(on.code, on.err).toBe(0);
+      expect(on.out).toMatch(/Linked acme\/app to acme/);
+      expect(readLink(join(repo.dir, ".git"))?.apiUrl).toBe(server.url);
+      expect(server.requests.map((r) => [r.path, r.headers.authorization])).toEqual([
+        ["/v1/me", "Bearer lk_live_x"],
+        ["/v1/orgs/acme/repos", "Bearer lk_live_x"],
+      ]);
+
+      // Signed in to two servers: nothing to choose from, so the clear error again.
+      writeFileSync(
+        join(home, "credentials.json"),
+        JSON.stringify({
+          servers: {
+            [server.url]: { token: "lk_live_x", login: "dee" },
+            "http://127.0.0.1:9": { token: "lk_live_y", login: "dee" },
+          },
+        }),
+      );
+      const ambiguous = await lkAsync(repo.dir, env, "whoami");
+      expect(ambiguous.code).toBe(2);
+      expect(ambiguous.err).toContain("No team server is configured");
+    } finally {
+      await server.close();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
