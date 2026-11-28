@@ -10,6 +10,7 @@ import { COMMANDS, VERSION } from "lanekeeper";
 import { z } from "zod";
 import { BASE_AUTH, BERLIN_REPORT, loginExample, MOSCOW_AUTH } from "./example.ts";
 import { renderOgImages } from "./og.ts";
+import { siteUrl } from "./site-url.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const out = (rel: string, data: unknown) => {
@@ -48,7 +49,7 @@ type JsonSchema = {
 
 const schema = z.toJSONSchema(LanekeeperConfigSchema, { io: "input", unrepresentable: "any" }) as JsonSchema;
 out("public/schema/config.json", {
-  $id: "https://lanekeeper.dev/schema/config.json",
+  $id: `${siteUrl()}/schema/config.json`,
   title: "Lanekeeper configuration (.lanekeeper/config.yml)",
   ...schema,
 });

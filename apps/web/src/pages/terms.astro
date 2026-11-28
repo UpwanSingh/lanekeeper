@@ -1,4 +1,5 @@
 ---
+import { SITE } from "../data/site.ts";
 import Page from "../layouts/Page.astro";
 ---
 <Page title="Terms of service" description="The terms for using Lanekeeper's website, its free local tools, the GitHub Action and the hosted team service, and what each side agrees to." updated="November 25, 2026">
@@ -35,5 +36,5 @@ import Page from "../layouts/Page.astro";
   </p>
   <h2>Changes</h2>
   <p>We'll tell account owners by email at least 30 days before a material change to these terms.</p>
-  <p>Questions: legal@lanekeeper.dev.</p>
+  <p>Questions: <a href={SITE.contact}>open an issue</a> on GitHub, until the project has its own mailbox.</p>
 </Page>

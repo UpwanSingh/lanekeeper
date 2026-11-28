@@ -1,10 +1,11 @@
 ---
+import { SITE } from "../data/site.ts";
 import Page from "../layouts/Page.astro";
 ---
 <Page title="Security" description="How to report a vulnerability in Lanekeeper, how reports are handled, and the design choices that keep your code on your machine." updated="November 25, 2026">
   <h2>Reporting a vulnerability</h2>
   <p>
-    Email <a href="mailto:security@lanekeeper.dev">security@lanekeeper.dev</a> with a description, steps to reproduce,
+    <a href={SITE.securityContact}>Report it privately on GitHub</a> (Security → Report a vulnerability) with a description, steps to reproduce,
     and the version you tested. Please don't open a public issue for security problems.
   </p>
   <p>

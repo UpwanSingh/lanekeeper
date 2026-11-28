@@ -41,13 +41,23 @@ The sections below are filled in as each milestone lands (cloud, billing, SSO, r
 
 ### Website (apps/web)
 
-- Domain: register `lanekeeper.dev` (or change `site` in `apps/web/astro.config.mjs` and the URLs in the docs).
-- Cloudflare Pages: create a project from the repository, build command `pnpm --filter web build`, output
-  directory `apps/web/dist`, Node version from `.nvmrc`. The build writes `dist/_headers` (security headers with a
-  Content-Security-Policy hashed per build; ADR 0020) and copies `public/_redirects`; Pages applies both. On another
-  static host, apply the same headers from its configuration. After the first deploy, verify the site in Google
-  Search Console and Bing Webmaster Tools and submit `https://lanekeeper.dev/sitemap-index.xml`; optionally decide
-  on HSTS preload (hstspreload.org), which is not set. Check that `https://lanekeeper.dev/.well-known/security.txt`
+The site runs free on Cloudflare Pages at `https://lanekeeper.pages.dev` until there is a domain (ADR 0022).
+
+- First deploy, from this machine: `pnpm --filter @lanekeeper/cloud exec wrangler login` (opens the browser once;
+  a free Cloudflare account is enough), then `pnpm deploy:web`. It builds, creates the Pages project `lanekeeper`
+  if needed, and uploads `apps/web/dist`. Later deploys are `pnpm deploy:web` again; `pnpm deploy:web --branch
+  preview` gives a preview URL. In CI, set `CLOUDFLARE_API_TOKEN` (Pages: Edit) and `CLOUDFLARE_ACCOUNT_ID`.
+- Make the repository public: the site links to `github.com/UpwanSingh/lanekeeper` (header, footer, releases, the
+  plugin marketplace path) and uses its issues and private vulnerability reporting as contact addresses. In the
+  repository settings turn on "Private vulnerability reporting" (Security → Code security).
+- When you buy a domain (`lanekeeper.in`): add it as a custom domain of the Pages project, deploy with
+  `SITE_URL=https://lanekeeper.in pnpm deploy:web`, update the two literal addresses (the `curl` line in
+  `apps/web/src/content/docs/quick-start.md` and the config comment in `packages/cli/src/setup.ts`), set the
+  mailboxes (security@, privacy@, legal@, sales@) and put them back on the security, privacy, terms and pricing
+  pages, and add a redirect from `lanekeeper.pages.dev`. The build writes `dist/_headers` (security headers with a
+  Content-Security-Policy hashed per build; ADR 0020) and copies `public/_redirects`; Pages applies both. After the
+  first deploy, verify the site in Google Search Console and Bing Webmaster Tools and submit
+  `<site>/sitemap-index.xml`; optionally decide on HSTS preload (hstspreload.org), which is not set. Check that `https://lanekeeper.dev/.well-known/security.txt`
   is served (it names security@lanekeeper.dev, so that mailbox must exist).
 - Demo video: record the 30-second demo and set `PUBLIC_DEMO_VIDEO_URL` in the Pages environment; the home page
   shows it only when set.

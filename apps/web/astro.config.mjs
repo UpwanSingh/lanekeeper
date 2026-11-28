@@ -1,10 +1,11 @@
-// Static site: lanekeeper.dev (marketing + docs), deployed to Cloudflare Pages.
+// Static site (marketing + docs), deployed to Cloudflare Pages. The origin comes from SITE_URL (scripts/site-url.ts).
 import sitemap from "@astrojs/sitemap";
 import { defineConfig } from "astro/config";
 import headers from "./scripts/headers.ts";
+import { siteUrl } from "./scripts/site-url.ts";
 
 export default defineConfig({
-  site: "https://lanekeeper.dev",
+  site: siteUrl(),
   output: "static",
   trailingSlash: "never",
   build: { format: "file", inlineStylesheets: "always" },

@@ -4,7 +4,7 @@ import config from "../../generated/config.json";
 import Docs from "../../layouts/Docs.astro";
 
 const meta = GENERATED_DOCS.config!;
-const example = `# yaml-language-server: $schema=https://lanekeeper.dev/schema/config.json
+const example = `# yaml-language-server: $schema=${Astro.site?.origin}/schema/config.json
 mode: warn
 ignore: ["**/*.generated.ts"]
 rules:
@@ -20,7 +20,7 @@ ci:
     Lanekeeper reads <code>.lanekeeper/config.yml</code> at the repository root. Every field is optional. An invalid
     file never stops anything: Lanekeeper uses the defaults and <code>lk doctor</code> says what is wrong. Editors
     that support JSON Schema can validate the file against
-    <a href="/schema/config.json">lanekeeper.dev/schema/config.json</a>.
+    <a href="/schema/config.json">{Astro.site?.host}/schema/config.json</a>.
   </p>
   <pre tabindex="0"><code>{example}</code></pre>
   <h2>Fields</h2>

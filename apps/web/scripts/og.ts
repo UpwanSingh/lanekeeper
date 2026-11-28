@@ -1,11 +1,12 @@
 // OG images per page (DESIGN.md §7): asphalt, one lane-marking dash line, the page title in Overpass 800,
-// `lanekeeper.dev` in mono bottom-left. Rendered at build with satori (SVG) and resvg (PNG).
+// the site's host in mono bottom-left. Rendered at build with satori (SVG) and resvg (PNG).
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { Resvg } from "@resvg/resvg-js";
 import satori from "satori";
 import { GENERATED_DOCS } from "../src/data/generated-docs.ts";
+import { siteHost } from "./site-url.ts";
 
 /** Static pages; docs and blog titles come from their front matter. */
 export const PAGE_TITLES: Record<string, string> = {
@@ -99,7 +100,7 @@ export async function renderOgImages(root: string): Promise<void> {
           el(
             "div",
             { display: "flex", fontFamily: "Overpass Mono", fontSize: 26, color: "#A3A39E" },
-            "lanekeeper.dev",
+            siteHost(),
           ),
         ],
       ) as unknown as Parameters<typeof satori>[0],

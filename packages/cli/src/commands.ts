@@ -645,7 +645,7 @@ const init: CommandDef = {
     for (const r of report) print(`  ${r.action.padEnd(9)} ${r.path}${r.note ? c.dim(` (${r.note})`) : ""}`);
     if (ctx.values.plugin)
       print(
-        "\nClaude Code: install the plugin in a session:\n  /plugin marketplace add lanekeeper/lanekeeper\n  /plugin install lanekeeper@lanekeeper",
+        "\nClaude Code: install the plugin in a session:\n  /plugin marketplace add UpwanSingh/lanekeeper\n  /plugin install lanekeeper@lanekeeper",
       );
     print(
       '\nCodex reads AGENTS.md. For its MCP server, add to ~/.codex/config.toml:\n  [mcp_servers.lanekeeper]\n  command = "lanekeeper"\n  args = ["mcp", "--agent", "codex"]',

@@ -5,10 +5,10 @@
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/lanekeeper/lanekeeper.git",
+    "url": "git+https://github.com/UpwanSingh/lanekeeper.git",
     "directory": "packages/cli"
   },
-  "homepage": "https://lanekeeper.dev",
+  "homepage": "https://lanekeeper.pages.dev",
   "type": "module",
   "bin": {
     "lanekeeper": "./src/bin.ts",

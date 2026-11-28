@@ -43,7 +43,7 @@ Instead of project hooks, your team can install the plugin, which also adds a sk
 Claude:
 
 ```text
-/plugin marketplace add lanekeeper/lanekeeper
+/plugin marketplace add UpwanSingh/lanekeeper
 /plugin install lanekeeper@lanekeeper
 ```
 

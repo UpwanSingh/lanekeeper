@@ -1,14 +1,14 @@
 #!/bin/sh
 # Installs Lanekeeper from GitHub Releases and checks the download against the release's SHA256SUMS.
 #
-#   curl -fsSL https://lanekeeper.dev/install | sh
+#   curl -fsSL https://lanekeeper.pages.dev/install | sh
 #
 # LANEKEEPER_VERSION       a version like 0.2.0 (default: the latest release)
 # LANEKEEPER_INSTALL_DIR   where the binary goes (default: ~/.local/bin)
 # LANEKEEPER_DOWNLOAD_URL  a base URL holding the release assets, instead of GitHub
 set -eu
 
-repo="lanekeeper/lanekeeper"
+repo="UpwanSingh/lanekeeper"
 die() {
   echo "lanekeeper install: $*" >&2
   exit 1

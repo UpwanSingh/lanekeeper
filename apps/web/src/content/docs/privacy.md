@@ -62,4 +62,4 @@ and how long it took. A self-hosted server sends none of this unless its operato
 
 ## Contact
 
-Questions about data: privacy@lanekeeper.dev. See also the [privacy policy](/privacy).
+Questions about data: [open an issue](https://github.com/UpwanSingh/lanekeeper/issues/new) (a privacy mailbox will follow with the domain). See also the [privacy policy](/privacy).

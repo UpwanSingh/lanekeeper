@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import AxeBuilder from "@axe-core/playwright";
 import { chromium } from "playwright";
 import { inlineScriptHashes } from "./headers.ts";
+import { siteUrl } from "./site-url.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const PORT = 4329;
@@ -24,7 +25,7 @@ const shots = process.argv.includes("--no-screenshots") ? [] : WIDTHS;
 /** Every page in the sitemap (plus the 404 page), as paths. */
 function pages(): string[] {
   const xml = readFileSync(join(root, "dist/sitemap-0.xml"), "utf8");
-  const paths = [...xml.matchAll(/<loc>https:\/\/lanekeeper\.dev([^<]*)<\/loc>/g)].map((m) => m[1] || "/");
+  const paths = [...xml.matchAll(/<loc>([^<]*)<\/loc>/g)].map((m) => new URL(m[1] ?? "").pathname || "/");
   return [...new Set([...paths, "/404"])];
 }
 
@@ -55,8 +56,11 @@ function metadataProblems(): string[] {
       if (descriptions.has(description))
         problems.push(`${path}: same description as ${descriptions.get(description)}`);
       descriptions.set(description, path);
-      if (canonical !== `https://lanekeeper.dev${path === "/" ? "/" : path}`)
+      if (canonical !== `${siteUrl()}${path === "/" ? "/" : path}`)
         problems.push(`${path}: canonical ${canonical} doesn't match the sitemap`);
+      // A link to one of the project's other hosts is a leftover from before the site moved.
+      for (const m of html.matchAll(/https:\/\/(?:www\.)?lanekeeper\.(?:dev|in|pages\.dev)(?=[/"'\s<)])/g))
+        if (m[0] !== siteUrl()) problems.push(`${path}: links to ${m[0]}, not this site (${siteUrl()})`);
     }
     for (const m of html.matchAll(/<script[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/g)) {
       try {

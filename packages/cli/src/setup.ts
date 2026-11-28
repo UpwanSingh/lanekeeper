@@ -67,7 +67,7 @@ Lanekeeper's hooks tell you, before and after each edit, when your change collid
 - Before a large refactor run \`lk claim "<path-or-file#symbol>" -m "what you are doing"\`; \`lk status\` shows
   what other lanes are doing.`;
 
-const CONFIG = `# Lanekeeper configuration: https://lanekeeper.dev/docs/config
+const CONFIG = `# Lanekeeper configuration: https://lanekeeper.pages.dev/docs/config
 # base: origin/main   # branch lanes are compared against (auto-detected when unset)
 mode: warn            # warn: tell agents about clashes; block: deny edits that would break another lane
 ignore: []            # globs left out of analysis, e.g. ["**/*.generated.ts"]

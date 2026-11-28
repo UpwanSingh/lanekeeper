@@ -1,4 +1,5 @@
 ---
+import { SITE } from "../data/site.ts";
 import Page from "../layouts/Page.astro";
 ---
 <Page title="Privacy policy" description="Lanekeeper's privacy policy: what the website, the free local tools and the team service collect, why, and what we never collect." updated="November 25, 2026">
@@ -33,6 +34,6 @@ import Page from "../layouts/Page.astro";
   <p>
     Team history is kept for 90 days, Enterprise audit logs for as long as your contract says (one year by default).
     Deleting an organization deletes its data within 30 days. You can ask to see, correct, export or delete your
-    personal data at privacy@lanekeeper.dev.
+    personal data by <a href={SITE.contact}>opening an issue</a> on GitHub, until the project has its own mailbox.
   </p>
 </Page>

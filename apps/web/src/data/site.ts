@@ -6,10 +6,14 @@ import cli from "../generated/cli.json";
 
 export const SITE = {
   name: "Lanekeeper",
-  url: "https://lanekeeper.dev",
+  /** From astro.config.mjs (SITE_URL; scripts/site-url.ts). */
+  url: new URL(import.meta.env.SITE).origin,
   tagline: "Lanekeeper keeps every AI coding agent in its lane.",
-  /** The repository the docs, plugin marketplace and footer point at (SETUP.md: the organization is still to be created). */
-  repo: "https://github.com/lanekeeper/lanekeeper",
+  /** The repository the docs, plugin marketplace and footer point at. */
+  repo: "https://github.com/UpwanSingh/lanekeeper",
+  /** Where to reach the project until it has mailboxes (SETUP.md): issues, and GitHub's private vulnerability reports. */
+  contact: "https://github.com/UpwanSingh/lanekeeper/issues/new",
+  securityContact: "https://github.com/UpwanSingh/lanekeeper/security/advisories/new",
 } as const;
 
 type JsonLd = Record<string, unknown>;
