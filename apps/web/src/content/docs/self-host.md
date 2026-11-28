@@ -31,6 +31,8 @@ unprivileged user and has a health check (`/v1/health`).
 | `SECRETS_KEY` | 32+ random characters; encrypts stored secrets. Needed for SSO and Slack. |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | A GitHub OAuth app, for GitHub sign-in. |
 | `TRUST_PROXY=1` | Only behind a reverse proxy that appends the client to `X-Forwarded-For`, so rate limits apply per client. |
+| `PORT` | The published port (default 8080). |
+| `LANEKEEPER_BIND` | The host address the port is published on (default `127.0.0.1`, this machine only). |
 | `LOG_REQUESTS=0` | Stop the one-JSON-line-per-request log on stdout. |
 
 Point everything at it: `lk login --server https://lanekeeper.internal`, the GitHub Action's `cloud-api-url`, and
@@ -38,6 +40,8 @@ the dashboard's `VITE_API_URL`.
 
 ## Network
 
-Put it behind TLS. Org admins can set an SSO issuer: the server refuses internal IP addresses, but it can't tell
+The server speaks plain HTTP, so Compose publishes it on `127.0.0.1` only: put a TLS reverse proxy on the same
+host in front of it and set `TRUST_PROXY=1`. Only if the proxy runs on another machine, set `LANEKEEPER_BIND` to an
+address it can reach (`0.0.0.0` for all) and firewall the port to the proxy. Org admins can set an SSO issuer: the server refuses internal IP addresses, but it can't tell
 that a public DNS name resolves to an internal one. If admins aren't fully trusted, limit the server's outbound
 access.
