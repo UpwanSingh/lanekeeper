@@ -17,7 +17,7 @@ import {
   type SymbolChange,
 } from "@lanekeeper/protocol";
 import { type RulesConfig, TIER2_LANGS } from "./config.ts";
-import { matchesGlob } from "./glob.ts";
+import { compileGlob } from "./glob.ts";
 
 export interface LaneInfo {
   id: string;
@@ -37,6 +37,15 @@ export interface DetectOptions {
   mergeConflicts?: ReadonlyMap<string, readonly string[]>;
   /** Clashes from the previous run, to carry firstSeenAt and acknowledgement state. */
   previous?: readonly Clash[];
+  /**
+   * Compare only what involves these lanes (the team room recomputes after a change): lane pairs with one of
+   * `lanes`, and claims held by `lanes` or `claimLanes` (or touching an edit in `lanes`).
+   */
+  only?: { lanes: ReadonlySet<string>; claimLanes?: ReadonlySet<string> };
+  /** Most clashes each rule reports for one lane pair (the room bounds its state; unbounded by default). */
+  maxPerPair?: number;
+  /** Most uses, files and locations a clash lists (the room bounds message sizes; unbounded by default). */
+  maxListed?: number;
 }
 
 /** A clash before ids, config and state are applied. */
@@ -100,11 +109,18 @@ export function detectClashes(
   const sets = [...changeSets].sort((a, b) => (a.laneId < b.laneId ? -1 : 1));
   const drafts: Draft[] = [];
 
-  const ctx = { label, mergeConflicts: opts.mergeConflicts };
+  const ctx: Ctx = {
+    label,
+    mergeConflicts: opts.mergeConflicts,
+    limit: opts.maxPerPair ?? Number.POSITIVE_INFINITY,
+    listed: opts.maxListed ?? Number.POSITIVE_INFINITY,
+  };
+  const only = opts.only?.lanes;
   for (let i = 0; i < sets.length; i++) {
     for (let j = i + 1; j < sets.length; j++) {
       const a = sets[i]!;
       const b = sets[j]!;
+      if (only && !only.has(a.laneId) && !only.has(b.laneId)) continue;
       const baseA = info.get(a.laneId)?.baseRef;
       const baseB = info.get(b.laneId)?.baseRef;
       if (baseA && baseB && baseA !== baseB) continue;
@@ -112,28 +128,69 @@ export function detectClashes(
       drafts.push(...sameSymbol(a, b, ctx), ...textOverlap(a, b, ctx), ...specialRules(a, b, ctx));
     }
   }
-  drafts.push(...claimConflicts(sets, claims, now, label));
+  const inScope = (claim: Claim, set: LaneChangeSet) =>
+    !opts.only ||
+    opts.only.lanes.has(claim.laneId) ||
+    opts.only.lanes.has(set.laneId) ||
+    (opts.only.claimLanes?.has(claim.laneId) ?? false);
+  drafts.push(...claimConflicts(sets, claims, now, ctx, inScope));
   return finalize(drafts, config, now, opts.previous ?? []);
 }
 
 interface Ctx {
   label: (id: string) => string;
   mergeConflicts: ReadonlyMap<string, readonly string[]> | undefined;
+  /** Most drafts one rule reports for one pair. */
+  limit: number;
+  /** Most items one draft lists. */
+  listed: number;
+}
+
+/** Up to `max` items joined for a message, saying how many more there are. */
+function listed<T>(items: readonly T[], max: number, show: (x: T) => string): string {
+  const shown = items.slice(0, max).map(show).join(", ");
+  return items.length > max ? `${shown} and ${items.length - max} more` : shown;
 }
 
 // ---------------------------------------------------------------------------------------------------------
 // R2, R3, R6: lane `x` changes or removes an API that lane `y` starts using.
+
+/** A change another lane's new uses can break (R2, R3, R6), with its rule and the name uses match it by. */
+interface ApiChange {
+  change: SymbolChange;
+  rule: RuleId;
+  short: string;
+}
 
 interface LaneIndex {
   byResolved: Map<string, ReferenceAdded[]>;
   /** Unresolved references matched by unique name (confidence ≥ 0.8). */
   byName: Map<string, ReferenceAdded[]>;
   changes: Map<string, SymbolChange>;
+  /** Every change per symbol id, in order. */
+  bySymbol: Map<string, SymbolChange[]>;
+  /** Body and signature edits per symbol id, in order (R1). */
+  edits: Map<string, SymbolChange[]>;
+  /** Signature changes and removals not silenced for their rule, in order, and their positions by id and name. */
+  api: ApiChange[];
+  apiBySymbol: Map<string, number[]>;
+  apiByName: Map<string, number[]>;
+  /** Files per path, in order (a path normally appears once). */
+  files: Map<string, FileChange[]>;
 }
 
 const laneIndexes = new WeakMap<LaneChangeSet, LaneIndex>();
 
-/** Per-lane lookup tables, built once per change set instead of rescanning for every symbol and pair. */
+function push<K, V>(map: Map<K, V[]>, key: K, value: V): void {
+  const list = map.get(key);
+  if (list) list.push(value);
+  else map.set(key, [value]);
+}
+
+/**
+ * Per-lane lookup tables, built once per change set instead of rescanning for every symbol and pair: comparing two
+ * lanes then costs about the smaller lane's size, so one lane's update is compared with a whole room cheaply.
+ */
 function laneIndex(set: LaneChangeSet): LaneIndex {
   let index = laneIndexes.get(set);
   if (!index) {
@@ -141,26 +198,48 @@ function laneIndex(set: LaneChangeSet): LaneIndex {
       byResolved: new Map(),
       byName: new Map(),
       changes: new Map(set.symbolChanges.map((c) => [c.symbolId, c])),
+      bySymbol: new Map(),
+      edits: new Map(),
+      api: [],
+      apiBySymbol: new Map(),
+      apiByName: new Map(),
+      files: new Map(),
     };
     for (const r of set.referencesAdded) {
       const [map, key] =
         r.resolved !== undefined ? [index.byResolved, r.resolved] : [index.byName, r.targetName];
       if (r.resolved === undefined && r.confidence < 0.8) continue;
-      const list = map.get(key);
-      if (list) list.push(r);
-      else map.set(key, [r]);
+      push(map, key, r);
     }
+    for (const change of set.symbolChanges) {
+      push(index.bySymbol, change.symbolId, change);
+      if (EDITS.has(change.changeType)) push(index.edits, change.symbolId, change);
+      const isSig = change.changeType === "signature_changed";
+      if (!isSig && !GONE.has(change.changeType)) continue;
+      const rule: RuleId = !isSig ? "R3" : CALLABLE.has(change.kind) ? "R2" : "R6";
+      if (silenced(change, rule)) continue;
+      const short = shortName(change.symbolId);
+      push(index.apiBySymbol, change.symbolId, index.api.length);
+      push(index.apiByName, short, index.api.length);
+      index.api.push({ change, rule, short });
+    }
+    for (const f of set.files) push(index.files, f.path, f);
     laneIndexes.set(set, index);
   }
   return index;
 }
 
-function matchingRefs(change: SymbolChange, y: LaneChangeSet): ReferenceAdded[] {
-  const index = laneIndex(y);
-  return [
-    ...(index.byResolved.get(change.symbolId) ?? []),
-    ...(index.byName.get(shortName(change.symbolId)) ?? []),
-  ];
+/**
+ * The API changes of `x` that `y` adds uses of, in `x`'s order: looked up from whichever side is smaller, so a
+ * large lane compared with many small ones costs the small ones' size each time.
+ */
+function apiCandidates(x: LaneIndex, y: LaneIndex): ApiChange[] {
+  if (x.api.length <= y.byResolved.size + y.byName.size)
+    return x.api.filter((a) => y.byResolved.has(a.change.symbolId) || y.byName.has(a.short));
+  const hits = new Set<number>();
+  for (const key of y.byResolved.keys()) for (const i of x.apiBySymbol.get(key) ?? []) hits.add(i);
+  for (const key of y.byName.keys()) for (const i of x.apiByName.get(key) ?? []) hits.add(i);
+  return [...hits].sort((a, b) => a - b).map((i) => x.api[i]!);
 }
 
 function fits(arity: Arity, n: number, keywords?: readonly string[]): boolean {
@@ -201,34 +280,36 @@ function brokenConstructions(change: SymbolChange, refs: readonly ReferenceAdded
 
 function apiRules(x: LaneChangeSet, y: LaneChangeSet, ctx: Ctx): Draft[] {
   const out: Draft[] = [];
-  const ySame = laneIndex(y).changes;
-  for (const change of x.symbolChanges) {
+  const xi = laneIndex(x);
+  const yi = laneIndex(y);
+  for (const { change, rule, short: name } of apiCandidates(xi, yi)) {
+    if (out.length >= ctx.limit) break;
     const isSig = change.changeType === "signature_changed";
-    if (!isSig && !GONE.has(change.changeType)) continue;
-    const rule: RuleId = !isSig ? "R3" : CALLABLE.has(change.kind) ? "R2" : "R6";
-    if (silenced(change, rule)) continue;
-    const refs = matchingRefs(change, y).filter(
+    const refs = [...(yi.byResolved.get(change.symbolId) ?? []), ...(yi.byName.get(name) ?? [])].filter(
       (r) => !(change.renamedTo && r.resolved === change.renamedTo) && !silenced(r, rule),
     );
     if (refs.length === 0) continue;
-    const mirror = ySame.get(change.symbolId);
+    const mirror = yi.changes.get(change.symbolId);
     if (isSig && mirror?.after?.signatureHash === change.after?.signatureHash) continue;
-    const name = shortName(change.symbolId);
     const lx = ctx.label(x.laneId);
     const ly = ctx.label(y.laneId);
-    const refConfidence = Math.min(0.95, Math.max(...refs.map((r) => r.confidence)));
+    const refConfidence = Math.min(
+      0.95,
+      refs.reduce((m, r) => Math.max(m, r.confidence), 0),
+    );
     const first = refs[0]!;
-    const uses = refs.map(at).join(", ");
+    const uses = listed(refs, ctx.listed, at);
+    const shown = refs.slice(0, ctx.listed);
     const locations: ClashLocation[] = [
       change.range
         ? { laneId: x.laneId, file: fileOf(change.symbolId), line: change.range.startLine }
         : { laneId: x.laneId, file: fileOf(change.symbolId) },
-      ...refs.map((r) => ({ laneId: y.laneId, file: r.file, line: r.line })),
+      ...shown.map((r) => ({ laneId: y.laneId, file: r.file, line: r.line })),
     ];
     const base = {
       lanes: [x.laneId, y.laneId] as [string, string],
       symbols: [change.symbolId],
-      files: unique([fileOf(change.symbolId), ...refs.map((r) => r.file)]),
+      files: unique([fileOf(change.symbolId), ...shown.map((r) => r.file)]),
       locations,
       key: [change.symbolId],
       inputs: JSON.stringify([change.changeType, change.after, change.renamedTo, refs.map(at)]),
@@ -281,9 +362,9 @@ function apiRules(x: LaneChangeSet, y: LaneChangeSet, ctx: Ctx): Draft[] {
         ...base,
         rule: "R2",
         severity: "high",
-        confidence: Math.min(...broken.map((r) => r.confidence), 0.95),
+        confidence: broken.reduce((m, r) => Math.min(m, r.confidence), 0.95),
         summary: `${name}'s constructor is changing in lane ${lx}; the new construction at ${at(broken[0]!)} in lane ${ly} uses the old form.`,
-        detail: `Lane ${lx} changes the constructor of ${change.symbolId}${newSig}. Lane ${ly} constructs it at ${broken.map(at).join(", ")}.`,
+        detail: `Lane ${lx} changes the constructor of ${change.symbolId}${newSig}. Lane ${ly} constructs it at ${listed(broken, ctx.listed, at)}.`,
         suggestion: `Update ${name}(…) at ${at(broken[0]!)} to the new constructor, or coordinate with lane ${lx} before merging.`,
       });
     } else {
@@ -306,12 +387,21 @@ function apiRules(x: LaneChangeSet, y: LaneChangeSet, ctx: Ctx): Draft[] {
 
 function sameSymbol(a: LaneChangeSet, b: LaneChangeSet, ctx: Ctx): Draft[] {
   const out: Draft[] = [];
-  const bEdits = new Map(b.symbolChanges.filter((c) => EDITS.has(c.changeType)).map((c) => [c.symbolId, c]));
-  for (const ca of a.symbolChanges) {
-    const cb = bEdits.get(ca.symbolId);
-    if (!cb || !EDITS.has(ca.changeType) || silenced(ca, "R1") || silenced(cb, "R1")) continue;
-    if (ca.after?.signatureHash === cb.after?.signatureHash && ca.after?.bodyHash === cb.after?.bodyHash)
-      continue;
+  const aEdits = laneIndex(a).edits;
+  const bEdits = laneIndex(b).edits;
+  for (const id of (aEdits.size <= bEdits.size ? aEdits : bEdits).keys()) {
+    if (out.length >= ctx.limit) break;
+    // b's last edit of the symbol against a's first edit that differs from it.
+    const cb = bEdits.get(id)?.at(-1);
+    if (!cb || silenced(cb, "R1")) continue;
+    const ca = aEdits
+      .get(id)
+      ?.find(
+        (c) =>
+          !silenced(c, "R1") &&
+          !(c.after?.signatureHash === cb.after?.signatureHash && c.after?.bodyHash === cb.after?.bodyHash),
+      );
+    if (!ca) continue;
     const bothSig = ca.changeType === "signature_changed" && cb.changeType === "signature_changed";
     const name = shortName(ca.symbolId);
     const la = ctx.label(a.laneId);
@@ -347,16 +437,39 @@ function span(h: { oldStart: number; oldLines: number }): [number, number] {
     : [h.oldStart - 0.5, h.oldStart + h.oldLines - 0.5];
 }
 
+const spanCache = new WeakMap<FileChange, Float64Array>();
+
+/** A file's hunk spans sorted and merged where they touch, as [start0, end0, start1, end1, …] (computed once). */
+function mergedSpans(f: FileChange): Float64Array {
+  let merged = spanCache.get(f);
+  if (!merged) {
+    const sorted = f.hunks.map(span).sort((x, y) => x[0] - y[0]);
+    const out: number[] = [];
+    for (const [s, e] of sorted) {
+      if (out.length > 0 && s <= out[out.length - 1]!)
+        out[out.length - 1] = Math.max(out[out.length - 1]!, e);
+      else out.push(s, e);
+    }
+    merged = Float64Array.from(out);
+    spanCache.set(f, merged);
+  }
+  return merged;
+}
+
+/** Whether two files' edits touch: one sweep over both sorted span lists, stopping at the first contact. */
 function filesOverlap(fa: FileChange, fb: FileChange): boolean {
   if (fa.status === "D" && fb.status === "D") return false;
   if (fa.status === "D" || fb.status === "D" || (fa.status === "A" && fb.status === "A")) return true;
-  return fa.hunks.some((ha) =>
-    fb.hunks.some((hb) => {
-      const [a0, a1] = span(ha);
-      const [b0, b1] = span(hb);
-      return a0 <= b1 && b0 <= a1;
-    }),
-  );
+  const a = mergedSpans(fa);
+  const b = mergedSpans(fb);
+  let i = 0;
+  let j = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i + 1]! < b[j]!) i += 2;
+    else if (b[j + 1]! < a[i]!) j += 2;
+    else return true;
+  }
+  return false;
 }
 
 function textOverlap(a: LaneChangeSet, b: LaneChangeSet, ctx: Ctx): Draft[] {
@@ -380,13 +493,17 @@ function textOverlap(a: LaneChangeSet, b: LaneChangeSet, ctx: Ctx): Draft[] {
     inputs: JSON.stringify([file, confirmed, hunks]),
   });
   const conflicts = ctx.mergeConflicts?.get(pairKey(a.laneId, b.laneId));
-  if (conflicts) return conflicts.map((f) => draft(f, true));
+  if (conflicts) return conflicts.slice(0, ctx.limit).map((f) => draft(f, true));
   if (a.baseCommit !== b.baseCommit) return [];
-  const bFiles = new Map(b.files.map((f) => [f.path, f]));
+  const aFiles = laneIndex(a).files;
+  const bFiles = laneIndex(b).files;
   const out: Draft[] = [];
-  for (const fa of a.files) {
-    const fb = bFiles.get(fa.path);
-    if (fb && filesOverlap(fa, fb)) out.push(draft(fa.path, false, [fa.hunks, fb.hunks]));
+  for (const path of (aFiles.size <= bFiles.size ? aFiles : bFiles).keys()) {
+    if (out.length >= ctx.limit) break;
+    // b's last entry for the path against a's first entry that overlaps it.
+    const fb = bFiles.get(path)?.at(-1);
+    const fa = fb && aFiles.get(path)?.find((f) => filesOverlap(f, fb));
+    if (fa && fb) out.push(draft(fa.path, false, [fa.hunks, fb.hunks]));
   }
   return out;
 }
@@ -415,17 +532,47 @@ function specials<K extends SpecialChange["kind"]>(set: LaneChangeSet, kind: K):
   return set.special.filter((s): s is Of<K> => s.kind === kind);
 }
 
+interface MigrationIndex {
+  list: Of<"migration">[];
+  /** Positions in `list` by directory and sequence, and (timestamp migrations) by directory and table. */
+  bySeq: Map<string, number[]>;
+  byTable: Map<string, number[]>;
+}
+
+const migrationIndexes = new WeakMap<LaneChangeSet, MigrationIndex>();
+
+function migrationIndex(set: LaneChangeSet): MigrationIndex {
+  let index = migrationIndexes.get(set);
+  if (!index) {
+    index = { list: specials(set, "migration"), bySeq: new Map(), byTable: new Map() };
+    index.list.forEach((m, i) => {
+      const dir = m.dir ?? dirname(m.file);
+      push(index!.bySeq, `${dir}\0${m.seq}`, i);
+      if (m.seqType === "timestamp")
+        for (const t of new Set(m.tables)) push(index!.byTable, `${dir}\0${t}`, i);
+    });
+    migrationIndexes.set(set, index);
+  }
+  return index;
+}
+
 function specialRules(a: LaneChangeSet, b: LaneChangeSet, ctx: Ctx): Draft[] {
   const la = ctx.label(a.laneId);
   const lb = ctx.label(b.laneId);
   const lanes: [string, string] = [a.laneId, b.laneId];
   const out: Draft[] = [];
 
-  const migrationsB = specials(b, "migration");
+  const migrationsB = migrationIndex(b);
   for (const ma of specials(a, "migration")) {
+    if (out.length >= ctx.limit) break;
     const dirA = ma.dir ?? dirname(ma.file);
-    for (const mb of migrationsB) {
-      if ((mb.dir ?? dirname(mb.file)) !== dirA) continue;
+    // Only b's migrations that can clash with this one: the same sequence, or (timestamps) a shared table.
+    const candidates = new Set(migrationsB.bySeq.get(`${dirA}\0${ma.seq}`));
+    if (ma.seqType === "timestamp")
+      for (const t of ma.tables)
+        for (const i of migrationsB.byTable.get(`${dirA}\0${t}`) ?? []) candidates.add(i);
+    for (const i of [...candidates].sort((x, y) => x - y)) {
+      const mb = migrationsB.list[i]!;
       const shared = ma.tables.filter((t) => mb.tables.includes(t));
       if (ma.seq === mb.seq) {
         out.push({
@@ -540,7 +687,7 @@ function specialRules(a: LaneChangeSet, b: LaneChangeSet, ctx: Ctx): Draft[] {
       inputs: JSON.stringify([ea.valueHash, eb.valueHash]),
     });
   }
-  return out;
+  return out.slice(0, ctx.limit);
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -550,27 +697,32 @@ function claimConflicts(
   sets: readonly LaneChangeSet[],
   claims: readonly Claim[],
   now: string,
-  label: (id: string) => string,
+  ctx: Ctx,
+  inScope: (claim: Claim, set: LaneChangeSet) => boolean,
 ): Draft[] {
+  const { label } = ctx;
   const out: Draft[] = [];
   for (const claim of claims) {
     if (claim.expiresAt <= now) continue;
     const target = claimTargetText(claim.target);
+    const matcher = claim.target.type === "path" ? compileGlob(claim.target.glob) : null;
     for (const set of sets) {
-      if (set.laneId === claim.laneId) continue;
+      if (set.laneId === claim.laneId || !inScope(claim, set)) continue;
       let symbols: string[] = [];
       let files: string[] = [];
       if (claim.target.type === "symbol") {
         const symbolId = claim.target.symbolId;
-        if (!set.symbolChanges.some((c) => c.symbolId === symbolId && !silenced(c, "R5"))) continue;
+        if (
+          !laneIndex(set)
+            .bySymbol.get(symbolId)
+            ?.some((c) => !silenced(c, "R5"))
+        )
+          continue;
         symbols = [symbolId];
         files = [fileOf(symbolId)];
-      } else {
-        const glob = claim.target.glob;
+      } else if (matcher) {
         files = set.files
-          .filter(
-            (f) => matchesGlob(f.path, glob) || (f.oldPath !== undefined && matchesGlob(f.oldPath, glob)),
-          )
+          .filter((f) => matcher.test(f.path) || (f.oldPath !== undefined && matcher.test(f.oldPath)))
           .map((f) => f.path);
         if (files.length === 0) continue;
       }
@@ -581,9 +733,9 @@ function claimConflicts(
         confidence: 1,
         lanes: [claim.laneId, set.laneId],
         symbols,
-        files,
+        files: files.slice(0, ctx.listed),
         summary: `Lane ${owner} claimed ${target}${claim.mode === "exclusive" ? " exclusively" : ""} for: "${claim.intent}".`,
-        detail: `Lane ${label(set.laneId)} edits ${files.join(", ")}, inside that claim (expires ${claim.expiresAt}).`,
+        detail: `Lane ${label(set.laneId)} edits ${listed(files, ctx.listed, String)}, inside that claim (expires ${claim.expiresAt}).`,
         suggestion: `Avoid ${target} while lane ${owner} works on it, or ask the user before continuing.`,
         key: [claim.id],
         inputs: JSON.stringify([files, claim.mode]),
