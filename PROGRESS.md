@@ -82,6 +82,21 @@ from the footer; sitemap `<lastmod>` from git. Lighthouse's Agentic Browsing cat
 all five landing pages, next to 100 in the four standard categories). SETUP.md: Cloudflare bot and AI-crawler
 blocking stays off for the website.
 
+## Review fixes: CLI, hooks, daemon sync and Action (2026-11-28)
+
+ADRs 0007, 0009, 0011 updated. `lk whoami`/`lk sync` use the one server this machine signed in to (like the
+daemon) instead of exiting "No team server is configured". Clash headlines and the brief's clash lines are fixed
+sentences per rule with identifiers as inline code (`headlineFor`): a teammate's claim glob (free text up to 2,048
+characters) no longer reads as Lanekeeper's own text. The sync client keeps one queued renewal per claim; on
+`rate_limited` it waits and resends only the refused messages instead of reconnecting; after a reconnect it skips
+lanes the room already holds unchanged and keeps its backoff until the outbox is through (a user with ~9 MB of
+lanes against the self-host room: before, 50 reconnects in 25 s and never done; now done in ~4 s with none). A
+claim the room refuses for its limits is reported as refused. Oversized change sets are trimmed with the
+protocol's `shrinkChangeSet` before sending; the room's `warning` and unknown message types are logged, not
+called malformed. Action build commands no longer get `RUNNER_TEMP` (the workflow-command files live under it on
+hosted runners) but a temp dir of their own; the docs no longer claim builds can't write those files. The intents
+message says 120 characters, what the daemon sends. `pnpm check` (767 unit + 8 e2e) passes.
+
 ## Audit fixes: team room availability (2026-11-28)
 
 ADR 0025. Fixes for the availability audit's AV-1–AV-6, AV-9–AV-12 and AUTHZ-7, each with a regression test that
