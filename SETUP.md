@@ -252,7 +252,7 @@ workflow with "dry-run" checked does the same in CI and smoke-tests each binary 
 6. **Homebrew tap.** Create `UpwanSingh/homebrew-tap`. Add a token with contents read/write on it as
    `HOMEBREW_TAP_TOKEN`; each release writes `Formula/lanekeeper.rb`. Users run
    `brew install upwansingh/tap/lanekeeper`.
-7. **Install script.** `apps/web/public/install` is served by the website at `https://getlanekeeper.pages.dev/install`;
+7. **Install script.** `apps/web/public/install` is served by the website at `https://lanekeeper.dev/install`;
    nothing to do beyond deploying the site. It downloads over HTTPS only, and verifies `SHA256SUMS`' Sigstore
    signature against `release.yml`'s identity when the user has cosign (otherwise it says only the checksum was
    checked), so keep publishing `SHA256SUMS.sigstore.json` with every release.
