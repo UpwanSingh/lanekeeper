@@ -472,6 +472,19 @@ export class RoomCore {
     }
   }
 
+  /** Answers a message the host couldn't queue (too many waiting) with `rate_limited`, without applying it. */
+  busy(ws: RoomSocket, message: string | ArrayBuffer): void {
+    this.deliverTo(
+      ws,
+      JSON.stringify({
+        type: "error",
+        code: "rate_limited",
+        message: "slow down: too many of your messages are waiting for the room",
+        ...idOf(typeof message === "string" ? message : ""),
+      } satisfies ServerMessage),
+    );
+  }
+
   async message(ws: RoomSocket, message: string | ArrayBuffer): Promise<void> {
     const att = ws.attachment();
     const send = (m: ServerMessage) => this.deliverTo(ws, JSON.stringify(m));

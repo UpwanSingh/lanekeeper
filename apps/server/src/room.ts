@@ -19,11 +19,13 @@ const REPO_ID = /^[A-Za-z0-9]{1,64}$/;
 const MAX_TIMER_MS = 2 ** 31 - 1;
 const EMPTY: RoomSummary = { lanes: 0, agents: 0, openHigh: 0, openWarn: 0 };
 /**
- * Messages one socket may have waiting for the room, by count and by bytes. While any are waiting the socket is
- * paused (TCP pushes back on the client); a socket past either bound is closed with 1008, so one client can't
- * fill the server's memory while the room works through a slow message.
+ * What one socket may have waiting for its room. While any message waits the socket is paused, which stops `ws`
+ * reading from TCP but not the frames it has already read, so pausing alone bounds nothing. Past
+ * MAX_QUEUED_BYTES the socket is closed with 1008, so one client can't fill the server's memory while the room
+ * works through a slow message; past MAX_QUEUED_MESSAGES (above the room's burst of 200) a message is answered
+ * with `rate_limited` and its id, unapplied, as the Workers room answers a client past its rate limit.
  */
-export const MAX_QUEUED_MESSAGES = 32;
+export const MAX_QUEUED_MESSAGES = 256;
 export const MAX_QUEUED_BYTES = 8 * MAX_SYNC_MESSAGE_BYTES;
 /** A room with no sockets and nothing to do for this long is closed (its state stays in its SQLite file). */
 export const ROOM_IDLE_MS = 10 * 60_000;
@@ -69,19 +71,24 @@ export class NodeRoom {
     this.lastActive = Date.now();
     ws.on("message", (data: Buffer, isBinary: boolean) => {
       const q = this.queued.get(ws) ?? { count: 0, bytes: 0 };
-      if (q.count + 1 > MAX_QUEUED_MESSAGES || q.bytes + data.byteLength > MAX_QUEUED_BYTES) {
-        console.warn("room: closing a socket that sent faster than the room could take its messages");
-        ws.close(1008, "too many messages waiting; slow down");
+      if (q.bytes + data.byteLength > MAX_QUEUED_BYTES) {
+        console.warn("room: closing a socket that sent more bytes than the room could take");
+        ws.close(1008, "too many bytes waiting; slow down");
+        return;
+      }
+      const message = isBinary
+        ? data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength)
+        : data.toString("utf8");
+      if (q.count + 1 > MAX_QUEUED_MESSAGES) {
+        this.core.busy(this.socket(ws), message as string | ArrayBuffer);
         return;
       }
       this.queued.set(ws, { count: q.count + 1, bytes: q.bytes + data.byteLength });
       ws.pause();
-      const message = isBinary
-        ? data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength)
-        : data.toString("utf8");
       this.run(async () => {
         try {
-          await this.core.message(this.socket(ws), message as string | ArrayBuffer);
+          // A socket closed while its messages waited has nobody left to answer.
+          if (this.sockets.has(ws)) await this.core.message(this.socket(ws), message as string | ArrayBuffer);
         } finally {
           const left = this.queued.get(ws);
           if (left) {

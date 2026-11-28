@@ -6,11 +6,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AppEnv } from "@lanekeeper/cloud/auth";
 import type { Attachment } from "@lanekeeper/cloud/room-core";
+import { MAX_SYNC_MESSAGE_BYTES } from "@lanekeeper/protocol";
 import { openDb } from "@lanekeeper/store/sqlite";
 import { afterAll, describe, expect, it } from "vitest";
 import type { WebSocket } from "ws";
 import { openServerDb } from "../src/db.ts";
-import { MAX_QUEUED_MESSAGES, NodeRoom, NodeRooms } from "../src/room.ts";
+import { MAX_QUEUED_BYTES, MAX_QUEUED_MESSAGES, NodeRoom, NodeRooms } from "../src/room.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "lk-rooms-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -54,16 +55,49 @@ class FakeWs extends EventEmitter {
 }
 
 describe("self-hosted room host", () => {
-  it("pauses a socket while its messages wait and closes it past the queue bound", async () => {
+  it("answers a reconnect burst of small messages without closing the socket", async () => {
     const room = new NodeRoom(openDb(":memory:"), await env());
     const ws = new FakeWs();
     room.join(ws as unknown as WebSocket, att());
-    // Frames arriving faster than the room handles them (all before the first one runs).
-    for (let i = 0; i < MAX_QUEUED_MESSAGES + 10; i++)
+    // Frames arriving faster than the room handles them (all before the first one runs): pausing the socket
+    // doesn't stop frames `ws` has already read.
+    for (let i = 0; i < 40; i++)
       ws.emit("message", Buffer.from(JSON.stringify({ id: `p${i}`, type: "ping" })), false);
     expect(ws.paused).toBeGreaterThan(0);
-    expect(ws.closed).toBe(1008);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(ws.closed).toBeNull();
+    expect(ws.sent.filter((t) => t.includes('"pong"'))).toHaveLength(40);
     room.close();
+  });
+
+  it("answers rate_limited past the message bound and closes only past the byte bound", async () => {
+    const room = new NodeRoom(openDb(":memory:"), await env());
+    const ws = new FakeWs();
+    room.join(ws as unknown as WebSocket, att());
+    const n = MAX_QUEUED_MESSAGES + 10;
+    for (let i = 0; i < n; i++)
+      ws.emit("message", Buffer.from(JSON.stringify({ id: `p${i}`, type: "ping" })), false);
+    // The ones past the bound are answered at once, by id, and the socket stays open.
+    const refused = ws.sent.map((t) => JSON.parse(t) as { type: string; code?: string; id?: string });
+    expect(refused).toHaveLength(10);
+    expect(refused.every((m) => m.type === "error" && m.code === "rate_limited")).toBe(true);
+    expect(refused.map((m) => m.id)).toEqual(
+      Array.from({ length: 10 }, (_, i) => `p${MAX_QUEUED_MESSAGES + i}`),
+    );
+    await new Promise((r) => setTimeout(r, 100));
+    expect(ws.closed).toBeNull();
+    // Every message got exactly one answer (the room's own rate limit answers some of the queued ones).
+    expect(ws.sent).toHaveLength(n);
+    expect(new Set(ws.sent.map((t) => (JSON.parse(t) as { id: string }).id)).size).toBe(n);
+    room.close();
+
+    const flooded = new NodeRoom(openDb(":memory:"), await env());
+    const big = new FakeWs();
+    flooded.join(big as unknown as WebSocket, att());
+    const frame = Buffer.alloc(MAX_SYNC_MESSAGE_BYTES, 0x20);
+    for (let i = 0; i * frame.byteLength <= MAX_QUEUED_BYTES; i++) big.emit("message", frame, false);
+    expect(big.closed).toBe(1008);
+    flooded.close();
   });
 
   it("answers a paced socket normally", async () => {
