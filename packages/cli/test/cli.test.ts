@@ -276,6 +276,9 @@ describe("lk telemetry", () => {
       await lkAsync(repo.dir, env, "doctor");
       expect(endpoint.requests).toHaveLength(2);
     } finally {
+      // Stopped with this test's home: on Windows the daemon's pipe name comes from that home's key, so the
+      // shared afterEach (another home) couldn't reach it and the repository would stay locked.
+      await lkAsync(repo.dir, env, "daemon", "stop");
       await endpoint.close();
       rmSync(home, { recursive: true, force: true });
     }
