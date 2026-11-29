@@ -5,6 +5,7 @@ import type { APIRoute } from "astro";
 import { DOCS_NAV } from "../data/docs-nav.ts";
 import { GENERATED_DOCS } from "../data/generated-docs.ts";
 import { SITE } from "../data/site.ts";
+import cli from "../generated/cli.json";
 
 export const GET: APIRoute = async ({ site }) => {
   const docs = await getCollection("docs");
@@ -20,6 +21,20 @@ export const GET: APIRoute = async ({ site }) => {
     `# ${SITE.name}`,
     "",
     `> ${SITE.tagline} It detects when parallel AI coding agents' changes collide, warns them before they write breaking code, and checks their pull requests together in CI. The analysis runs on your machine; source code never leaves it.`,
+    "",
+    "## Key facts",
+    "",
+    "- Lanekeeper is a developer tool that detects when parallel AI coding agents' changes collide, before they merge.",
+    "- It solves the problem of agents breaking each other's code: two agents each pass their own tests, git merges them without a conflict, and main is broken.",
+    "- Detection is deterministic: ten rules compare lanes using parsed code structure, not a language model. The same changes always produce the same clashes.",
+    "- Source code never leaves the developer's machine. Team sync sends only symbol names, file paths and clash metadata.",
+    "- Languages analyzed in depth: TypeScript, JavaScript and Python (imports, arity, re-exports). By name: Go, Rust, Java, Kotlin, Swift, Ruby, C#, PHP.",
+    "- Agents supported: Claude Code (hooks and plugin), Cursor (hooks and MCP), Codex (MCP and AGENTS.md), GitHub Actions (CI).",
+    "- Price: free for everything on one machine. Team sync (cross-machine) is a paid plan (not yet launched).",
+    `- Install: \`npm i -g lanekeeper && lk init\` (requires Node 22.13+, git 2.38+). Version ${cli.version}.`,
+    "- License: Apache-2.0 (CLI, daemon, hooks, Action).",
+    `- Repository: ${SITE.repo}`,
+    `- Website: ${SITE.url}`,
     "",
     "## Docs",
     "",

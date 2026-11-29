@@ -10,6 +10,13 @@ the billing migration, each in its own git worktree. Each one finishes, its test
 
 Then two of them merge and main is broken.
 
+**Key takeaways:**
+
+- Parallel AI coding agents can break each other's code even when each passes its own tests and git merges without a conflict.
+- Git compares lines, not intent: a changed function signature in one branch and a call to the old signature in another merge cleanly and break at runtime.
+- Lanekeeper solves this with ten deterministic rules that compare lanes in real time, without calling a language model. It is measured against 187 clash scenarios (33 from open-source projects) and publishes precision and recall per rule with every release.
+- The analysis runs locally; source code never leaves the developer's machine.
+
 ## A merge without a conflict
 
 Here is the smallest version of it. In one worktree, Claude adds an option to `login()`:
@@ -66,9 +73,19 @@ gets turned off.
 
 ## How we measure it
 
-Every rule is checked against a corpus of clash scenarios, including real code from open-source projects such as
-FastAPI, Requests, Hono, Express and Zod. Each scenario stages two lanes and says which clashes should and should
-not appear. We publish precision and recall per rule with every release, and a release doesn't ship if
-high-severity precision drops below 95%.
+Every rule is checked against 187 clash scenarios (33 derived from real code in open-source projects including
+FastAPI, Requests, Hono, Express and Zod; 154 synthetic). Each scenario stages two lanes and says which clashes
+should and should not appear. High-severity precision and recall are both 100% on the realistic subset. We publish
+precision and recall per rule with every release, and a release doesn't ship if high-severity precision drops
+below 95%.
 
-Lanekeeper is free on your own machine. [Try the quick start](/docs/quick-start): it takes about two minutes.
+Lanekeeper is free on your own machine and works with Claude Code, Cursor and Codex.
+[Try the quick start](/docs/quick-start): it takes about two minutes.
+
+## Further reading
+
+- [Quick start](/docs/quick-start): install and see your first clash in two minutes.
+- [Rules reference](/docs/rules): the ten rules and what each one catches.
+- [Concepts](/docs/concepts): lanes, clashes, claims and the merge plan.
+- [How to run multiple AI coding agents](/blog/running-multiple-ai-coding-agents): a practical guide to the worktree pattern.
+- [Ten rules for catching agent conflicts](/blog/ten-rules-for-catching-agent-conflicts): how each rule works and how they're measured.

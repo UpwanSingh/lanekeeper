@@ -98,3 +98,4 @@ to merge the lanes in.
 - [Concepts](/docs/concepts): lanes, clashes, claims and the merge plan.
 - [Rules](/docs/rules): what each rule catches.
 - [Claude Code](/docs/claude-code): warn mode, block mode and the plugin.
+- [How to run multiple AI coding agents](/blog/running-multiple-ai-coding-agents): the worktree pattern and coordination strategies.

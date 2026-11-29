@@ -3,7 +3,7 @@ import Install from "../components/Install.astro";
 import Road from "../components/Road.astro";
 import { PLANS } from "../data/plans.ts";
 import { RULES } from "../data/rules.ts";
-import { organization, softwareApplication, website } from "../data/site.ts";
+import { organization, softwareApplication, softwareSourceCode, website } from "../data/site.ts";
 import bench from "../generated/bench.json";
 import example from "../generated/example.json";
 import Base from "../layouts/Base.astro";
@@ -68,7 +68,7 @@ const faq = [
   title="Lanekeeper: keep every AI coding agent in its lane"
   description={DESCRIPTION}
   bareTitle
-  jsonLd={[organization(), website(), softwareApplication(DESCRIPTION)]}
+  jsonLd={[organization(), website(), softwareApplication(DESCRIPTION), softwareSourceCode()]}
 >
   <section class="hero" aria-labelledby="hero-title">
     <div class="wrap">

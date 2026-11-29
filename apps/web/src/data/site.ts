@@ -34,7 +34,12 @@ export function organization(): JsonLd {
     name: SITE.name,
     url: SITE.url,
     logo: `${SITE.url}/favicon.svg`,
-    sameAs: [SITE.repo],
+    sameAs: [SITE.repo, "https://www.npmjs.com/package/lanekeeper"],
+    contactPoint: {
+      "@type": "ContactPoint",
+      contactType: "technical support",
+      url: `${SITE.repo}/issues`,
+    },
   };
 }
 
@@ -84,6 +89,19 @@ export function blogPosting(post: {
     datePublished: post.date.toISOString(),
     author: { "@type": "Organization", name: post.author, url: SITE.url },
     publisher: { "@id": ORGANIZATION_ID },
+  };
+}
+
+export function softwareSourceCode(): JsonLd {
+  return {
+    "@context": "https://schema.org",
+    "@type": "SoftwareSourceCode",
+    name: SITE.name,
+    codeRepository: SITE.repo,
+    programmingLanguage: "TypeScript",
+    runtimePlatform: "Node.js",
+    license: "https://www.apache.org/licenses/LICENSE-2.0",
+    author: { "@id": ORGANIZATION_ID },
   };
 }
 
