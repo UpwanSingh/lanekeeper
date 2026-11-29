@@ -4,7 +4,7 @@
 #   docker build -f apps/server/Dockerfile -t lanekeeper-server .
 # The base image is pinned by digest (node:24-slim, multi-arch index) so a rebuild gets what was tested; Dependabot
 # proposes updates. pnpm is the version in package.json's packageManager, checked against its registry sha512.
-FROM node:24-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS build
+FROM node:26-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5 AS build
 WORKDIR /app
 ARG PNPM_VERSION=12.23.0
 ARG PNPM_SHA512=02da94ffaf133f46074322afe552f90d40b5f71ae259aefbccdacc5085b1d617e98d65e0131f5748b9b67445978ee5055d7d59a473f1eef0d504854fefcd5975
@@ -26,7 +26,7 @@ COPY packages/protocol/src ./packages/protocol/src
 COPY packages/rules ./packages/rules
 COPY packages/room/src ./packages/room/src
 
-FROM node:24-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530
+FROM node:26-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=8080 DATABASE_PATH=/data/lanekeeper.sqlite
 WORKDIR /app
 COPY --from=build --chown=node:node /app /app
