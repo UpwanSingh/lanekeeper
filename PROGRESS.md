@@ -166,6 +166,22 @@ race itself is tested on the shared core with a fake host). Outside this pass: `
 prints a clash's `summary` and `detail` as they are, and agents are told to run `lk` commands; the MCP merge plan's
 reasons quote clash summaries, but only between this machine's own lanes.
 
+## Hook latency regression on the macOS runner (2026-11-29)
+
+macOS CI had the hook replay at p50 68–118 ms / p95 96–162 ms (budget 100) and the projection at up to 88 ms
+(budget 50), against p50 44–52 ms in the last runs before the audit fixes. Measured on the build machine as medians
+of 30 rounds of the E2E measurements, builds interleaved: the hook's own cost (p50 minus bare `node -e 0`) was
+12.8 ms at e007905 and 15.2 ms at 93149b2; the projection 14.9 ms and 15.0 ms (no change; 872e657 15.2 ms). Bisected
+over the hook-path commits, the step is 4d8d3ef: the Windows pipe key imported `node:crypto` into `paths.ts`, which
+is in `dist/hook.js`, and loading it took the bundle from 4.2 to 5.4 ms. The key now comes from the global Web
+Crypto; the bundle loads in 4.5 ms and the hook's own cost is 14.0 ms. The rest, about 0.6 ms, is the fixed-sentence
+agent text (d8333f3, 0e9115d, f0e5394: a larger bundle and the message builders), kept. An E2E test pins the modules
+`dist/hook.js` imports. The bigger CI effect was the suite itself: vitest ran the e2e files in parallel, and since the
+audit fixes the projection test has run inside the hook latency window in every macOS run. `e2e/vitest.config.ts`
+now sets `fileParallelism: false`, as the projection test's move to "the serial E2E suite" intended; assertions and
+budgets unchanged. `pnpm check` (793 unit, 1 skipped as before, + 9 e2e) and `pnpm bench` (gates passed) pass. Not
+verified: the CI numbers after this change (no push).
+
 ## Environment (build machine)
 
 - macOS 26.7 arm64, Node 26.12.1, pnpm 12.23 (installed globally via npm; no corepack in Node 26), git 2.56.
