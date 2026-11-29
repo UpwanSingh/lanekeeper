@@ -5,6 +5,7 @@
 //   node apps/web/scripts/indexnow.ts snapshot <file>
 //   node apps/web/scripts/indexnow.ts submit <file>
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
@@ -15,6 +16,10 @@ export const KEY = "101ad597ac7022ae9c7fb0ebc9901b8d";
 const ENDPOINT = "https://api.indexnow.org/indexnow";
 const TIMEOUT_MS = 10_000;
 const MAX_URLS = 10_000;
+
+// Node gives each address 250 ms when a host has IPv4 and IPv6 addresses; on a network without IPv6 a cold IPv4
+// connect can take longer, and then every attempt is dropped (AggregateError ETIMEDOUT) though the host is up.
+setDefaultAutoSelectFamilyAttemptTimeout(2_000);
 
 const dist = fileURLToPath(new URL("../dist/", import.meta.url));
 
@@ -27,9 +32,16 @@ function builtFile(url: string): string {
   return join(dist, path === "/" ? "index.html" : `${path.slice(1)}.html`);
 }
 
-async function fetchText(url: string): Promise<string | undefined> {
-  const res = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS), redirect: "manual" });
-  return res.ok ? await res.text() : undefined;
+/** The page's HTML, or undefined if the host doesn't serve it; a network error gets one retry. */
+async function fetchText(url: string, retries = 1): Promise<string | undefined> {
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS), redirect: "manual" });
+    return res.ok ? await res.text() : undefined;
+  } catch (err) {
+    if (retries === 0) throw err;
+    console.warn(`indexnow: retrying ${url}:`, err instanceof Error ? err.message : err);
+    return fetchText(url, retries - 1);
+  }
 }
 
 /** Sitemap pages whose built HTML differs from what the host serves now, and live pages the build no longer has. */
