@@ -1,0 +1,37 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.UpwanSingh/lanekeeper",
+  "title": "Lanekeeper",
+  "description": "Warns parallel AI coding agents when their changes in other git worktrees would break each other.",
+  "repository": {
+    "url": "https://github.com/UpwanSingh/lanekeeper",
+    "source": "github"
+  },
+  "websiteUrl": "https://lanekeeper.dev",
+  "icons": [
+    {
+      "src": "https://lanekeeper.dev/favicon.svg",
+      "mimeType": "image/svg+xml",
+      "sizes": ["any"]
+    }
+  ],
+  "version": "0.2.1",
+  "packages": [
+    {
+      "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
+      "identifier": "lanekeeper",
+      "version": "0.2.1",
+      "runtimeHint": "npx",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        }
+      ]
+    }
+  ]
+}

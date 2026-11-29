@@ -70,6 +70,11 @@ rule, with examples: [lanekeeper.dev/docs/rules](https://lanekeeper.dev/docs/rul
 | Codex | The MCP server and an `AGENTS.md` section. |
 | GitHub | An Action that comments, annotates, and fails a pull request that breaks another. |
 
+The Claude Code plugin installs from this repository: `/plugin install lanekeeper --marketplace UpwanSingh/lanekeeper`
+(Claude Code 2.1.275 or later; on older versions, `/plugin marketplace add UpwanSingh/lanekeeper`, then
+`/plugin install lanekeeper@lanekeeper`). The MCP server is `lanekeeper mcp`, listed in the MCP Registry as
+`io.github.UpwanSingh/lanekeeper`.
+
 ## Your code stays on your machine
 
 Source code, diffs, file contents and your agents' prompts never leave your machine or your CI. Team sync, if you

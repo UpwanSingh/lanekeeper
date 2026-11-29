@@ -3,6 +3,12 @@ title: Changelog
 description: "What changed in each Lanekeeper release: the CLI and daemon, agent hooks and the MCP server, the GitHub Action, and the team service."
 ---
 
+## 0.2.2 (2026-11-30)
+
+- The MCP server is listed in the official [MCP Registry](https://registry.modelcontextprotocol.io) as
+  `io.github.UpwanSingh/lanekeeper` (the npm package now names that entry), published by the release workflow.
+- The Claude Code plugin carries the release's version and an icon. No change to the CLI, daemon, hooks or Action.
+
 ## 0.2.1 (2026-11-30)
 
 - The npm package now includes the README, the Apache-2.0 LICENSE and the NOTICE; 0.2.0 on npm was published without
