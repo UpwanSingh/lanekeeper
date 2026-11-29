@@ -17,6 +17,7 @@ function keyFacts(): string {
     "- Source code never leaves the developer's machine. Team sync sends only symbol names, file paths and clash metadata.",
     "- Languages analyzed in depth: TypeScript, JavaScript and Python (imports, arity, re-exports). By name: Go, Rust, Java, Kotlin, Swift, Ruby, C#, PHP.",
     "- Agents supported: Claude Code (hooks and plugin), Cursor (hooks and MCP), Codex (MCP and AGENTS.md), GitHub Actions (CI).",
+    "- Claude Code plugin: `/plugin install lanekeeper --marketplace UpwanSingh/lanekeeper`. MCP server: `lanekeeper mcp`, listed in the MCP Registry as `io.github.UpwanSingh/lanekeeper`.",
     "- Price: free for everything on one machine. Team sync (cross-machine) is a paid plan (not yet launched).",
     `- Install: \`npm i -g lanekeeper && lk init\` (requires Node 22.13+, git 2.38+). Version ${cli.version}.`,
     "- License: open core. The CLI, daemon, hooks, MCP server and GitHub Action are Apache-2.0; the team service (hosted service, dashboard, self-hosted server) is proprietary.",

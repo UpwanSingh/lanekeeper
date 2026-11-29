@@ -43,6 +43,13 @@ Instead of project hooks, your team can install the plugin, which also adds a sk
 Claude:
 
 ```text
+/plugin install lanekeeper --marketplace UpwanSingh/lanekeeper
+```
+
+That works in one step on Claude Code 2.1.275 or later: it adds this repository's marketplace if it isn't added
+yet. On older versions, add the marketplace first:
+
+```text
 /plugin marketplace add UpwanSingh/lanekeeper
 /plugin install lanekeeper@lanekeeper
 ```
