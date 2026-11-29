@@ -5,9 +5,16 @@ description: "What changed in each Lanekeeper release: the CLI and daemon, agent
 
 ## 0.2.0 (2026-11-29)
 
-The first public release, on npm as `lanekeeper` (`npm i -g lanekeeper`). It contains everything listed below. (npm
-never reuses a version number, and an earlier, removed package of the same name had used 0.1.0 to 0.1.9.) The single-file
-binaries, the install script, Homebrew and the published GitHub Action follow with the first signed GitHub release.
+The first public release. It contains everything listed below and ships as:
+
+- the npm package `lanekeeper` (`npm i -g lanekeeper`);
+- single-file binaries for macOS (arm64, x64), Linux (x64, arm64) and Windows (x64) on the
+  [GitHub release](https://github.com/UpwanSingh/lanekeeper/releases/tag/v0.2.0), with `SHA256SUMS` signed keylessly
+  by the release workflow, and the install script that checks them (`curl -fsSL https://lanekeeper.dev/install | sh`);
+- Homebrew (`brew install upwansingh/tap/lanekeeper`);
+- the GitHub Action, `UpwanSingh/lanekeeper-action@v1`.
+
+(npm never reuses a version number, and an earlier, removed package of the same name had used 0.1.0 to 0.1.9.)
 
 ### The GitHub Action
 

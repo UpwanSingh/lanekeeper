@@ -9,9 +9,12 @@ analysis runs on your machine; your source code never leaves it.
 [Blog](https://lanekeeper.dev/blog) · [npm](https://www.npmjs.com/package/lanekeeper)
 
 ```sh
-npm i -g lanekeeper
+npm i -g lanekeeper    # or: brew install upwansingh/tap/lanekeeper
 lk init
 ```
+
+Without Node, `curl -fsSL https://lanekeeper.dev/install | sh` installs the signed single-file binary for macOS,
+Linux or Windows from the [latest release](https://github.com/UpwanSingh/lanekeeper/releases/latest).
 
 ## The problem
 
