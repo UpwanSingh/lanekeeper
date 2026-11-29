@@ -1,0 +1,36 @@
+id: r5-ts-glob-soft-001
+lang: ts
+description: Lane a softly claims src/auth/** (and works inside it); lane b edits another file under the claim.
+base:
+  files:
+    src/auth/session.ts: |
+      export interface Session {
+        userId: string;
+        expiresAt: number;
+      }
+
+      export function isExpired(session: Session, now = Date.now()): boolean {
+        return session.expiresAt <= now;
+      }
+    src/auth/tokens.ts: |
+      export function bearer(token: string): string {
+        return `Bearer ${token}`;
+      }
+lanes:
+  a:
+    claims:
+      - { target: "src/auth/**", intent: "Move sessions to sliding expiry", mode: soft }
+    edits:
+      - file: src/auth/tokens.ts
+        replace:
+          from: "return `Bearer ${token}`;"
+          to: "return `Bearer ${token.trim()}`;"
+  b:
+    edits:
+      - file: src/auth/session.ts
+        replace:
+          from: "return session.expiresAt <= now;"
+          to: "return session.expiresAt < now;"
+expect:
+  clashes:
+    - { rule: R5, severity: warn, lanes: [a, b] }

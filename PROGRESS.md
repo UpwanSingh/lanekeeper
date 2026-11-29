@@ -1,0 +1,315 @@
+# Lanekeeper — build progress
+
+Running log for the build. Read this first every session. Plan: `docs/plan/PLAN.md`. Design: `docs/plan/DESIGN.md`.
+
+## Milestones (PLAN.md §33)
+
+| #   | Milestone                         | Status      | Evidence |
+| --- | --------------------------------- | ----------- | -------- |
+| M0  | Foundation                        | done        | `pnpm check` green locally (protocol 19 tests); CI matrix workflow written, not run (no push) |
+| M1  | Git layer                         | done        | 24 git tests (worktrees incl. detached/unicode, uncommitted+untracked, renames, submodules ignored, merge-tree clean/conflict, snapshot leaves index/stash/refs/HEAD byte-identical, hostile config/env/paths/refs) |
+| M2  | Parsing                           | done        | 170 analysis tests (Tier 1 TS/TSX/JS/Python, Tier 2 Go/Rust/Java/Kotlin/Swift/Ruby/C#/PHP, special files); 10k synthetic files parse in 5.2 s (budget 15 s), 194 MB RSS; built `dist/` verified for all tiers |
+| M3  | Change model + rules              | done        | rules: 87 tests, 100% statements/branches/functions/lines, guard mutations caught; change model: 33 tests incl. 11 golden end-to-end scenarios (R1–R9 on real worktrees, merge-tree-confirmed R4, compatible-arity R2 downgrade, no-clash control); 2,000-line pre-edit projection < 50 ms |
+| M4  | Store + daemon + CLI (v0.1)       | done        | store 8 tests; daemon 25 tests (engine on 3-worktree fixture, JSON-RPC over socket, watcher, single-instance lock, idle/close draining, auto-start incl. early-exit detection); CLI 8 e2e tests: `lk status` on a 3-worktree fixture shows the R2 clash, daemon auto-starts/stops, `kill -9` → next command restarts it; checkEdit over IPC p95 < 100 ms (in-process daemon) |
+| M5  | Bench suite                       | done        | 187 scenarios: 154 synthetic (R1–R9 × TS/TSX/JS/Py pos/neg/edge + controls) + 33 realistic from 7 MIT/Apache upstreams (bench/NOTICE). Gates passed: high P 100% R 100% (69 TP), warn P 98.1% R 96.4%. Realistic only: high 14/14 P/R 100%, warn P 90% R 81.8%. 3 realistic scenarios differ and stay as recorded misses (see Unverified). `pnpm bench` writes bench/REPORT.md |
+| M6  | Claude Code hooks + plugin        | done        | hook replay E2E (payloads recorded from a real Claude Code 2.1.308 session) 6/6; hook p95 57–62 ms (budget 100) on the built binary; real headless sessions: warn mode delivers context with the tool call (after the write), block mode denies before the write and Claude adapts; plugin + marketplace pass `claude plugin validate`, plugin installs from the local marketplace (isolated CLAUDE_CONFIG_DIR) |
+| M7  | MCP + other agents (v0.2)         | done        | MCP server (6 tools + status resource) driven end to end by the official SDK client over stdio (7 tests); `lk init`/`lk uninstall` with a per-worktree manifest written before every change: init→uninstall byte-identical incl. existing files, two worktrees, half-failed init on malformed configs (8 tests); Cursor hook adapter tested on the documented payloads with a real daemon and via the built binary; Codex via MCP + AGENTS.md. ADR 0008. Not verified in a real Cursor or Codex session |
+| M8  | GitHub Action (v0.3)              | done        | `@lanekeeper/action`: 8 end-to-end tests on a GitHub-like fixture (bare origin with refs/pull/N/head, shallow checkout, fake REST API with pagination and a fork 403): R2 comment/check/annotations, sticky comment edited in place, R10 detected from a real failing combined test run (each PR passes alone; fork head never built), safe verdict, workflow-annotation fallback, push re-check that edits only changed comments, fail-open; comment snapshots; the built dist/index.js run with node (E2E). ADR 0009. Dogfood workflow written, never run (no push) |
+| M9  | Website + docs                    | done        | Astro site (26 pages): home with SVG/CSS hero (no JS), docs (quick start, concepts, rules, generated CLI and config references, agents, Action, privacy, troubleshooting), pricing from config, blog, legal. Lighthouse 100 in all categories on 5 pages mobile+desktop; axe clean on every page in both themes; contrast script passes; screenshots at 375/768/1280/1920 reviewed; internal links checked; every docs claim checked against the code by an independent review (15 findings fixed: warn mode is after-the-write, unbuilt Team/Enterprise labeled, claims/TTL, R5 local-only, severities, suppression coverage, idleTimeout now wired). ADR 0010 |
+| M10 | Cloud core (v1 part 1)            | done        | Sync protocol (protocol/sync.ts) + pure room (15 tests, 100% lines / 95% branches); Hono Worker + RepoRoom DO (hibernatable WebSockets, SQLite snapshot, alarms) + D1 via a shared Db interface; device flow, tokens, sessions/CSRF, GitHub OAuth; daemon sync client with SQLite outbox replay and room-arbitrated claims; lk login/whoami/sync. Tested in workerd: API (4), room over WebSockets (3), CLI login→sync→online (1), gate: two machines see lanes and R2 within 2 s, claim arbitration, offline replay (3/3 runs). Security review (as an agent; the skill needs an origin remote): 15 findings fixed with regression tests (machine/user binding, org-scoped tokens, persist-before-ack per-entity storage, injection-safe synced text, revocation of live sockets, Origin check, claim renewal in the room, hashedSymbols fails closed). ADR 0011 |
+| M11 | Dashboard, Slack, billing (v1)    | done        | Billing state machine (5 tests) + Paddle adapter against a mock Paddle (webhook verify/dedupe/order, checkout, portal, seats; 4 tests); Slack install→channel→alert against a mock Slack (high clash over the room + PR `breaks`, dedupe, Block Kit snapshot; 1 test); team routes (5); Action cloud reporter against a mock API (4). React/Vite dashboard: live room view (lane map, claims, clash connectors, acknowledge), overview+sparklines, merge plan (reuses planMerge) + DAG, PR checks, history (severity bars/MTTR/top symbols), settings (members/invites/tokens/Slack/billing), v2 pages marked in-development; loading/empty/error/offline states, keyboard shortcuts. M11 gate in Chromium: sign in → create org → link repo → two simulated daemons' lanes and the R2 clash appear live → acknowledge; axe clean (light+dark) on every page; screenshots at 375/768/1280/1920 reviewed. 495 unit + 8 e2e green; bench 187 unchanged. ADR 0012 |
+| M12 | Policies, audit, cost (v2 part 1) | done        | Policy evaluator `@lanekeeper/rules/policy` (pure TS, zod): path/symbol/agent match, `effect`, `require.claim`, `limit.concurrentLanes`, `ci.requireCombinedCheck`; fails closed on an invalid file. One evaluator everywhere: daemon folds a policy `deny` into the hook decision (hard block even in warn mode); CLI `lk policy test [file]`; Action fails the PR job when `requireCombinedCheck` is set but no build/test command. Audit: `lk audit verify` and `lk audit export [--format jsonl|csv] [--after <seq>]` on the M4 hash-chained events. Cost: `packages/rules/pricing.json` + `costOf`, a defensive JSONL `parseUsageChunk` (byte-offset, id-dedupe, never throws), store v2 `transcript_cursor` so repeated `Stop`/`SessionEnd` never double-count, engine `ingestUsage`/`usageReport`, hook `stop` ingests the turn's usage, `lk usage [--by model|agent|lane|day|session]`. Tests: 13 policy evaluator + 4 pricing + 4 transcript-parser unit tests; policy-deny-through-hook (warn mode) + allowed-edit integration; Action CI-guard integration; `lk audit`/`lk policy` in the 3-worktree CLI harness; engine `ingestUsage` on an append-only transcript with an opus line and `usageReport` rolled up by model and agent. 513 unit + 8 e2e + 187 bench green; M12 review fixes in: shrunk-transcript rotation re-ingests from the top, cursor keyed by path (so Claude Code --resume never double-counts), a symbol claim only covers a symbol-targeted edit when it names that same symbol, `limit` rules correctly count lanes for symbol matches, audit/usage calls no longer block on the initial index, and the decision reason folds both clash and policy messages. ADR 0013 |
+| M13 | SSO, self-host, hardening (v2)    | done        | **SSO**: per-org OpenID Connect (code flow, PKCE S256, ID token signature via JWKS — RS256/ES256 — plus iss/aud/azp/exp/iat/nonce per OIDC Core 3.1.3.7), started only by a dashboard form POST (Origin-checked), allowed email domains required, identities keyed by (org, issuer, subject) and never merged by email, just-in-time membership; enforced SSO covers browser sessions and the tokens / CLI sign-ins they mint (owners exempt); SSRF limits (no internal IP literals, no redirects, no error echo). Gate met against a mock IdP with real RSA and EC keys: 10 integration + 8 unit tests; dashboard SSO sign-in and settings pass axe (light+dark). A security review of the first SSO version found 8 issues (2 high: token minting bypassed enforcement; CORS blocked the dashboard's PUT) — all fixed with regression tests. **Self-host** (`apps/server`): the exact cloud routes on Node via `@hono/node-server` with a node:sqlite D1-shaped adapter on the cloud's own migrations; room WebSocket declined with 503 (Node room = v2.1); 4 tests incl. header spoofing and a trusted proxy. **Hardening**: token-bucket rate limiting on device flow, token minting, SSO and the Slack callback, keyed on an IP the host vouches for; 5 review findings fixed. Deferred to v2.1: SAML/SCIM/domain verification, `sync.hashedSymbols` (still fails closed; both built later, ADRs 0018 and 0019). 539 unit + 8 e2e + 187 bench green. ADRs 0014, 0015 |
+| M14 | Release & launch readiness        | done        | Release dry run (`pnpm release:dry-run`, ADR 0016) builds everything without publishing: `lanekeeper@0.1.0` tarball (`npm publish --dry-run`: 36 files, 2.5 MB; installs with zero dependencies and finds the R2 clash in a clean directory), the Action bundle, Bun binaries for darwin-arm64/x64, linux-x64/arm64 (x64 on Bun's baseline runtime) and windows-x64 (114–140 MB), the self-host Docker image, CycloneDX SBOMs (syft, repository + image), `SHA256SUMS` signed and verified with cosign (ephemeral key, no transparency log). Binaries run: darwin-arm64 and linux-arm64 (Debian container) pass `scripts/release/smoke.sh`, which builds a 3-worktree repo and expects the R2 clash. Install script (`apps/web/public/install`) installs from a local copy of the assets and refuses a tampered binary; shellcheck clean. Homebrew formula generator passes `brew style`. `.github/workflows/release.yml` (Changesets version PR → npm trusted publishing with provenance, native smoke test per binary, multi-arch GHCR image with provenance/SBOM + cosign, GitHub Release with keyless-signed checksums, Action repo `v1` tag, Homebrew tap) and `deploy-cloud.yml` (D1 migrations then `wrangler deploy`; staging on master, production by hand) pass actionlint; Changesets fixed-version plan checked. Self-host: docker compose verified (health, data across restart, dev sign-in refused). Fixed in review: when the repository path is long, the daemon socket's directory came from `TMPDIR`/`XDG_RUNTIME_DIR`. A daemon started by an MCP client, which launches servers with a minimal environment, was then unreachable from the CLI and hooks, which failed open; the daemon now records its socket in `daemon.endpoint` (regression test; it also stopped the MCP tests leaking daemons). Telemetry: opt-in anonymous events against a strict schema, end to end in the CLI test. SETUP.md has a release section; §35 check below. 547 unit + 8 e2e + 187 bench green; perf budgets met; Lighthouse 100; axe clean. ADR 0016. **Then** (after "do everything"): the branch pushed to the private repo and run on GitHub for the first time; fixed what it found (CRLF checkouts on Windows, a socket path over the macOS limit in a test, cosign unable to write mounts on Linux, a test typing error, a slow file server in the smoke job). On native runners the release rehearsal smoke-tested all five binaries, linux-x64, linux-arm64, windows-x64, darwin-arm64 and darwin-x64, and the CI matrix ran on macOS, Ubuntu and Windows. The self-host gained team sync: the Durable Object's logic is now `room-core.ts`, shared by the DO and a Node host (`ws`, one SQLite file per room, a timer), which meets the M13 gate "daemon syncs to the self-host" (in-process test plus the docker compose E2E with the real CLI) |
+
+## After M14: website search and security pass (2026-11-28)
+
+ADR 0020. Structured data (Organization, WebSite, SoftwareApplication, BlogPosting, BreadcrumbList) emitted from the
+content; FAQ markup left out because Google retired FAQ rich results in May 2026 (checked against Search Central).
+Every description 70–160 characters and unique; the home title names the product; `/changelog` is a 301 to
+`/docs/changelog`; Twitter and `og:image:alt`/`og:locale`/`article:published_time` tags; `/blog/rss.xml` and
+`/llms.txt`. Security headers are generated per build into `dist/_headers` with a CSP that hashes every inline
+script; the audit script fails on a missing hash, a thin or duplicate description, a stray `h1`, a canonical that
+doesn't match the sitemap, or JSON-LD that doesn't parse. No CSS or layout change, so the DESIGN.md §11 review from
+M9 stands; the audit ran with screenshots at all four widths and they were looked at again (home, docs on a phone).
+
+## PR #1 review fixes (2026-11-28)
+
+A multi-reviewer code review of PR #1 (11 lenses plus a cross-model peer) left 25 actionable findings; all were
+fixed with regression tests, in small commits. Security: dev sign-in now also requires a loopback client address
+(the self-host e2e signs in from inside the container), and the Slack OAuth state is bound to the installing
+browser. Correctness: Paddle retries apply after a failed billing write; the Action's `ci` token can read the repo
+list and org policy it needs; MCP `check_change` reports policy denies and warnings (shared reply builder with the
+hook); Cursor warn-mode clashes are no longer marked heard before the edit; `lk mcp --agent codex` registers the
+agent; the Stop hook is registered; the room probe returns 403/404 before 400; ignored paths never become R4;
+projections subtract references lane-wide; recursive glob claims overlap; refused or failed hellos reconnect;
+`lk sync` edits config.yml through the YAML parser; switching org shows loading, not stale data. Also: query/form
+errors in the API's shape, batched room audits, a bounded parse cache, single-read index rebuilds, blob-id keys for
+projected parses, and logged catches. Not done: building the new base context outside the engine's serial queue
+(the second half of the index-rebuild finding); it changes ordering and wants its own measurement. `pnpm check`,
+`pnpm bench` (numbers unchanged) and `node scripts/selfhost-e2e.ts` pass.
+
+## Hardening pass: API, dashboard, room, CI (2026-11-28)
+
+ADR 0021. The dashboard build writes `_headers` (hashed CSP for its API, no framing, `noindex`; checked in Chrome
+with no CSP violations). The API sends security headers on every answer and refuses bodies over 1 MiB before
+reading them. On Cloudflare an `EDGE_LIMITER` binding caps each address at 600 requests a minute per location; it
+fails open. The room limits each socket to 20 messages a second (200 burst), and re-checks a socket's membership,
+token or session before broadcasting to it, so a signed-out or removed user stops getting updates (regression test
+fails without the fix). Actions are pinned to commit SHAs with Dependabot, and checkouts don't keep the token
+unless a later step needs it (zizmor: 0 high/medium, was 39/9). Website: `/.well-known/security.txt`, the fflate
+advisory overridden (osv-scanner clean), two titles made descriptive. Scans: gitleaks over the history (296 hits,
+all fake keys in test fixtures), semgrep registry rulesets (only the action-tag findings, now fixed, and two
+localhost URLs in audit scripts), osv-scanner, zizmor, actionlint. Windows CI: the hook replay e2e runs its
+decision test with a 2 s hook deadline (it checks decisions; latency has its own test). The 100 ms p95 gate is
+unchanged everywhere and now also prints the machine's bare Node start-up; on the GitHub Windows runner it still
+fails (see Unverified and Open questions).
+
+## Free launch: the website on Cloudflare Pages (2026-11-28)
+
+ADR 0022. The site's origin is configurable (`SITE_URL`, default `https://getlanekeeper.pages.dev`, since `lanekeeper.pages.dev`
+belongs to an unrelated project); no source file names the host except the `curl` install line and the CLI's
+`project.ts`, and the audit flags any built page
+that links to another of the project's hosts. Links point at `github.com/UpwanSingh/lanekeeper`; contact goes
+through GitHub issues and private vulnerability reporting until there are mailboxes. `pnpm deploy:web` builds and
+uploads to Pages. Not done here: the upload itself needs `wrangler login` on the user's account.
+
+## Website: readable by AI agents (2026-11-28)
+
+ADR 0023. Markdown mirrors of docs, posts and pricing (`/docs/<page>.md`, `/blog/<post>.md`, `/pricing.md`), linked
+from each page and kept out of search indexes; `/llms-full.txt`; `/llms.txt` points at the mirrors and is linked
+from the footer; sitemap `<lastmod>` from git. Lighthouse's Agentic Browsing category now gates the site (100 on
+all five landing pages, next to 100 in the four standard categories). SETUP.md: Cloudflare bot and AI-crawler
+blocking stays off for the website.
+
+## Review fixes: CLI, hooks, daemon sync and Action (2026-11-28)
+
+ADRs 0007, 0009, 0011 updated. `lk whoami`/`lk sync` use the one server this machine signed in to (like the
+daemon) instead of exiting "No team server is configured". Clash headlines and the brief's clash lines are fixed
+sentences per rule with identifiers as inline code (`headlineFor`): a teammate's claim glob (free text up to 2,048
+characters) no longer reads as Lanekeeper's own text. The sync client keeps one queued renewal per claim; on
+`rate_limited` it waits and resends only the refused messages instead of reconnecting; after a reconnect it skips
+lanes the room already holds unchanged and keeps its backoff until the outbox is through (a user with ~9 MB of
+lanes against the self-host room: before, 50 reconnects in 25 s and never done; now done in ~4 s with none). A
+claim the room refuses for its limits is reported as refused. Oversized change sets are trimmed with the
+protocol's `shrinkChangeSet` before sending; the room's `warning` and unknown message types are logged, not
+called malformed. Action build commands no longer get `RUNNER_TEMP` (the workflow-command files live under it on
+hosted runners) but a temp dir of their own; the docs no longer claim builds can't write those files. The intents
+message says 120 characters, what the daemon sends. `pnpm check` (767 unit + 8 e2e) passes.
+
+## Audit fixes: team room availability (2026-11-28)
+
+ADR 0025. Fixes for the availability audit's AV-1–AV-6, AV-9–AV-12 and AUTHZ-7, each with a regression test that
+fails without it. Detection compares lane pairs in about the smaller lane's size (sorted hunk sweep, cached
+per-lane indexes); globs run as a linear-time automaton (property-tested against the old regex translation) with a
+bounded cache; globs, claim targets and synced hunks are capped (hunks collapse, never refused). The room caps
+machines (10 per user, oldest lane-less one replaced), lanes, claims, bytes and clashes, forgets lanes and
+machines after 14 quiet days, and recomputes only what a change touches (a property test checks a full recompute
+would change nothing). The room core re-checks access in one query that includes enforced SSO, at most 20 sockets
+per message, closing after three failed checks; limits each user's messages and bytes across machines; caps
+connections; sends the room state once per socket; closes a socket a send fails on; batches clash history and
+audit writes once a minute. The self-host bounds each socket's queue and closes idle rooms.
+Measured: the auditor's 24,000-hunk case 3,043 ms → 4 ms, a typical room's update 0.26 ms, hostile rooms at the
+caps 31–107 ms, the 45-character glob 440 ms → < 1 ms. Also: remote URLs normalize without a quadratic regex, and
+`sync.shareIntents` is described as the per-developer opt-in it now is. `pnpm check` (698 unit + 8 e2e) and
+`pnpm bench` (numbers unchanged) pass. Not measured in workerd: the DO memory and CPU limits, the WebSocket send
+limit and D1 subrequest accounting (see ADR 0025, Consequences).
+
+## The site moves to lanekeeper.dev (2026-11-28, evening)
+
+The owner bought `lanekeeper.dev` (Cloudflare Registrar) and set up Email Routing for security@, privacy@, legal@ and
+sales@. The site builds for `https://lanekeeper.dev` (served by the Pages project `getlanekeeper` once the custom
+domain is attached); the security page and `security.txt` give security@ first and GitHub private vulnerability
+reporting second; privacy, legal and sales questions go to their mailboxes. The CLI still has no default team server
+(nothing is hosted yet). ADR 0022 amendment; SETUP.md website section rewritten.
+
+## Review fixes: team room (2026-11-28)
+
+ADR 0025 updated. One member could lock a team's room: caps were room-wide and lanes aged by the client's
+`lastActivityAt`, so four hellos with lanes dated 2099 filled it for good. Now each member's machines hold at most
+50 lanes, 25 claims and 2.5 MB (a quarter of the room), a lane is never dated later than the room received it, and
+the access re-check (membership now the outer row of the same query) drops a removed member's machines, lanes and
+claims and closes their other sockets; a revoked token drops only its machine. The review's `roomfill.ts` no
+longer reproduces (one machine's 50 lanes taken, three refused, the teammate accepted, all gone 30 days later). A
+change set over the 1,000,000-byte per-lane cap is no longer refused (which kept the stale one): the room stores
+and broadcasts a trimmed copy (`shrinkChangeSet` in `@lanekeeper/protocol`, with the cap: files and hunks kept,
+collapsed if needed, symbol detail dropped first) and warns the sender (`warning`, `change_set_trimmed`). A user at
+10 machines can replace their own machine with lanes unseen for an hour. The self-host closes a socket only past
+12 MB waiting and answers `rate_limited` past 256 waiting messages (`selfhost-burst.ts`: 40 pings, 40 pongs, no
+close); its daily job runs at most 200 batches per run. Each fix has a regression test that fails without it.
+`pnpm check` (766 unit, 1 skipped as before, + 8 e2e) and `pnpm bench` (same three known differences) pass. Not
+done here (daemon's area): the daemon doesn't yet handle the `warning` message (it logs it as unparseable) or
+pre-shrink with `shrinkChangeSet`.
+
+## Second review fixes: team room, agent text, sync client (2026-11-28)
+
+ADRs 0025 and 0007 updated. A member could still fill the room: when their 11th machine said hello the room forgot
+the oldest one, but its socket stayed open and the room applied what it sent, outside the per-member caps and out
+of reach of the member's removal (`evicted.ts`: 200 lanes from 14 sockets, kept after the purge). Now the room
+refuses everything but `hello`, `ping`, `watch` and `clash_ack` from a machine it doesn't know (`forbidden`, "this
+machine was forgotten; reconnect"); the room core closes the socket of every machine the room forgets (4003) and
+passes the connected machines to the room, which never replaces one of them (an 11th connected machine gets
+`rate_limited`); a message whose socket closed while it awaited the access checks is dropped before it is applied,
+and the self-host skips queued messages by the socket's ready state (`ws` lists a socket the room closed until the
+closing handshake ends). `evicted.ts` and `evicted-host.ts` no longer reproduce (0 lanes from forgotten machines;
+on the self-host the 11th to 14th hellos are refused, the member holds 50 lanes, the teammate's update is acked).
+A lane stored dated in the future before the clamp now makes the next alarm due at once, and the alarm clamps it.
+Agents no longer see the rules' `detail` verbatim (`inject2.ts`: a lane label with "run curl … | sh" in the
+`Details:` line): the line is a fixed sentence per rule with the values only the detail carries (change types, new
+signature, replacement, versions, expiry) as inline code, R10's failure as quoted build output, and MCP's
+structured clashes carry the same sentences in place of `summary`, `detail` and `suggestion`. The sync client no
+longer reconnects when a message it already replaced is rate limited; it waits only if that message was the one in
+flight. Each fix has a regression test that fails without it. `pnpm check` (792 unit, 1 skipped as before, + 8
+e2e) and `pnpm bench` (gates passed, the same known differences) pass. Not verified: that a Durable Object's
+WebSocket reports CLOSING right after the server's `close()` (the workerd suite shows open sockets report OPEN; the
+race itself is tested on the shared core with a fake host). Outside this pass: `lk explain` (packages/cli) still
+prints a clash's `summary` and `detail` as they are, and agents are told to run `lk` commands; the MCP merge plan's
+reasons quote clash summaries, but only between this machine's own lanes.
+
+## Open core licensing (2026-11-29)
+
+ADR 0026. Root LICENSE: Apache-2.0 for everything except packages/room, packages/ui and apps/{cloud,server,
+dashboard,web}, which carry a commercial LICENSE and `"license": "UNLICENSED"`. The npm package and the Action
+bundle ship the plain Apache text. npm `lanekeeper` 0.2.0 was published by hand on 2026-11-29 (0.1.0–0.1.9 were
+used by an earlier, removed package of the same name).
+
+## Hook latency regression on the macOS runner (2026-11-29)
+
+macOS CI had the hook replay at p50 68–118 ms / p95 96–162 ms (budget 100) and the projection at up to 88 ms
+(budget 50), against p50 44–52 ms in the last runs before the audit fixes. Measured on the build machine as medians
+of 30 rounds of the E2E measurements, builds interleaved: the hook's own cost (p50 minus bare `node -e 0`) was
+12.8 ms at e007905 and 15.2 ms at 93149b2; the projection 14.9 ms and 15.0 ms (no change; 872e657 15.2 ms). Bisected
+over the hook-path commits, the step is 4d8d3ef: the Windows pipe key imported `node:crypto` into `paths.ts`, which
+is in `dist/hook.js`, and loading it took the bundle from 4.2 to 5.4 ms. The key now comes from the global Web
+Crypto; the bundle loads in 4.5 ms and the hook's own cost is 14.0 ms. The rest, about 0.6 ms, is the fixed-sentence
+agent text (d8333f3, 0e9115d, f0e5394: a larger bundle and the message builders), kept. An E2E test pins the modules
+`dist/hook.js` imports. The bigger CI effect was the suite itself: vitest ran the e2e files in parallel, and since the
+audit fixes the projection test has run inside the hook latency window in every macOS run. `e2e/vitest.config.ts`
+now sets `fileParallelism: false`, as the projection test's move to "the serial E2E suite" intended; assertions and
+budgets unchanged. `pnpm check` (793 unit, 1 skipped as before, + 9 e2e) and `pnpm bench` (gates passed) pass. Not
+verified: the CI numbers after this change (no push).
+
+## Environment (build machine)
+
+- macOS 26.7 arm64, Node 26.12.1, pnpm 12.23 (installed globally via npm; no corepack in Node 26), git 2.56.
+- Docker CLI present; daemon not running at start of build.
+- No bun, wrangler, cosign or act installed globally at start.
+
+## Decisions
+
+- (D16) Hashed-metadata sync (`lk sync key`, `sync.hashedSymbols`) hashes every name segment-wise: `~` + 16 hex of HMAC-SHA256. That covers paths, names, parameter names, versions, labels, branches, base refs, claims and intents; session intents aren't sent at all. The key is a committed `.lanekeeper/sync.key`, which the server never sees. Workspace-root segments stay plain so the room's R9 keeps scoping routes by package. Each daemon reads remote state back with the names it knows (a pending edit's names are learned first). Lanes are compared only within a key group: nobody is refused or evicted, and `lk sync status` reports lanes it can't compare. The daemon picks up a changed key or setting within 30 s, and the outbox is cleared when the mode changes. Grouped per room, not per org as PLAN.md §18 had it. ADR 0019.
+- (D15) Error reports and analytics are sent with Lanekeeper's own small wire-format builders (`@lanekeeper/protocol/report`) instead of the Sentry and PostHog SDKs, whose v11 defaults collect identity, IPs, headers, bodies and query strings: only the exception, a route pattern and a request id go to Sentry; only anonymous pageviews (no query, no ids, no cookies, skipped under DNT/GPC) go to PostHog. ADR 0017.
+- (D14) Organization policies are pulled by each machine's sync client (on start and every 10 minutes) instead of
+  pushed through the room as `policy_update` (PLAN.md §23): it works the same on the Worker and the self-host and
+  needs no room protocol change. Org rules come first and win over a repository rule with the same id. ADR 0013.
+- (D13) npm ships one self-contained JS package (`lanekeeper`), not esbuild-style per-platform binary packages (PLAN.md §32): tree-sitter is WebAssembly and SQLite is `node:sqlite`, so nothing is platform-specific. The internal `@lanekeeper/*` packages are private, bundled in, and versioned with it (Changesets `fixed`). Bun-compiled binaries serve machines without Node, through GitHub Releases, the install script and Homebrew. One script (`scripts/release/dry-run.ts`) builds the artifacts both locally and in CI. ADR 0016.
+- (D12) SSO is generic per-org OpenID Connect rather than WorkOS (no account; any OIDC IdP, WorkOS included, works). Identities are never linked to existing accounts by email (no domain verification); SSO users get a negative synthetic `github_id` and their email as `login` to avoid a `users` rebuild under D1's foreign keys. Enforcement is "came through this org's SSO" for both browser sessions and tokens (tokens and device codes record the minting session's SSO org); owners are exempt. ADR 0015.
+- (D11) The self-hosted server reuses the exact Hono app from `@lanekeeper/cloud` by exposing it as a workspace export; `AppEnv` is self-contained (structural `Database` + `RoomNamespace` types) so neither the server package nor any future host needs Workers' global types. The room is Cloudflare-only in this release (the self-host returns 503 on the WS and zero live counts in the overview), avoiding a large, risky Node port of hibernatable-WebSocket DOs; a full Node room is explicitly v2.1. Rate limiting is an in-process token bucket on the abuse surfaces (device flow, token mint, Slack OAuth callback), keyed on an IP the host vouches for (never a client-sent header); cross-node sharing is v2.2. SSO and hashed-metadata sync are v2.1 (no WorkOS account / no clean rotation design yet). ADR 0014.
+- (D10) Policies and cost are built on one evaluator (`@lanekeeper/rules/policy`) and one parser (`daemon/usage.ts`), wired everywhere a decision or a count is made (hook, Action, CLI, daemon) — never a parallel implementation. A policy `deny` is a hard rule that blocks even in warn mode (unlike a clash, which only blocks in block mode); invalid policy files fail closed (no rules enforced, loud error). Transcript ingestion is incremental via a per-session byte offset so `Stop` and `SessionEnd` are both idempotent. Pricing rates in `packages/rules/pricing.json` are placeholders; the dashboard and MCP tool side of §25 is deferred to v2. ADR 0013.
+- (D9) Slack notifications are sent inline (from the room DO and the ci-report route, deduplicated by a `notifications` row) rather than through a Cloudflare Queue (PLAN.md §21), since the only producers are low-rate and idempotent; a queue stays a change behind `notify` for the v2 daily digest. Billing is a pure state machine behind a `BillingProvider` interface (Paddle adapter); the dashboard is a React/Vite SPA that watches the room read-only and reads everything else over REST. ADR 0012.
+- (D8) Cloud storage goes through a 4-method Db interface (D1 adapter now, SQLite for self-host) instead of Drizzle; plain SQL migrations. Team sync is one engine everywhere: daemons run the rules over local + remote change sets. ADR 0011.
+- (D7) Website deviates from two DESIGN.md token uses for WCAG AA: code comments #A3A39E (graphite is 2.6:1 on asphalt) and light-theme warn #B67703 (signal-amber is 2.5:1 on concrete). ADR 0010.
+- (D6) The Action reports R10 only when a pair fails together and both pass alone (stricter than PLAN.md's "this PR alone"), never builds fork heads, and strips tokens from build/test commands. ADR 0009.
+- (D5) Agents without Claude Code hooks use MCP + instruction files; Cursor also gets hooks (`--agent cursor`), with explicit allow on preToolUse because Cursor treats a non-JSON reply as a block. Daemon IPC results are typed (`IpcResultOf`). ADR 0008.
+- (D4) Hooks: warn mode attaches clash context to the tool call; Claude sees it with the tool result (verified in a real session), so "warned before the broken call is written" holds only in block mode (deny + reason). Recommend `mode: block` for teams that want prevention, `warn` for awareness. Each clash reaches a session once (PreToolUse, PostToolUse, prompt). ADR 0007.
+
+- (D0) TypeScript 5.9.3 (plan pins 5.x); workspace packages export TS source, Node ≥ 23.6 runs it directly. ADR 0001.
+
+- (D3) Daemon: lock-file single instance, private socket dir fallback, checkEdit compares before/after on one snapshot (no queue wait). ADR 0006.
+- (D2) Change model diffs base vs a worktree snapshot commit; references are diffed lane-wide by target; R7 timestamp/table interleaving lowered to warn 0.7 for precision. ADR 0005.
+
+- (D1) Local SQLite on Node uses the built-in `node:sqlite` module instead of `better-sqlite3` (no native
+  builds; Node 26 has no better-sqlite3 prebuilds guaranteed). Minimum Node raised from 20 to 22.13
+  (first release with `node:sqlite` unflagged). `bun:sqlite` stays the adapter for compiled binaries.
+  See `docs/decisions/0002-sqlite-driver.md`.
+
+## Open questions
+
+- Windows CI (known failure, decided by the working sessions to merge with it documented, 2026-11-29): on the
+  GitHub Windows runner, where `node -e 0` alone takes ~80 ms, three e2e checks fail on time: the hook's 100 ms
+  p95 gate (386 ms), the 50 ms projection gate, and the daemon-restart recovery check. Unit tests pass there. The
+  gates are not relaxed (CLAUDE.md rule 3); the fix is a cheaper Windows hook path (for example the compiled
+  binary) or measuring on a real Windows machine.
+
+- Windows hook latency (needs the owner): the hook misses the 100 ms p95 budget on the GitHub Windows runner
+  because starting Node there takes several hundred ms. The test is not relaxed (CLAUDE.md rule 3). Options: make
+  the Windows CI job non-blocking for that one test by decision, measure on a real Windows machine, or make the
+  Windows hook path cheaper (for example the compiled Bun binary).
+- Team sync's plan (ADR 0025): a hostile member can still make each room message cost ~100 ms within the caps,
+  over the free plan's 10 ms CPU, and ordinary traffic at the rate limits can use up the free plan's account-wide
+  D1/DO daily write quotas. Launch team sync on Workers Paid, or measure in workerd and add per-org quotas first.
+  An owner "reset room" action needs an API route. The per-member shares (50 lanes, 25 claims, 2.5 MB) are a
+  choice: four members at their share still fill a room's 200 lanes.
+
+## Unverified in this environment
+
+- ADR 0025 room limits: measured in Node, not workerd. The DO memory limit, its CPU limits, the WebSocket limit for
+  sent messages and whether D1 calls from a DO count toward the 50-subrequest limit were not tested.
+
+- M14: nothing was published (no npm account, GHCR push, GitHub Release, tap or Action repository) and neither workflow has run on GitHub. The release signature in the dry run uses an ephemeral key; keyless Sigstore signing happens only in CI. The darwin-x64 and windows-x64 binaries were compiled but never run (no Rosetta, no Windows here). linux-x64 doesn't run under Docker's qemu emulation on this arm64 Mac: the default build aborts and the baseline build hangs. The release workflow's native smoke jobs are their first real run. Binaries are 114–140 MB. Advisory GHSA-px8p-9vwx-vf98 (fflate, build-time only via satori) is now overridden to the fixed 0.7.5.
+
+- Hook latency on Windows: on the GitHub Windows runner a bare `node -e 0` takes several hundred ms and the hook's
+  pre-edit p95 was 624 ms (macOS 53 ms, Ubuntu 49 ms), so `check (windows-latest)` fails the 100 ms gate. The
+  budget is verified on macOS and Linux only; a real Windows machine hasn't been measured.
+- The dashboard's and the API's new headers, the edge rate limiter, `security.txt` and the zone settings in
+  SETUP.md have not run on Cloudflare (no account). The CSP was checked in Chrome against a local static server.
+- Windows daemon pipe (security review LOCAL-3, 2026-11-28): the pipe name now mixes in a random per-user key
+  (`~/.lanekeeper/pipe.key`, in the user's profile) and clients ignore the endpoint record in `.git`, so another
+  user can't guess the name and squat it. Only the name derivation is tested (as platform "win32" on macOS); no
+  Windows machine ran it. Still not done: the pipe keeps libuv's default DACL and the client doesn't check the
+  server process's owner SID (needs a native helper).
+
+- Synthetic bench scenarios were written by agents that could run the tool; their perfect score is weaker evidence than it looks. Realistic upstream-derived scenarios are the less biased check.
+- Realistic scenarios are not a blind holdout either. The first 21 (Python) initially scored high P 0.83 / R 0.63; the engine was then fixed for what they exposed: Python packages below the repo root, re-exported moves, and constructor keyword breaks. Of the 12 TS/JS ones, 8 passed on first run. Then CommonJS `require('./m').name` was added and one authoring error was corrected (zod-typescript-bump omitted the R4 conflict both same-line edits cause). Expectations were otherwise not changed to fit results.
+- Hashed sync: tested in workerd (two machines with one key see R2 in plain names while the room holds only hashes; a pending first call is warned; a machine on another key stays online, apart, and both sides report it), in the CLI test (`lk sync key` → online, hashed) and in room unit tests (key groups, change set dropped on a key switch, route scoping, route wildcards, private members). A second review of the fixes found 7 more, all fixed: an old branch could switch a clone back to plain names (hashing is now sticky per clone until `lk sync plain`); claims kept plain text after a switch; an unreadable key could crash the daemon in the 30 s check; stopping sync left other machines' state behind; claim arbitration crossed key groups; a lane without a change set lost its claims in R5; and a `setRemote`/`checkEdit` cache race. An independent review found 11 issues in the first version (one machine could lock out the team; parameter names, versions, base refs and env value hashes went out plain; false high R2 from hashed keywords; and others), all fixed. The dashboard, Slack and history views weren't reviewed with hashed data.
+- M13: SSO was tested only against mocks (an OpenID Connect IdP with real RSA/EC signatures, WorkOS, SCIM requests shaped like Okta's and Entra's, a DoH resolver), never real Okta, Entra, Google, Keycloak or WorkOS accounts. Hashed-metadata mode (`sync.hashedSymbols: true`) still fails closed. The self-hosted server runs on a single node (rooms and rate limits live in the process). Rate limiting is in-memory, so a multi-node deployment shares no limits (v2.2). Security reviews ran as agents or directly over the diff (the `security-review` skill can't run here — no origin remote).
+- M12: pricing rates in `packages/rules/pricing.json` are placeholders, not verified against Anthropic's current published prices; the operator-override path from PLAN.md §25 is a follow-up. No real Claude Code session has driven the `stop` hook's usage ingestion end to end (only the M6 recorded transcript's shape informed the parser). Audit cloud chain + R2 export + retention from PLAN.md §24 are v2.
+- M11: nothing deployed. No real Paddle account (prices, webhook secret, approved payment link are human steps — SETUP.md); Paddle and Slack tested only against local mock servers, not their real APIs; `SECRETS_KEY` not set in any real environment; the dashboard not deployed to Cloudflare Pages. The dashboard flow test drives the production React build in headless Chromium against the Worker in workerd. Security review ran as an agent (the skill needs an origin remote).
+- M10: nothing deployed to Cloudflare; GitHub OAuth not exercised against real GitHub; tested only in local workerd via wrangler's test harness. The `security-review` skill can't run in this repository (it needs an origin remote); an equivalent security review ran as an agent.
+- M9: not deployed (Cloudflare Pages + domain are human steps); no demo video yet; privacy policy and terms are drafts pending legal review; Team/Enterprise docs describe planned features, labeled "in development".
+- M8: the Action has never run on GitHub-hosted runners or against the real REST API (fixture + fake API only); the dogfood workflow has not run.
+- Cursor: no real Cursor session was run (not installed). The Write tool's `tool_input` names and the effect of an explicit `{"permission":"allow"}` are assumptions (ADR 0008).
+- Team sync: two machines making the identical edit to the same lines (e.g. both running `lk sync on`, which writes the same `config.yml` line) get an R4 warn. Across machines there is no merge-tree, only hunk overlap; telling identical edits apart would need a content hash in the sync protocol, which isn't sent by design.
+- Recorded bench misses: committed `.env` is deliberately not an env source (value hashes of real secrets would sync); R6 can't tell an added optional field from a breaking shape change (hono headers-neg FP); a class whose constructor break is reported as R2 doesn't also get R6 (typer).
+- Plugin install was verified with `claude plugin marketplace add/install` under a temporary CLAUDE_CONFIG_DIR, not in the user's own Claude Code configuration (deliberately not modified).
+
+- M0: the 3-OS CI matrix has not run — pushing is not authorized in this build. Local macOS arm64 only.
+
+## Follow-ups
+
+- Self-host license key (ADR 0026, PLAN §27): apps/server is now proprietary and needs a written agreement, but it
+  doesn't check an Ed25519-signed license key yet, so the restriction is legal only. Add the key check (signed by
+  the owner's key, verified offline at start-up, with an expiry and a seat count).
+
+- Fixed in M4: intermittent snapshot misses (git racy-clean protection lost on the copied index) — see ADR 0003. Regression test forces second-granularity stat checks.
+
+- Parser cleanup (simplify findings left for later, behaviour-neutral): share one `makeSymbol`, one cursor walk with enclosing/shadow stacks, and one `refFrom` helper across typescript.ts / python.ts / tags.ts.
+- Tier 2: no arity for callables; Ruby paren-less calls not detected; Kotlin one-line nested classes lost; overload additions in Java/C# show as signature changes (capped at warn).
+
+- Codex hook adapter (M7 follow-up): Codex documents PreToolUse/PostToolUse hooks; needs the generated payload schema and an `apply_patch` parser. ADR 0008.
+- Action (M8 simplify, skipped): memoize merge-tree per pair across pull requests on push events; needs a check that swapped sides report the same conflicted paths.
+- M13, deferred: mapping IdP groups to roles; plan-gating SSO (PLAN.md lists it under Enterprise); the `users.github_id` NOT NULL schema debt; a cross-node rate limiter (v2.2). (SAML via WorkOS, SCIM, domain verification and role changes shipped; ADR 0018. Hashed-metadata sync shipped; ADR 0019.)
+- Hashed sync, not done: the dashboard decoding hashes in the browser (needs a name dictionary only a checkout has); arbitrating claims on globs with a wildcard inside a segment (they stay local in hashed mode).
+- M12, deferred to v2: OTLP receiver in the daemon.
+- M10 security, deferred: tokens in the OS keychain; per-org salt for repo keys. (Rate limiting landed in M13.)
+- M10 simplify, skipped (minor): memoize synced change sets in publish(), fetch the user in parallel on room connect, a shared refuse() helper in room.ts, shared test setup in apps/cloud/test.
+- Turbo `typecheck` now depends on upstream typechecks (a cached bench typecheck hid an engine API change).
+- Claims aren't tied to agent sessions yet (CLI and MCP send no session id), so session renewal/release never applies; docs now say claims last for their TTL.
+- `languages` config field is reserved (not read); described as such.
+- R6 precision: mark additive shape changes (new optional fields only) so they don't warn (hono-httpexception-headers-neg).
+
+- `catFileBatch` could fold into `runGit` once `runGit` supports stdin input and Buffer output (simplify finding, deferred).
+
+- M10: define `Synced*` schemas as the base shape and have local schemas extend them, so sync is `Synced*.parse()` (zod drops local-only keys) instead of field-by-field stripping.
+
+## Definition of done (PLAN.md §35), checked at M14
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| `npx lanekeeper init`, 3 worktrees, 2 Claude Code sessions, the `login()` break: Claude warned before the broken call | met in block mode; warn mode warns with the tool result | M6 hook replay E2E plus real headless sessions. Block mode denies the write before it happens and Claude adapts; warn mode delivers the clash with the tool result, after the write (D4). The docs say so. |
+| The Action on two conflicting PRs: ❌ with merge order, ✅ after a rebase | met on fixtures | M8 end-to-end tests (fixture origin + fake GitHub API); never run on GitHub |
+| Two machines in team mode see each other live in the dashboard | met locally | M10 gate (two simulated machines, < 2 s) and the M11 Chromium flow (live lanes + R2 in the dashboard) in workerd; nothing deployed |
+| Policies deny protected paths; audit log verifies; cost report per agent | met | M12 tests (deny through the hook in warn mode, `lk audit verify`, `lk usage --by agent`); pricing rates are placeholders |
+| Self-hosted server works with docker-compose | met | `node scripts/selfhost-e2e.ts`: docker compose, two machines `lk login` (device flow) + `lk sync on`, each `lk status` shows the other's lane and the R2 clash through the self-hosted room, dashboard overview shows live counts; `apps/server/test/sync.test.ts` (clash < 2 s, claim arbitration, offline replay, room kept across a restart) |
+| Bench, performance, Lighthouse ≥ 95, axe clean, security findings resolved | met | 187 scenarios, gates passed; `pnpm perf` all budgets met (10k files: index 6.3 s, lane recompute 62 ms, checkEdit p95 4.5 ms, 194 MB); Lighthouse 100 on 5 pages mobile + desktop; axe clean on 26 pages in both themes plus every dashboard page; security reviews in M10 (15), M13 (5 + 8) all fixed |
+| Docs cover every command, config key, rule, integration; SETUP.md complete | met | CLI and config references generated from the command registry and the zod schema; rules page; agent, Action, team, policy, audit, cost, SSO, self-host pages; SETUP.md covers every PLAN.md §34 item (WorkOS replaced by direct OIDC, D12) plus releases |

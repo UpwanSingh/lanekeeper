@@ -1,0 +1,76 @@
+id: r8-npm-lockfile-conflict-001
+lang: json
+description: Both lanes add a different date library right after axios; package.json and package-lock.json both conflict in git.
+base:
+  files:
+    package.json: |
+      {
+        "name": "dashboard",
+        "version": "2.0.0",
+        "private": true,
+        "dependencies": {
+          "axios": "^1.7.7"
+        }
+      }
+    package-lock.json: |
+      {
+        "name": "dashboard",
+        "version": "2.0.0",
+        "lockfileVersion": 3,
+        "requires": true,
+        "packages": {
+          "": {
+            "name": "dashboard",
+            "version": "2.0.0",
+            "dependencies": {
+              "axios": "^1.7.7"
+            }
+          },
+          "node_modules/axios": {
+            "version": "1.7.7",
+            "resolved": "https://registry.npmjs.org/axios/-/axios-1.7.7.tgz",
+            "integrity": "sha512-S4kL7XrjgBmvdGut0sN3yJxqYzrDOnivkBiN0OFs6hLiUam3UPvswUo0kqGyhqUZGEOytHyumEdXsAkgCOUf3Q==",
+            "license": "MIT"
+          }
+        }
+      }
+lanes:
+  a:
+    edits:
+      - file: package.json
+        replace:
+          { from: "\"axios\": \"^1.7.7\"\n", to: "\"axios\": \"^1.7.7\",\n    \"dayjs\": \"^1.11.13\"\n" }
+      - file: package-lock.json
+        replace:
+          {
+            from: "        \"axios\": \"^1.7.7\"\n",
+            to: "        \"axios\": \"^1.7.7\",\n        \"dayjs\": \"^1.11.13\"\n",
+          }
+      - file: package-lock.json
+        replace:
+          {
+            from: "      \"license\": \"MIT\"\n    }\n",
+            to: "      \"license\": \"MIT\"\n    },\n    \"node_modules/dayjs\": {\n      \"version\": \"1.11.13\",\n      \"resolved\": \"https://registry.npmjs.org/dayjs/-/dayjs-1.11.13.tgz\",\n      \"integrity\": \"sha512-oaMBel6gjolK862uaPQOVTA7q3TZhuSvuMQAAglQDOWYO9A91IrAOUJEyKVlqJlHE0vq5p5UXxzdPfMH/x6xNg==\",\n      \"license\": \"MIT\"\n    }\n",
+          }
+  b:
+    edits:
+      - file: package.json
+        replace:
+          { from: "\"axios\": \"^1.7.7\"\n", to: "\"axios\": \"^1.7.7\",\n    \"date-fns\": \"^4.1.0\"\n" }
+      - file: package-lock.json
+        replace:
+          {
+            from: "        \"axios\": \"^1.7.7\"\n",
+            to: "        \"axios\": \"^1.7.7\",\n        \"date-fns\": \"^4.1.0\"\n",
+          }
+      - file: package-lock.json
+        replace:
+          {
+            from: "      \"license\": \"MIT\"\n    }\n",
+            to: "      \"license\": \"MIT\"\n    },\n    \"node_modules/date-fns\": {\n      \"version\": \"4.1.0\",\n      \"resolved\": \"https://registry.npmjs.org/date-fns/-/date-fns-4.1.0.tgz\",\n      \"integrity\": \"sha512-Ukq0owbQXxa/U3EGtsdVBkR1w7KOQ5gIBqdH2hkvknzZPYvBxb/aa6E8L7tmjFtkwZBu3UXBbjIgPo/Ez4xaNg==\",\n      \"license\": \"MIT\"\n    }\n",
+          }
+expect:
+  clashes:
+    - { rule: R8, severity: warn, lanes: [a, b] }
+    - { rule: R4, severity: high, lanes: [a, b] }
+    - { rule: R4, severity: high, lanes: [a, b] }

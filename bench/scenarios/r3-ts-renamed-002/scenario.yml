@@ -1,0 +1,48 @@
+id: r3-ts-renamed-002
+lang: ts
+description: Lane a renames getUser to fetchUser (updating its caller); lane b adds a new call to getUser.
+base:
+  files:
+    src/users.ts: |
+      export interface User { id: string; email: string }
+
+      export async function getUser(id: string): Promise<User> {
+        const res = await fetch(`/api/users/${encodeURIComponent(id)}`);
+        if (!res.ok) throw new Error(`user ${id}: ${res.status}`);
+        return (await res.json()) as User;
+      }
+    src/routes.ts: |
+      import { getUser } from "./users";
+
+      export async function showProfile(id: string) {
+        const user = await getUser(id);
+        return user.email;
+      }
+lanes:
+  a:
+    edits:
+      - file: src/users.ts
+        replace:
+          from: "export async function getUser("
+          to: "export async function fetchUser("
+      - file: src/routes.ts
+        replace:
+          from: 'import { getUser } from "./users";'
+          to: 'import { fetchUser } from "./users";'
+      - file: src/routes.ts
+        replace:
+          from: "await getUser(id)"
+          to: "await fetchUser(id)"
+  b:
+    edits:
+      - file: src/admin.ts
+        write: |
+          import { getUser } from "./users";
+
+          export async function impersonate(id: string) {
+            const user = await getUser(id);
+            return { as: user.id, email: user.email };
+          }
+expect:
+  clashes:
+    - { rule: R3, severity: high, symbols: ["ts:src/users.ts#getUser"], lanes: [a, b] }

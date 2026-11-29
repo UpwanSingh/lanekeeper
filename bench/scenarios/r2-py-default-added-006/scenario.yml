@@ -1,0 +1,37 @@
+id: r2-py-default-added-006
+lang: py
+description: Lane a adds an optional reason="manual" to deactivate_user; lane b's new one-argument call still fits. Warn only.
+base:
+  files:
+    app/__init__.py: ""
+    app/users.py: |
+      import logging
+
+      log = logging.getLogger(__name__)
+
+
+      def deactivate_user(user_id: int) -> None:
+          log.info("deactivating user %s", user_id)
+lanes:
+  a:
+    edits:
+      - file: app/users.py
+        replace:
+          from: |-
+            def deactivate_user(user_id: int) -> None:
+                log.info("deactivating user %s", user_id)
+          to: |-
+            def deactivate_user(user_id: int, reason: str = "manual") -> None:
+                log.info("deactivating user %s (%s)", user_id, reason)
+  b:
+    edits:
+      - file: app/gdpr.py
+        write: |
+          from app.users import deactivate_user
+
+
+          def handle_erasure_request(request) -> None:
+              deactivate_user(request.user_id)
+expect:
+  clashes:
+    - { rule: R2, severity: warn, symbols: ["py:app/users.py#deactivate_user"], lanes: [a, b] }

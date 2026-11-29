@@ -1,0 +1,38 @@
+{
+  "name": "web",
+  "license": "UNLICENSED",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "generate": "node scripts/generate.ts",
+    "dev": "node scripts/generate.ts && astro dev",
+    "build": "node scripts/generate.ts && astro build",
+    "preview": "astro preview",
+    "audit": "node scripts/audit.ts",
+    "contrast": "node scripts/contrast.ts",
+    "typecheck": "node scripts/generate.ts && astro check",
+    "lighthouse": "node scripts/lighthouse.ts"
+  },
+  "dependencies": {
+    "@astrojs/rss": "^4.0.19",
+    "@astrojs/sitemap": "3.7.6",
+    "@fontsource/overpass": "5.3.0",
+    "@fontsource/overpass-mono": "5.3.0",
+    "@lanekeeper/ui": "workspace:*",
+    "astro": "7.4.13"
+  },
+  "devDependencies": {
+    "@astrojs/check": "0.9.12",
+    "@axe-core/playwright": "4.14.1",
+    "@lanekeeper/daemon": "workspace:*",
+    "@lanekeeper/hooks": "workspace:*",
+    "@lanekeeper/protocol": "workspace:*",
+    "@resvg/resvg-js": "2.6.2",
+    "chrome-launcher": "1.2.3",
+    "lanekeeper": "workspace:*",
+    "lighthouse": "13.6.0",
+    "playwright": "1.65.1",
+    "satori": "0.63.2",
+    "zod": "^4.6.7"
+  }
+}

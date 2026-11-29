@@ -1,0 +1,30 @@
+id: r4-tsx-separated-neg-001
+lang: tsx
+description: Lanes edit two different components in the same file, separated by unchanged lines; git merges cleanly.
+base:
+  files:
+    src/components/Badges.tsx: |
+      export function StatusBadge({ status }: { status: "open" | "closed" }) {
+        const label = status === "open" ? "Open" : "Closed";
+        return <span className={`badge badge-${status}`}>{label}</span>;
+      }
+
+      export function CountBadge({ count }: { count: number }) {
+        if (count === 0) return null;
+        return <span className="badge badge-count">{count > 99 ? "99+" : count}</span>;
+      }
+lanes:
+  a:
+    edits:
+      - file: src/components/Badges.tsx
+        replace:
+          from: 'const label = status === "open" ? "Open" : "Closed";'
+          to: 'const label = status === "open" ? "Active" : "Archived";'
+  b:
+    edits:
+      - file: src/components/Badges.tsx
+        replace:
+          from: "if (count === 0) return null;"
+          to: "if (count <= 0) return null;"
+expect:
+  clashes: []

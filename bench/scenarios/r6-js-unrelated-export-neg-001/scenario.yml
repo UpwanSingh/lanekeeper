@@ -1,0 +1,34 @@
+id: r6-js-unrelated-export-neg-001
+lang: js
+description: Lane a adds a z field to Point; lane b only calls distance() from the same module, which did not change.
+base:
+  files:
+    src/geometry.js: |
+      export class Point {
+        x = 0;
+        y = 0;
+      }
+
+      export function distance(a, b) {
+        return Math.hypot(a.x - b.x, a.y - b.y);
+      }
+lanes:
+  a:
+    edits:
+      - file: src/geometry.js
+        replace:
+          from: "  y = 0;\n"
+          to: "  y = 0;\n  z = 0;\n"
+  b:
+    edits:
+      - file: src/route.js
+        write: |
+          import { distance } from "./geometry.js";
+
+          export function routeLength(points) {
+            let total = 0;
+            for (let i = 1; i < points.length; i++) total += distance(points[i - 1], points[i]);
+            return total;
+          }
+expect:
+  clashes: []

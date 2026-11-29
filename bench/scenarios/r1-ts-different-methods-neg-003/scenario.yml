@@ -1,0 +1,36 @@
+id: r1-ts-different-methods-neg-003
+lang: ts
+description: Lanes edit different methods of one class; that is not R1 on the class or on either method.
+base:
+  files:
+    src/invoice-service.ts: |
+      export class InvoiceService {
+        private readonly prefix = "INV";
+
+        total(lines: number[]): number {
+          return lines.reduce((sum, n) => sum + n, 0);
+        }
+
+        label(id: number): string {
+          return `${this.prefix}-${id}`;
+        }
+
+        isOverdue(due: Date, now: Date): boolean {
+          return now.getTime() > due.getTime();
+        }
+      }
+lanes:
+  a:
+    edits:
+      - file: src/invoice-service.ts
+        replace:
+          from: "return lines.reduce((sum, n) => sum + n, 0);"
+          to: "return lines.filter((n) => n > 0).reduce((sum, n) => sum + n, 0);"
+  b:
+    edits:
+      - file: src/invoice-service.ts
+        replace:
+          from: "return now.getTime() > due.getTime();"
+          to: "return now.getTime() - due.getTime() > 86_400_000;"
+expect:
+  clashes: []

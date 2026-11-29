@@ -1,0 +1,405 @@
+import { execFile, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { readLink, writeLink } from "@lanekeeper/daemon";
+import { afterEach, describe, expect, it } from "vitest";
+import { mockServer } from "../../../apps/cloud/test/mock-server.ts";
+import { type FixtureRepo, makeRepo } from "../../../e2e/fixtures/make-repo.ts";
+import { sendTelemetry, telemetryEvent, telemetryUrl } from "../src/telemetry.ts";
+
+const BIN = fileURLToPath(new URL("../src/bin.ts", import.meta.url));
+const AUTH = "export function login(user: string): boolean {\n  return user.length > 0;\n}\n";
+const APP = 'import { login } from "./auth";\n\nexport function main() {\n  return login("x");\n}\n';
+
+let repos: FixtureRepo[] = [];
+afterEach(() => {
+  for (const r of repos) {
+    lk(r.dir, "daemon", "stop");
+    r.cleanup();
+  }
+  repos = [];
+});
+
+/** The CLI's global state (machine id, settings, credentials) for these tests, never the user's ~/.lanekeeper. */
+const HOME = mkdtempSync(join(tmpdir(), "lk-cli-home-"));
+
+function lk(cwd: string, ...args: string[]) {
+  const r = spawnSync(process.execPath, [BIN, ...args], {
+    cwd,
+    encoding: "utf8",
+    env: { ...process.env, NO_COLOR: "1", LANEKEEPER_HOME: HOME },
+    timeout: 60_000,
+  });
+  return { code: r.status, out: r.stdout, err: r.stderr };
+}
+
+function fixture() {
+  const repo = makeRepo({ "src/auth.ts": AUTH, "src/app.ts": APP });
+  repos.push(repo);
+  const moscow = repo.addWorktree("moscow");
+  const berlin = repo.addWorktree("berlin");
+  moscow.write({
+    "src/auth.ts": AUTH.replace("login(user: string)", "login(user: string, opts: { remember: boolean })"),
+  });
+  berlin.write({
+    "src/report.ts": 'import { login } from "./auth";\n\nexport const report = () => login("a");\n',
+  });
+  return { repo, moscow, berlin };
+}
+
+function pidOf(repo: FixtureRepo): number {
+  return Number(readFileSync(join(repo.dir, ".git", "lanekeeper", "daemon.pid"), "utf8").trim());
+}
+
+describe("lk on a three-worktree repository", () => {
+  it("shows lanes and the signature-break clash, auto-starting the daemon", async () => {
+    const { repo, berlin } = fixture();
+    expect(existsSync(join(repo.dir, ".git", "lanekeeper", "daemon.pid"))).toBe(false);
+    const status = lk(berlin.dir, "status");
+    expect(status.code).toBe(0);
+    expect(status.out).toMatch(/moscow/);
+    expect(status.out).toMatch(/berlin/);
+    expect(status.out).toMatch(/HIGH\s+R2 SIGNATURE_BREAK/);
+    expect(status.out).toContain("login");
+    expect(existsSync(join(repo.dir, ".git", "lanekeeper", "daemon.pid"))).toBe(true);
+
+    const json = JSON.parse(lk(berlin.dir, "status", "--json").out) as {
+      lanes: unknown[];
+      clashes: { rule: string }[];
+    };
+    expect(json.lanes).toHaveLength(3);
+    expect(json.clashes.map((c) => c.rule)).toContain("R2");
+  });
+
+  it("exits 1 from lk check when there are high clashes and 0 when there are none", () => {
+    const { repo, berlin } = fixture();
+    expect(lk(berlin.dir, "check").code).toBe(1);
+    const clean = makeRepo({ "a.ts": "export const a = 1;\n" });
+    repos.push(clean);
+    expect(lk(clean.dir, "check").code).toBe(0);
+    expect(lk(repo.dir, "check", "README-not-there").code).toBe(0);
+  });
+
+  it("explains, acknowledges and plans", () => {
+    const { berlin } = fixture();
+    const clashes = JSON.parse(lk(berlin.dir, "clashes", "--json").out) as { id: string; rule: string }[];
+    const id = clashes.find((c) => c.rule === "R2")!.id;
+    const explain = lk(berlin.dir, "explain", id.slice(0, 6));
+    expect(explain.code).toBe(0);
+    expect(explain.out).toMatch(/Suggestion/);
+    expect(lk(berlin.dir, "plan").out).toMatch(/1\.\s+moscow[\s\S]*2\.\s+berlin/);
+    expect(lk(berlin.dir, "ack", id.slice(0, 6)).code).toBe(0);
+    expect(JSON.parse(lk(berlin.dir, "clashes", "--json").out)).toEqual([]);
+    expect(lk(berlin.dir, "ack", "zzzz").code).toBe(2);
+  });
+
+  it("claims and releases code for the current lane", () => {
+    const { moscow, berlin } = fixture();
+    const claim = lk(moscow.dir, "claim", "src/auth*", "-m", "rework login", "--exclusive", "--ttl", "20m");
+    expect(claim.code).toBe(0);
+    expect(claim.out).toMatch(/Claimed src\/auth\*/);
+    const conflict = lk(berlin.dir, "claim", "src/auth.ts#login", "-m", "also login", "--exclusive");
+    expect(conflict.code).toBe(1);
+    expect(conflict.out + conflict.err).toMatch(/moscow/);
+    expect(lk(moscow.dir, "status").out).toMatch(/CLAIMS[\s\S]*src\/auth\*[\s\S]*rework login/);
+    expect(lk(moscow.dir, "release", "--all").out).toMatch(/Released 1/);
+  });
+
+  it("stops and restarts the daemon, and recovers after it is killed", () => {
+    const { repo, berlin } = fixture();
+    expect(lk(berlin.dir, "daemon", "start").code).toBe(0);
+    const pid = pidOf(repo);
+    expect(lk(berlin.dir, "daemon", "status").out).toMatch(new RegExp(`running.*pid ${pid}`));
+    process.kill(pid, "SIGKILL");
+    // the next command starts a fresh daemon and still answers
+    const status = lk(berlin.dir, "status");
+    expect(status.code).toBe(0);
+    expect(status.out).toMatch(/R2 SIGNATURE_BREAK/);
+    expect(pidOf(repo)).not.toBe(pid);
+    expect(lk(berlin.dir, "daemon", "stop").code).toBe(0);
+    expect(lk(berlin.dir, "daemon", "status").out).toMatch(/not running/);
+    expect(lk(berlin.dir, "daemon", "logs").out).toMatch(/daemon started/);
+  });
+
+  it("prints doctor checks, help, version, team sign-in errors and an empty usage report", () => {
+    const { berlin } = fixture();
+    const doctor = lk(berlin.dir, "doctor");
+    expect(doctor.out).toMatch(/git ≥ 2\.38/);
+    expect(doctor.out).toMatch(/daemon/);
+    expect(lk(berlin.dir, "--help").out).toMatch(/lk status/);
+    expect(lk(berlin.dir, "--version").out).toMatch(/^\d+\.\d+\.\d+/);
+    const whoami = lk(berlin.dir, "whoami", "--server", "http://127.0.0.1:9");
+    expect(whoami.code).toBe(2);
+    expect(whoami.err).toMatch(/Not signed in to http:\/\/127\.0\.0\.1:9/);
+    expect(lk(berlin.dir, "usage").out).toMatch(/No agent usage recorded yet/);
+    writeFileSync(
+      join(berlin.dir, "usage.jsonl"),
+      `${JSON.stringify({ model: "claude-sonnet-5-5", inputTokens: 1_000_000, outputTokens: 0 })}\n`,
+    );
+    expect(lk(berlin.dir, "usage", "import", "usage.jsonl").out).toMatch(
+      /Imported usage for 1 model, estimated \$3\.00, as session import-usage\.jsonl/,
+    );
+    expect(lk(berlin.dir, "usage").out).toMatch(/claude-sonnet-5-5[\s\S]*\$3\.00/);
+    expect(lk(berlin.dir, "usage", "import", "missing.jsonl").code).toBe(2);
+    expect(lk(berlin.dir, "frobnicate").code).toBe(2);
+  });
+
+  it("fails with exit 2 outside a git repository", () => {
+    const r = lk("/", "status");
+    expect(r.code).toBe(2);
+    expect(r.err).toMatch(/not a git repository/i);
+  });
+
+  it("verifies and exports the audit log, and evaluates a policy", () => {
+    const { berlin } = fixture();
+    // A committed policy.yml is present in every worktree; the daemon loads it from its own root (berlin here)
+    // when the first command spawns it.
+    mkdirSync(join(berlin.dir, ".lanekeeper"), { recursive: true });
+    writeFileSync(
+      join(berlin.dir, ".lanekeeper", "policy.yml"),
+      "version: 1\nrules:\n  - id: no-secrets\n    match: { paths: ['**/.env*'] }\n    effect: deny\n    message: No secrets, ask a human.\n",
+    );
+    const claim = lk(berlin.dir, "claim", "src/report.ts", "-m", "editing the report");
+    expect(claim.code).toBe(0);
+    const verify = lk(berlin.dir, "audit", "verify");
+    expect(verify.code).toBe(0);
+    expect(verify.out).toMatch(/audit chain is intact/);
+    const exported = lk(berlin.dir, "audit", "export", "--format", "jsonl");
+    expect(exported.out).toMatch(/"type":"claim\.create"/);
+    // CSV has a header and one row per event.
+    expect(lk(berlin.dir, "audit", "export", "--format", "csv").out).toMatch(/^seq,at,type/);
+
+    const deny = lk(berlin.dir, "policy", "test", ".env.local");
+    expect(deny.code).toBe(1);
+    expect(deny.out).toMatch(/deny.*No secrets/);
+    const allowed = lk(berlin.dir, "policy", "test", "src/app.ts");
+    expect(allowed.code).toBe(0);
+    expect(allowed.out).toMatch(/allowed by policy/);
+  });
+});
+
+describe("lk sync off", () => {
+  it("restarts the daemon, and the very next command finds a fresh one", () => {
+    // `lk sync on|key|plain|off` stop the daemon so it rereads its settings. The next command starts a new one;
+    // it must not start while the old one still holds its lock (Windows keeps files a moment after the answer).
+    const { repo, berlin } = fixture();
+    expect(lk(berlin.dir, "status").code).toBe(0);
+    const before = pidOf(repo);
+    expect(lk(berlin.dir, "sync", "off").out).toMatch(/wasn't linked/);
+    const status = lk(berlin.dir, "status");
+    expect(status.err).toBe("");
+    expect(status.code).toBe(0);
+    expect(status.out).toMatch(/moscow/);
+    expect(pidOf(repo)).not.toBe(before);
+  });
+});
+
+describe("lk sync intents", () => {
+  it("is this clone's own opt-in, kept when the repository is linked again", () => {
+    const { berlin } = fixture();
+    expect(lk(berlin.dir, "sync", "intents", "on").code).toBe(2); // not linked yet
+    const commonDir = spawnSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
+      cwd: berlin.dir,
+      encoding: "utf8",
+    }).stdout.trim();
+    writeLink(commonDir, { apiUrl: "http://127.0.0.1:9", org: "acme", repoId: "r1" });
+    expect(lk(berlin.dir, "sync", "intents").out).toMatch(/doesn't share/);
+    expect(lk(berlin.dir, "sync", "intents", "on").out).toMatch(/now shares/);
+    expect(readLink(commonDir)).toMatchObject({ org: "acme", shareIntents: true });
+    expect(lk(berlin.dir, "sync", "intents", "off").out).toMatch(/no longer shares/);
+    expect(readLink(commonDir)?.shareIntents).toBeUndefined();
+    expect(lk(berlin.dir, "sync", "intents", "maybe").code).toBe(2);
+  });
+});
+
+describe("lk check paths", () => {
+  it("resolves the path argument against the current directory", () => {
+    const { berlin } = fixture();
+    expect(lk(berlin.dir, "check", "src").code).toBe(1);
+    expect(lk(berlin.dir, "check", "./src/report.ts").code).toBe(1);
+    expect(lk(`${berlin.dir}/src`, "check", "report.ts").code).toBe(1);
+    expect(lk(berlin.dir, "check", `${berlin.dir}/src`).code).toBe(1);
+    expect(lk(berlin.dir, "check", "docs").code).toBe(0);
+  });
+});
+
+describe("lk telemetry", () => {
+  /** Runs lk without blocking this process, so the mock endpoint can answer while the CLI waits. */
+  const lkAsync = (cwd: string, env: Record<string, string>, ...args: string[]) =>
+    new Promise<{ code: number }>((resolve) => {
+      execFile(
+        process.execPath,
+        [BIN, ...args],
+        { cwd, env: { ...process.env, NO_COLOR: "1", ...env }, timeout: 60_000 },
+        (err) => resolve({ code: err ? Number((err as { code?: number }).code ?? 1) : 0 }),
+      );
+    });
+
+  it("sends one anonymous event per command only after `lk telemetry on`, and never with DO_NOT_TRACK=1", async () => {
+    const home = mkdtempSync(join(tmpdir(), "lk-home-"));
+    const endpoint = await mockServer(() => ({ body: {} }));
+    const repo = makeRepo({ "src/a.ts": "export const a = 1;\n" });
+    repos.push(repo);
+    const env = { LANEKEEPER_HOME: home, LANEKEEPER_TELEMETRY_URL: endpoint.url };
+    try {
+      await lkAsync(repo.dir, env, "doctor");
+      expect(endpoint.requests).toHaveLength(0); // off by default
+      await lkAsync(repo.dir, env, "telemetry", "on");
+      await lkAsync(repo.dir, env, "doctor");
+      const events = endpoint.requests.map((r) => ({
+        path: r.path,
+        body: JSON.parse(r.body) as Record<string, unknown>,
+      }));
+      expect(events.map((e) => [e.path, e.body.command])).toEqual([
+        ["/v1/telemetry", "telemetry"],
+        ["/v1/telemetry", "doctor"],
+      ]);
+      expect(Object.keys(events[1]!.body).sort()).toEqual([
+        "arch",
+        "command",
+        "durationMs",
+        "exitCode",
+        "os",
+        "v",
+        "version",
+      ]);
+      // Nothing that names the machine, the repository or its files.
+      for (const r of endpoint.requests) {
+        expect(r.body).not.toContain(repo.dir);
+        expect(r.body).not.toContain("src/");
+        expect(r.body).not.toContain(home);
+      }
+      await lkAsync(repo.dir, { ...env, DO_NOT_TRACK: "1" }, "doctor");
+      await lkAsync(repo.dir, env, "telemetry", "off");
+      await lkAsync(repo.dir, env, "doctor");
+      expect(endpoint.requests).toHaveLength(2);
+    } finally {
+      // Stopped with this test's home: on Windows the daemon's pipe name comes from that home's key, so the
+      // shared afterEach (another home) couldn't reach it and the repository would stay locked.
+      await lkAsync(repo.dir, env, "daemon", "stop");
+      await endpoint.close();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("sends nothing when no endpoint is configured, and says so", async () => {
+    const saved = process.env.LANEKEEPER_TELEMETRY_URL;
+    delete process.env.LANEKEEPER_TELEMETRY_URL;
+    try {
+      expect(telemetryUrl()).toBeNull();
+      const calls: unknown[] = [];
+      const event = telemetryEvent("doctor", 12, 0, "0.0.0");
+      expect(event).not.toBeNull();
+      await sendTelemetry(event!, async (...args) => {
+        calls.push(args);
+        return new Response("{}");
+      });
+      expect(calls).toHaveLength(0);
+    } finally {
+      if (saved !== undefined) process.env.LANEKEEPER_TELEMETRY_URL = saved;
+    }
+    const home = mkdtempSync(join(tmpdir(), "lk-home-"));
+    try {
+      const r = spawnSync(process.execPath, [BIN, "telemetry", "on"], {
+        encoding: "utf8",
+        env: { ...withoutEndpoints(), NO_COLOR: "1", LANEKEEPER_HOME: home },
+        timeout: 60_000,
+      });
+      expect(r.status).toBe(0);
+      expect(r.stdout).toContain("No telemetry server is configured");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
+/** This process's environment without any configured Lanekeeper server or telemetry endpoint. */
+function withoutEndpoints(): NodeJS.ProcessEnv {
+  const { LANEKEEPER_API_URL: _api, LANEKEEPER_TELEMETRY_URL: _telemetry, ...env } = process.env;
+  return env;
+}
+
+describe("team commands without a server", () => {
+  it("refuse to sign in anywhere when no server is configured, instead of a built-in default", () => {
+    const home = mkdtempSync(join(tmpdir(), "lk-home-"));
+    try {
+      for (const args of [["login"], ["whoami"], ["logout"]]) {
+        const r = spawnSync(process.execPath, [BIN, ...args], {
+          encoding: "utf8",
+          env: { ...withoutEndpoints(), NO_COLOR: "1", LANEKEEPER_HOME: home },
+          timeout: 60_000,
+        });
+        expect(r.status, args.join(" ")).toBe(2);
+        expect(r.stderr).toContain("No team server is configured");
+        expect(r.stdout).not.toContain("Open ");
+      }
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("team commands after lk login --server", () => {
+  /** Runs lk without blocking this process, so the mock server can answer while the CLI waits. */
+  const lkAsync = (cwd: string, env: NodeJS.ProcessEnv, ...args: string[]) =>
+    new Promise<{ code: number; out: string; err: string }>((resolve) => {
+      execFile(
+        process.execPath,
+        [BIN, ...args],
+        { cwd, env: { ...env, NO_COLOR: "1" }, timeout: 60_000 },
+        (err, out, stderr) =>
+          resolve({ code: err ? Number((err as { code?: number }).code ?? 1) : 0, out, err: stderr }),
+      );
+    });
+
+  it("use the one server this machine is signed in to, with no --server or LANEKEEPER_API_URL", async () => {
+    const home = mkdtempSync(join(tmpdir(), "lk-home-"));
+    const server = await mockServer((r) =>
+      r.path === "/v1/me"
+        ? { body: { user: { login: "dee" }, orgs: [{ slug: "acme", name: "Acme", role: "owner" }] } }
+        : r.path === "/v1/orgs/acme/repos"
+          ? { body: { repo: { id: "repo_1" } } }
+          : { status: 404, body: { error: { code: "not_found", message: "no" } } },
+    );
+    const repo = makeRepo({ "src/a.ts": "export const a = 1;\n" });
+    repos.push(repo);
+    repo.git("remote", "add", "origin", "git@github.com:acme/app.git");
+    const env = { ...withoutEndpoints(), LANEKEEPER_HOME: home };
+    try {
+      writeFileSync(
+        join(home, "credentials.json"),
+        JSON.stringify({ servers: { [server.url]: { token: "lk_live_x", login: "dee" } } }),
+      );
+      const whoami = await lkAsync(repo.dir, env, "whoami");
+      expect(whoami.code, whoami.err).toBe(0);
+      expect(whoami.out).toBe(`dee on ${server.url}\n  acme (owner)\n`);
+      const on = await lkAsync(repo.dir, env, "sync", "on", "--org", "acme");
+      expect(on.code, on.err).toBe(0);
+      expect(on.out).toMatch(/Linked acme\/app to acme/);
+      expect(readLink(join(repo.dir, ".git"))?.apiUrl).toBe(server.url);
+      expect(server.requests.map((r) => [r.path, r.headers.authorization])).toEqual([
+        ["/v1/me", "Bearer lk_live_x"],
+        ["/v1/orgs/acme/repos", "Bearer lk_live_x"],
+      ]);
+
+      // Signed in to two servers: nothing to choose from, so the clear error again.
+      writeFileSync(
+        join(home, "credentials.json"),
+        JSON.stringify({
+          servers: {
+            [server.url]: { token: "lk_live_x", login: "dee" },
+            "http://127.0.0.1:9": { token: "lk_live_y", login: "dee" },
+          },
+        }),
+      );
+      const ambiguous = await lkAsync(repo.dir, env, "whoami");
+      expect(ambiguous.code).toBe(2);
+      expect(ambiguous.err).toContain("No team server is configured");
+    } finally {
+      await server.close();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});

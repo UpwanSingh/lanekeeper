@@ -1,0 +1,165 @@
+---
+// Hero "Lanes" (DESIGN.md §7): a top-down road, lane markings scrolling left, one agent drifting toward
+// another lane until Lanekeeper flags the clash and it eases back. Pure SVG + CSS: no client JavaScript.
+// The resting styles are the final frame, which is what reduced-motion users see.
+const lanes = [
+  { y: 40, x: 450, label: "claude · moscow · auth.ts" },
+  { y: 120, x: 230, label: "cursor · berlin · app.ts" },
+  { y: 200, x: 610, label: "codex · lima · db/" },
+  { y: 280, x: 30, label: "claude · paris · api/routes.ts" },
+];
+const plateW = 300;
+---
+<figure class="road">
+  <svg viewBox="0 0 1200 320" role="img" aria-labelledby="road-title road-desc" preserveAspectRatio="xMidYMid slice">
+    <title id="road-title">Four agents, each in its own lane</title>
+    <desc id="road-desc">
+      Claude in lane moscow changes login() in auth.ts. Cursor in lane berlin starts drifting toward it to call
+      login() the old way. Lanekeeper flags R2 SIGNATURE_BREAK between the two lanes, Cursor moves back into its
+      lane, and the clash is marked resolved before merge.
+    </desc>
+    <rect width="1200" height="320" fill="#1B1C1E" />
+    <g class="markings" stroke="#F2B705" stroke-width="3" stroke-dasharray="24 16">
+      {[80, 160, 240].map((y) => <line x1="-40" x2="1240" y1={y} y2={y} />)}
+    </g>
+    <line class="warning-line" x1="-40" x2="1240" y1="80" y2="80" stroke="#D98E04" stroke-width="3" stroke-dasharray="24 16" />
+    <g class="connector">
+      <line class="connector-line" x1="490" x2="490" y1="58" y2="102" stroke-width="3" />
+      <g class="tag tag-clash">
+        <rect x="550" y="66" width="318" height="28" rx="2" fill="#C62D1F" />
+        <text x="562" y="85">R2 SIGNATURE_BREAK · login()</text>
+      </g>
+      <g class="tag tag-resolved">
+        <rect x="550" y="66" width="246" height="28" rx="2" fill="#1F6E43" />
+        <text x="562" y="85">resolved before merge</text>
+      </g>
+    </g>
+    {lanes.map((lane, i) => (
+      <g class={i === 1 ? "plate plate-drift" : "plate"}>
+        <rect x={lane.x} y={lane.y - 18} width={plateW} height="36" rx="2" fill="#2A2C2F" stroke="#3A3C40" />
+        <rect x={lane.x} y={lane.y - 18} width="4" height="36" fill="#F2B705" />
+        <text x={lane.x + 18} y={lane.y + 5}>{lane.label}</text>
+      </g>
+    ))}
+  </svg>
+</figure>
+
+<style>
+  .road {
+    margin: 0;
+    height: clamp(220px, 28vw, 320px);
+    border-radius: 0;
+    overflow: hidden;
+    background: #1b1c1e;
+  }
+  svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  text {
+    font-family: "Overpass Mono", monospace;
+    font-size: 15px;
+    fill: #eceae4;
+  }
+  /* Lane markings scroll left continuously (20 s per 1,200 px). */
+  .markings line {
+    animation: scroll 20s linear infinite;
+  }
+  @keyframes scroll {
+    to {
+      stroke-dashoffset: 1200;
+    }
+  }
+  /* Resting state = final frame: plate in its lane, clash resolved. */
+  .warning-line {
+    opacity: 0;
+    animation: warn 8s var(--ease) infinite, scroll 20s linear infinite;
+  }
+  .connector-line {
+    stroke: #1f6e43;
+    animation: connector 8s var(--ease) infinite;
+  }
+  .tag-clash {
+    opacity: 0;
+    animation: clash 8s var(--ease) infinite;
+  }
+  .tag-resolved {
+    animation: resolved 8s var(--ease) infinite;
+  }
+  .plate-drift {
+    animation: drift 8s var(--ease) infinite;
+  }
+  @keyframes drift {
+    0%,
+    12% {
+      transform: translateY(0);
+    }
+    32%,
+    55% {
+      transform: translateY(-26px);
+    }
+    72%,
+    100% {
+      transform: translateY(0);
+    }
+  }
+  @keyframes warn {
+    0%,
+    16% {
+      opacity: 0;
+    }
+    24%,
+    68% {
+      opacity: 1;
+    }
+    78%,
+    100% {
+      opacity: 0;
+    }
+  }
+  @keyframes connector {
+    0%,
+    30% {
+      stroke: #c62d1f;
+      opacity: 0;
+    }
+    36%,
+    72% {
+      stroke: #c62d1f;
+      opacity: 1;
+    }
+    78%,
+    100% {
+      stroke: #1f6e43;
+      opacity: 1;
+    }
+  }
+  @keyframes clash {
+    0%,
+    32% {
+      opacity: 0;
+    }
+    38%,
+    72% {
+      opacity: 1;
+    }
+    76%,
+    100% {
+      opacity: 0;
+    }
+  }
+  @keyframes resolved {
+    0%,
+    74% {
+      opacity: 0;
+    }
+    80%,
+    96% {
+      opacity: 1;
+    }
+    100% {
+      opacity: 0;
+    }
+  }
+</style>

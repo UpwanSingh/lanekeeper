@@ -1,0 +1,9 @@
+{
+  "session_id": "001ffde9-d662-49c8-a89a-dd2af9524e80",
+  "transcript_path": "{{TRANSCRIPT}}",
+  "cwd": "{{WORKTREE}}",
+  "prompt_id": "6873758c-dfa0-4ce7-ae16-3aed1a40eec1",
+  "permission_mode": "acceptEdits",
+  "hook_event_name": "UserPromptSubmit",
+  "prompt": "Create a new file src/report.ts that exports a function weeklyReport(u: User): string which calls login(u) from ./auth and returns 'ok' or 'denied'. Only create that one file. Do not run any shell commands."
+}

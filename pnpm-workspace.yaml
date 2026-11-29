@@ -1,0 +1,38 @@
+packages:
+  - packages/*
+  - apps/*
+  - bench
+  - e2e
+allowBuilds:
+  "@tree-sitter-grammars/tree-sitter-kotlin": false
+  esbuild: true
+  workerd: true
+  tree-sitter-c-sharp: false
+  tree-sitter-go: false
+  tree-sitter-java: false
+  tree-sitter-javascript: false
+  tree-sitter-php: false
+  tree-sitter-python: false
+  tree-sitter-ruby: false
+  tree-sitter-rust: false
+  tree-sitter-typescript: false
+minimumReleaseAgeExclude:
+  - "@biomejs/biome@2.6.9"
+  - "@biomejs/cli-android-arm64@2.6.9"
+  - "@biomejs/cli-android-x64@2.6.9"
+  - "@biomejs/cli-darwin-arm64@2.6.9"
+  - "@biomejs/cli-darwin-x64@2.6.9"
+  - "@biomejs/cli-linux-arm64-musl@2.6.9"
+  - "@biomejs/cli-linux-arm64@2.6.9"
+  - "@biomejs/cli-linux-x64-musl@2.6.9"
+  - "@biomejs/cli-linux-x64@2.6.9"
+  - "@biomejs/cli-win32-arm64@2.6.9"
+  - "@biomejs/cli-win32-x64@2.6.9"
+  - "@axe-core/playwright@4.14.1"
+  - hono@4.13.22
+  - miniflare@5.20261123.1-beta
+  - wrangler@4.168.0
+  - "@types/react@19.3.2"
+overrides:
+  # GHSA-px8p-9vwx-vf98: satori's opentype.js pins fflate 0.7.3 (website OG images, build time only).
+  fflate@<0.7.5: 0.7.5

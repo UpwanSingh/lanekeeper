@@ -1,0 +1,367 @@
+// Lanekeeper over MCP (stdio) for agents without Claude Code hooks: Cursor, Codex, and anything else that speaks
+// MCP. Every tool is a thin call into the per-repo daemon; failures come back as tool errors, never crashes.
+import { dirname, isAbsolute, resolve } from "node:path";
+import { parseClaimTarget } from "@lanekeeper/analysis";
+import type { StatusResult } from "@lanekeeper/daemon";
+import { callDaemon, spawnDaemonProcess } from "@lanekeeper/daemon/client";
+import {
+  checkEditReply,
+  claimLine,
+  clashForAgent,
+  clashMessages,
+  DATA_NOTICE,
+  ident,
+  laneLine,
+  note,
+} from "@lanekeeper/hooks/messages";
+import {
+  type AgentKind,
+  type Clash,
+  claimTargetText,
+  type IpcMethod,
+  type IpcParamsOf,
+} from "@lanekeeper/protocol";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { z } from "zod";
+
+export interface McpOptions {
+  /** Directory the agent works in (its worktree); relative file arguments resolve against it. */
+  cwd: string;
+  version: string;
+  /**
+   * The agent this server works for (`lk mcp --agent codex`). With it, the server registers a session, so the
+   * agent shows in its lane and agent-scoped policy rules apply to its checks. Without it, a Codex client is
+   * recognized by name; other clients stay anonymous (Cursor registers itself through its hooks).
+   */
+  agentKind?: AgentKind;
+}
+
+/** The agent kind an MCP client's name reveals, when it is one that has no hooks of its own. */
+export function agentKindOf(clientName: string | undefined): AgentKind | undefined {
+  return clientName && /codex/i.test(clientName) ? "codex" : undefined;
+}
+
+type Result = {
+  content: { type: "text"; text: string }[];
+  structuredContent?: Record<string, unknown>;
+  isError?: boolean;
+};
+
+const ok = (text: string, structured?: object): Result => ({
+  content: [{ type: "text", text }],
+  ...(structured ? { structuredContent: structured as Record<string, unknown> } : {}),
+});
+/**
+ * Clashes as structured results carry them: with Lanekeeper's own sentences in place of the rules' summary, detail
+ * and suggestion, which interpolate teammates' lane names, paths and values (the text results never show those).
+ */
+const forAgent = (clashes: readonly Clash[], labels: Readonly<Record<string, string>>) =>
+  clashes.map((c) => clashForAgent(c, labels));
+const fail = (text: string): Result => ({ content: [{ type: "text", text }], isError: true });
+const unavailable = (err: unknown) =>
+  `Lanekeeper is unavailable: ${err instanceof Error ? err.message : String(err)}`;
+
+export function statusText(s: StatusResult): string {
+  const labels = Object.fromEntries([...s.lanes, ...s.remoteLanes].map((l) => [l.id, l.label]));
+  const open = s.clashes.filter((c) => c.state === "open");
+  return [
+    `Lanekeeper: ${s.lanes.length} lanes on base ${s.base}, mode ${s.mode}.`,
+    ...(s.lanes.length + s.remoteLanes.length > 1 ? [DATA_NOTICE] : []),
+    ...s.lanes.map((l) => laneLine(l, l.id === s.laneId)),
+    ...s.remoteLanes.map((l) => laneLine(l)),
+    open.length
+      ? `Open clashes: ${open.length} (${open.filter((c) => c.severity === "high").length} high). Use lanekeeper_clashes for details.`
+      : "No open clashes.",
+    ...(s.claims.length ? ["Claims:", ...s.claims.map((c) => claimLine(c, labels))] : []),
+  ].join("\n");
+}
+
+export function createServer(opts: McpOptions): McpServer {
+  return buildServer(opts).server;
+}
+
+function buildServer(opts: McpOptions): { server: McpServer; endSession(): Promise<void> } {
+  const server = new McpServer({ name: "lanekeeper", version: opts.version });
+  const abs = (file: string) => (isAbsolute(file) ? file : resolve(opts.cwd, file));
+  const call = <M extends IpcMethod>(method: M, params: IpcParamsOf<M>, cwd = opts.cwd) =>
+    callDaemon(cwd, method, params, { timeoutMs: 60_000, spawn: spawnDaemonProcess });
+  // The agent's session, registered on the first tool call (the client's name is known by then).
+  let session: Promise<string | undefined> | undefined;
+  const sessionId = (): Promise<string | undefined> => {
+    session ??= (async () => {
+      const kind = opts.agentKind ?? agentKindOf(server.server.getClientVersion()?.name);
+      if (!kind) return undefined;
+      const id = `mcp-${process.pid}`;
+      await call("sessionStart", { cwd: opts.cwd, sessionId: id, kind });
+      return id;
+    })().catch((err: unknown) => {
+      session = undefined; // try again on the next call
+      throw err;
+    });
+    return session;
+  };
+  const endSession = async () => {
+    // A session that failed to start was already reported to the tool call that tried; there is nothing to end.
+    const id = await session?.catch(() => undefined);
+    if (!id) return;
+    await call("sessionEnd", { cwd: opts.cwd, sessionId: id }).catch((err: unknown) =>
+      process.stderr.write(`lanekeeper mcp: could not end session ${id}: ${String(err)}\n`),
+    );
+  };
+  /** Runs a tool body; failures (daemon down, not a repository) come back as tool errors. */
+  const safe = async (fn: () => Promise<Result>): Promise<Result> => {
+    try {
+      return await fn();
+    } catch (err) {
+      return fail(unavailable(err));
+    }
+  };
+
+  server.registerTool(
+    "lanekeeper_status",
+    {
+      title: "Lanekeeper status",
+      description:
+        "Lanes (parallel worktrees) of this repository, the agents in them and what they are doing, open clashes, and active claims. Call at the start of a task.",
+      inputSchema: {},
+    },
+    () =>
+      safe(async () => {
+        await sessionId();
+        const s = await call("status", { cwd: opts.cwd });
+        const labels = Object.fromEntries([...s.lanes, ...s.remoteLanes].map((l) => [l.id, l.label]));
+        return ok(statusText(s), {
+          laneId: s.laneId,
+          lanes: s.lanes,
+          clashes: forAgent(s.clashes, labels),
+          claims: s.claims,
+        });
+      }),
+  );
+
+  server.registerTool(
+    "lanekeeper_check_change",
+    {
+      title: "Check a change against other lanes",
+      description:
+        "Call before editing exported functions, types, routes, migrations or dependencies. With newContent (the full new file), reports the clashes that change would create. Without it, reports what other lanes are doing to the file (or one symbol in it).",
+      inputSchema: {
+        file: z.string().min(1).describe("Path of the file, absolute or relative to the working directory"),
+        symbol: z.string().optional().describe("A function, class or type name in the file to focus on"),
+        newContent: z.string().optional().describe("The complete proposed content of the file"),
+      },
+    },
+    ({ file, symbol, newContent }) =>
+      safe(async () => {
+        const path = abs(file);
+        if (newContent !== undefined) {
+          const sid = await sessionId();
+          const r = await call(
+            "checkEdit",
+            {
+              cwd: dirname(path),
+              ...(sid ? { sessionId: sid } : {}),
+              edit: { file: path, content: newContent },
+            },
+            dirname(path),
+          );
+          const structured = {
+            decision: r.decision.kind,
+            introduced: forAgent(r.introduced, r.labels),
+            clashes: forAgent(r.clashes, r.labels),
+            policy: r.policy,
+          };
+          // The same text the Claude Code hook shows, so a policy deny or warning reaches MCP agents too.
+          const reply = checkEditReply(r, "This change would create a clash:");
+          if (!reply) return ok("No clash: this change doesn't conflict with any other lane.", structured);
+          return ok("deny" in reply ? `Blocked.\n\n${reply.deny}` : reply.context, structured);
+        }
+        const t = await call(
+          "touching",
+          { cwd: dirname(path), file: path, ...(symbol ? { symbol } : {}) },
+          dirname(path),
+        );
+        const touching = { ...t, clashes: forAgent(t.clashes, t.labels) };
+        if (t.lanes.length === 0 && t.clashes.length === 0)
+          return ok(`No other lane is changing ${file}${symbol ? ` (${symbol})` : ""}.`, touching);
+        const lines = t.lanes.map((l) => {
+          const what = l.symbols.length
+            ? l.symbols.map((s) => `${ident(s.symbolId)} (${s.changeType.replace("_", " ")})`).join(", ")
+            : `the file (${l.fileStatus})`;
+          return `- Lane ${ident(l.label)} changes ${what}`;
+        });
+        return ok(
+          [
+            `Other lanes working on ${file}${symbol ? ` (${symbol})` : ""}:`,
+            ...lines,
+            ...(t.clashes.length ? ["", clashMessages(t.clashes, t.labels)] : []),
+          ].join("\n"),
+          touching,
+        );
+      }),
+  );
+
+  server.registerTool(
+    "lanekeeper_claim",
+    {
+      title: "Claim code for this lane",
+      description:
+        "Reserve code before a large refactor so other agents steer around it. Target is a path glob (src/auth/**) or a symbol (src/auth.ts#login).",
+      inputSchema: {
+        target: z.string().min(1),
+        intent: z.string().min(1).max(500).describe("What you are doing, shown to other agents"),
+        exclusive: z
+          .boolean()
+          .optional()
+          .describe("Refuse overlapping exclusive claims; other lanes' edits become high-severity clashes"),
+        ttlMinutes: z.number().int().min(1).max(1440).optional(),
+      },
+    },
+    (a) =>
+      safe(async () => {
+        const r = await call("claim", {
+          cwd: opts.cwd,
+          target: parseClaimTarget(a.target),
+          intent: a.intent,
+          mode: a.exclusive ? "exclusive" : "soft",
+          ...(a.ttlMinutes ? { ttlMinutes: a.ttlMinutes } : {}),
+        });
+        if (!r.ok && "reason" in r)
+          return fail(
+            `The team room refused this claim (${note(r.reason)}). Nothing was claimed; ask the user before a large change here.`,
+          );
+        if (!r.ok)
+          return fail(
+            `Refused: lane ${ident(r.conflict.laneLabel)} holds ${ident(claimTargetText(r.conflict.claim.target))} exclusively (${note(r.conflict.claim.intent)}). Work elsewhere or ask the user.`,
+          );
+        return ok(`Claimed ${a.target} (${r.claim.mode}, id ${r.claim.id}) until ${r.claim.expiresAt}.`, {
+          claim: r.claim,
+        });
+      }),
+  );
+
+  server.registerTool(
+    "lanekeeper_release",
+    {
+      title: "Release claims",
+      description: "Release one claim by id, or every claim of this lane when no id is given.",
+      inputSchema: { claimId: z.string().optional() },
+    },
+    ({ claimId }) =>
+      safe(async () => {
+        const r = await call("release", { cwd: opts.cwd, ...(claimId ? { claimId } : { all: true }) });
+        return ok(`Released ${r.released} claim${r.released === 1 ? "" : "s"}.`, r);
+      }),
+  );
+
+  server.registerTool(
+    "lanekeeper_report_usage",
+    {
+      title: "Report token usage",
+      description:
+        "Report this agent's token usage for cost tracking, for agents whose transcripts Lanekeeper can't read. Off unless the repository sets cost.acceptReportedUsage.",
+      inputSchema: {
+        model: z.string().min(1).max(100).describe("Model id, e.g. gpt-5 or claude-sonnet-5-5"),
+        inputTokens: z.number().int().min(0),
+        outputTokens: z.number().int().min(0),
+        cacheRead: z.number().int().min(0).optional(),
+        cacheWrite: z.number().int().min(0).optional(),
+        sessionId: z
+          .string()
+          .min(1)
+          .max(200)
+          .optional()
+          .describe("Your session id, to group usage by session"),
+      },
+    },
+    ({ sessionId, ...usage }) =>
+      safe(async () => {
+        const r = await call("reportUsage", { sessionId: sessionId ?? `mcp-${process.pid}`, usage });
+        if (!r.recorded) return ok(r.reason ?? "Usage wasn't recorded.", r);
+        return ok(
+          r.costUsd === null
+            ? `Recorded usage for ${usage.model} (no rate configured for it, so no cost estimate).`
+            : `Recorded usage for ${usage.model}: about $${r.costUsd.toFixed(4)}.`,
+          r,
+        );
+      }),
+  );
+
+  server.registerTool(
+    "lanekeeper_clashes",
+    {
+      title: "Clashes involving this lane",
+      description: "Open clashes between this lane and others, each with what to do about it.",
+      inputSchema: {
+        severity: z.enum(["info", "warn", "high"]).optional().describe("Minimum severity"),
+        refresh: z.boolean().optional().describe("Re-analyze every lane first"),
+      },
+    },
+    ({ severity, refresh }) =>
+      safe(async () => {
+        const r = await call("clashes", {
+          cwd: opts.cwd,
+          ...(severity ? { severity } : {}),
+          ...(refresh ? { refresh } : {}),
+        });
+        return ok(
+          r.clashes.length ? clashMessages(r.clashes, r.labels) : "No open clashes involving this lane.",
+          { clashes: forAgent(r.clashes, r.labels) },
+        );
+      }),
+  );
+
+  server.registerTool(
+    "lanekeeper_merge_plan",
+    {
+      title: "Merge plan",
+      description: "Suggested order to merge the lanes, with the reason for each dependency.",
+      inputSchema: {},
+    },
+    () =>
+      safe(async () => {
+        const p = await call("mergePlan", {});
+        if (p.order.length === 0) return ok("No lane has changes yet.", p);
+        const lines = p.order.map((id, i) => `${i + 1}. ${p.labels[id] ?? id}`);
+        for (const e of p.edges)
+          lines.push(
+            `- ${p.labels[e.before] ?? e.before} before ${p.labels[e.after] ?? e.after}: ${e.reason}`,
+          );
+        lines.push(...p.notes);
+        return ok(lines.join("\n"), p);
+      }),
+  );
+
+  server.registerResource(
+    "status",
+    "lanekeeper://status",
+    {
+      title: "Lanekeeper status",
+      description: "Lanes, agents, open clashes and claims for this repository",
+      mimeType: "text/plain",
+    },
+    async (uri) => {
+      let text: string;
+      try {
+        text = statusText(await call("status", { cwd: opts.cwd }));
+      } catch (err) {
+        text = unavailable(err);
+      }
+      return { contents: [{ uri: uri.href, text }] };
+    },
+  );
+  return { server, endSession };
+}
+
+/** Runs the server on stdin/stdout until the client disconnects. Nothing else may write to stdout. */
+export async function runMcpServer(opts: McpOptions): Promise<void> {
+  const { server, endSession } = buildServer(opts);
+  await server.connect(new StdioServerTransport());
+  await new Promise<void>((resolve) => {
+    process.stdin.on("close", resolve);
+    process.stdin.on("end", resolve);
+  });
+  await endSession();
+  await server.close();
+}

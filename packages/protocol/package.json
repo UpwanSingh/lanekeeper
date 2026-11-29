@@ -1,0 +1,49 @@
+{
+  "name": "@lanekeeper/protocol",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Shared zod schemas and types for Lanekeeper (pure TypeScript)",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./hash": "./src/hash.ts",
+    "./ids": "./src/ids.ts",
+    "./names": "./src/names.ts",
+    "./rpc": "./src/rpc.ts"
+  },
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js"
+      },
+      "./hash": {
+        "types": "./dist/hash.d.ts",
+        "import": "./dist/hash.js"
+      },
+      "./ids": {
+        "types": "./dist/ids.d.ts",
+        "import": "./dist/ids.js"
+      },
+      "./names": {
+        "types": "./dist/names.d.ts",
+        "import": "./dist/names.js"
+      },
+      "./rpc": {
+        "types": "./dist/rpc.d.ts",
+        "import": "./dist/rpc.js"
+      }
+    }
+  },
+  "scripts": {
+    "build": "tsup src/index.ts src/hash.ts src/ids.ts src/names.ts src/rpc.ts --format esm --dts --clean",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  }
+}

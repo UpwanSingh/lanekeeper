@@ -1,0 +1,15 @@
+{
+  "session_id": "001ffde9-d662-49c8-a89a-dd2af9524e80",
+  "transcript_path": "{{TRANSCRIPT}}",
+  "cwd": "{{WORKTREE}}",
+  "prompt_id": "6873758c-dfa0-4ce7-ae16-3aed1a40eec1",
+  "permission_mode": "acceptEdits",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "Stop",
+  "stop_hook_active": false,
+  "last_assistant_message": "I created `src/report.ts` with the `weeklyReport` function. It calls `login(u)` and returns `'ok'` when that is true and `'denied'` when it is false. I ran no shell commands.\n\n```ts\nimport { login, User } from './auth';\n\nexport function weeklyReport(u: User): string {\n  return login(u) ? 'ok' : 'denied';\n}\n```\n\nI read `src/auth.ts` first. In this worktree, `login(user: User): boolean` takes a single argument, so the call matches.\n\nA Lanekeeper hook reports a clash. It says another lane, `moscow`, is changing `login`'s signature at `src/auth.ts:5`, and that this new call in `src/report.ts` uses the old form. I can't see that change from this worktree, so I don't know the new signature and didn't edit the file to guess at it. Once you know it, update line 4 of `src/report.ts` to match, or coordinate with the moscow lane before merging.",
+  "background_tasks": [],
+  "session_crons": []
+}

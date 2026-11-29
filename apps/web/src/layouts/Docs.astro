@@ -1,0 +1,190 @@
+---
+import { DOCS_NAV } from "../data/docs-nav.ts";
+import { docTitles } from "../data/docs-titles.ts";
+import { breadcrumbs } from "../data/site.ts";
+import Base from "./Base.astro";
+
+interface Props {
+  title: string;
+  description: string;
+  slug: string;
+  availability?: string | undefined;
+  /** The page has a Markdown mirror at /docs/<slug>.md (content pages do; generated references don't). */
+  markdown?: boolean;
+}
+const { title, description, slug, availability, markdown = false } = Astro.props;
+const titles = await docTitles();
+const order = DOCS_NAV.flatMap((g) => g.items);
+const i = order.indexOf(slug);
+const prev = i > 0 ? order[i - 1] : undefined;
+const next = i >= 0 && i < order.length - 1 ? order[i + 1] : undefined;
+const crumbs = breadcrumbs([
+  { name: "Lanekeeper", path: "/" },
+  { name: "Docs", path: "/docs/quick-start" },
+  { name: title },
+]);
+---
+<Base title={title} description={description} jsonLd={[crumbs]} markdown={markdown ? `/docs/${slug}.md` : undefined}>
+  <div class="wrap docs">
+    <details class="sidebar" open>
+      <summary>Docs menu</summary>
+      <nav aria-label="Docs">
+        {DOCS_NAV.map((group) => (
+          <div class="group">
+            <p class="group-title">{group.heading}</p>
+            <ul>
+              {group.items.map((item) => (
+                <li>
+                  <a href={`/docs/${item}`} aria-current={item === slug ? "page" : undefined}>{titles[item] ?? item}</a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </nav>
+    </details>
+    <script is:inline>
+      // The sidebar is open on wide screens and a collapsed menu on narrow ones (also after a resize).
+      {
+        const d = document.querySelector("details.sidebar");
+        const narrow = window.matchMedia("(max-width: 899px)");
+        const sync = () => (narrow.matches ? d.removeAttribute("open") : d.setAttribute("open", ""));
+        sync();
+        narrow.addEventListener("change", sync);
+      }
+    </script>
+    <article class="content">
+      <header class="page-head">
+        <h1>{title}</h1>
+        {availability && <p class="availability"><span class="badge badge-info">{availability}</span></p>}
+        <p class="description">{description}</p>
+      </header>
+      <div class="prose">
+        <slot />
+      </div>
+      <nav class="pager" aria-label="Previous and next">
+        {prev && <a href={`/docs/${prev}`} rel="prev"><span class="muted">Previous</span>{titles[prev]}</a>}
+        {next && <a class="next" href={`/docs/${next}`} rel="next"><span class="muted">Next</span>{titles[next]}</a>}
+      </nav>
+    </article>
+  </div>
+</Base>
+<style>
+  .docs {
+    display: grid;
+    grid-template-columns: 240px minmax(0, 1fr);
+    gap: 64px;
+    padding-block: 48px 96px;
+  }
+  .sidebar {
+    position: sticky;
+    top: 24px;
+    align-self: start;
+    max-height: calc(100vh - 48px);
+    overflow-y: auto;
+  }
+  .sidebar summary {
+    display: none;
+  }
+  .group + .group {
+    margin-top: 24px;
+  }
+  .group-title {
+    margin-bottom: 8px;
+    font-size: 0.875rem;
+    font-weight: 800;
+  }
+  ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .sidebar a {
+    display: block;
+    padding: 5px 0 5px 12px;
+    border-left: 3px solid transparent;
+    font-size: 0.9375rem;
+    text-decoration: none;
+    color: var(--text-2);
+  }
+  .sidebar a:hover {
+    color: var(--text);
+    border-left-color: var(--border);
+  }
+  .sidebar a[aria-current="page"] {
+    color: var(--text);
+    font-weight: 600;
+    border-left-color: var(--marking);
+  }
+  .content {
+    min-width: 0;
+  }
+  .prose :global(pre),
+  .prose :global(table) {
+    max-width: 100%;
+  }
+  .prose :global(table) {
+    display: block;
+    overflow-x: auto;
+  }
+  .page-head {
+    display: grid;
+    gap: 12px;
+    margin-bottom: 40px;
+    padding-bottom: 24px;
+    border-bottom: 1px solid var(--border);
+  }
+  .description {
+    max-width: 62ch;
+    font-size: 1.1875rem;
+    color: var(--text-2);
+  }
+  .pager {
+    display: flex;
+    justify-content: space-between;
+    gap: 24px;
+    margin-top: 64px;
+    padding-top: 24px;
+    border-top: 1px solid var(--border);
+  }
+  .pager a {
+    display: grid;
+    gap: 2px;
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .pager a:hover {
+    text-decoration: underline;
+    text-decoration-color: var(--marking);
+  }
+  .pager .next {
+    margin-left: auto;
+    text-align: right;
+  }
+  .pager .muted {
+    font-size: 0.875rem;
+    font-weight: 400;
+  }
+  @media (max-width: 899px) {
+    .docs {
+      grid-template-columns: 1fr;
+      gap: 24px;
+      padding-top: 24px;
+    }
+    .sidebar {
+      position: static;
+      max-height: none;
+      border: 1px solid var(--border);
+      padding: 0 16px;
+    }
+    .sidebar summary {
+      display: block;
+      padding: 12px 0;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .sidebar nav {
+      padding-bottom: 16px;
+    }
+  }
+</style>

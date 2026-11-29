@@ -1,0 +1,41 @@
+id: r9-express-same-route-001
+lang: ts
+description: Two lanes each register POST /reports on the Express app from new modules; only one handler can win.
+base:
+  files:
+    src/app.ts: |
+      import express from "express";
+
+      export const app = express();
+      app.use(express.json());
+
+      app.get("/health", (_req, res) => {
+        res.json({ ok: true });
+      });
+lanes:
+  a:
+    edits:
+      - file: src/routes/reports.ts
+        write: |
+          import type { Express } from "express";
+
+          export function registerReports(app: Express): void {
+            app.post("/reports", (req, res) => {
+              res.status(201).json({ id: "rep_1", ...req.body });
+            });
+          }
+  b:
+    edits:
+      - file: src/routes/exports.ts
+        write: |
+          import type { Express } from "express";
+
+          export function registerExports(app: Express): void {
+            app.post("/reports", async (req, res) => {
+              const job = { kind: "csv-export", filters: req.body };
+              res.status(202).json({ queued: true, job });
+            });
+          }
+expect:
+  clashes:
+    - { rule: R9, severity: warn, symbols: ["route:POST /reports"], lanes: [a, b] }

@@ -1,0 +1,36 @@
+id: r9-env-diff-value-001
+lang: env
+description: Both lanes declare CACHE_TTL in .env.example with different example values (seconds vs a session lifetime), in separate sections.
+base:
+  files:
+    .env.example: |
+      # Server
+      PORT=3000
+      LOG_LEVEL=info
+
+      # Database
+      DATABASE_URL=postgres://app:app@localhost:5432/app
+      DATABASE_POOL_SIZE=10
+
+      # Cache
+      REDIS_URL=redis://localhost:6379
+
+      # Email
+      SMTP_HOST=localhost
+      SMTP_PORT=1025
+lanes:
+  a:
+    edits:
+      - file: .env.example
+        replace:
+          {
+            from: "REDIS_URL=redis://localhost:6379\n",
+            to: "REDIS_URL=redis://localhost:6379\nCACHE_TTL=300\n",
+          }
+  b:
+    edits:
+      - file: .env.example
+        replace: { from: "LOG_LEVEL=info\n", to: "LOG_LEVEL=info\nCACHE_TTL=86400\n" }
+expect:
+  clashes:
+    - { rule: R9, severity: warn, symbols: ["env:CACHE_TTL"], lanes: [a, b] }

@@ -1,0 +1,51 @@
+{
+  "name": "@lanekeeper/analysis",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Git layer, tree-sitter parsing, symbol extraction and change model for Lanekeeper",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./git": "./src/git/index.ts"
+  },
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js"
+      },
+      "./git": {
+        "types": "./dist/git/index.d.ts",
+        "import": "./dist/git/index.js"
+      }
+    }
+  },
+  "scripts": {
+    "build": "tsup src/index.ts src/git/index.ts --format esm --dts --clean && node scripts/copy-assets.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@lanekeeper/protocol": "workspace:*",
+    "@lanekeeper/rules": "workspace:*",
+    "diff": "9.0.0",
+    "smol-toml": "1.9.1",
+    "web-tree-sitter": "0.27.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@tree-sitter-grammars/tree-sitter-kotlin": "1.1.0",
+    "tree-sitter-c-sharp": "0.24.0",
+    "tree-sitter-go": "0.25.0",
+    "tree-sitter-java": "0.23.5",
+    "tree-sitter-javascript": "0.25.0",
+    "tree-sitter-php": "0.24.2",
+    "tree-sitter-python": "0.25.0",
+    "tree-sitter-ruby": "0.23.1",
+    "tree-sitter-rust": "0.24.0",
+    "tree-sitter-typescript": "0.23.2"
+  }
+}

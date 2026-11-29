@@ -1,0 +1,35 @@
+id: r6-ts-unrelated-type-neg-001
+lang: ts
+description: Lane a reshapes User; lane b starts using Team from the same module, which did not change.
+base:
+  files:
+    src/models.ts: |
+      export interface User {
+        id: string;
+        email: string;
+        createdAt: Date;
+      }
+
+      export interface Team {
+        id: string;
+        name: string;
+        memberIds: string[];
+      }
+lanes:
+  a:
+    edits:
+      - file: src/models.ts
+        replace:
+          from: "  email: string;\n  createdAt: Date;"
+          to: "  email: string;\n  role: \"admin\" | \"member\";\n  createdAt: Date;"
+  b:
+    edits:
+      - file: src/teams/roster.ts
+        write: |
+          import type { Team } from "../models";
+
+          export function rosterSize(team: Team): number {
+            return team.memberIds.length;
+          }
+expect:
+  clashes: []

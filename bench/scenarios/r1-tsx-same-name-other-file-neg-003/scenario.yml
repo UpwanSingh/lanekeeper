@@ -1,0 +1,38 @@
+id: r1-tsx-same-name-other-file-neg-003
+lang: tsx
+description: Each lane edits a different component that happens to be named Header (admin vs shop). Not the same symbol.
+base:
+  files:
+    src/admin/Header.tsx: |
+      export function Header({ user }: { user: string }) {
+        return (
+          <header className="admin-header">
+            <span>Admin console</span>
+            <span>{user}</span>
+          </header>
+        );
+      }
+    src/shop/Header.tsx: |
+      export function Header({ cartCount }: { cartCount: number }) {
+        return (
+          <header className="shop-header">
+            <a href="/">Shop</a>
+            <a href="/cart">Cart ({cartCount})</a>
+          </header>
+        );
+      }
+lanes:
+  a:
+    edits:
+      - file: src/admin/Header.tsx
+        replace:
+          from: "<span>Admin console</span>"
+          to: "<span>Back office</span>"
+  b:
+    edits:
+      - file: src/shop/Header.tsx
+        replace:
+          from: '<a href="/">Shop</a>'
+          to: '<a href="/">Store</a>'
+expect:
+  clashes: []

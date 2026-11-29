@@ -1,0 +1,42 @@
+id: r2-js-script-global-002
+lang: js
+description: Plain browser scripts (no imports/exports). Lane a adds a required variantId to addToCart; lane b's script adds a call to the uniquely named global.
+base:
+  files:
+    public/js/cart.js: |
+      function addToCart(sku, qty) {
+        const cart = JSON.parse(localStorage.getItem("cart") || "[]");
+        cart.push({ sku, qty });
+        localStorage.setItem("cart", JSON.stringify(cart));
+      }
+    public/js/product.js: |
+      function renderProduct(product) {
+        const el = document.createElement("div");
+        el.textContent = product.name;
+        return el;
+      }
+lanes:
+  a:
+    edits:
+      - file: public/js/cart.js
+        replace:
+          from: |-
+            function addToCart(sku, qty) {
+              const cart = JSON.parse(localStorage.getItem("cart") || "[]");
+              cart.push({ sku, qty });
+          to: |-
+            function addToCart(sku, qty, variantId) {
+              if (!variantId) throw new Error("variantId required");
+              const cart = JSON.parse(localStorage.getItem("cart") || "[]");
+              cart.push({ sku, qty, variantId });
+  b:
+    edits:
+      - file: public/js/product.js
+        append: |
+
+          function onBuyClick(product) {
+            addToCart(product.sku, 1);
+          }
+expect:
+  clashes:
+    - { rule: R2, severity: high, symbols: ["js:public/js/cart.js#addToCart"], lanes: [a, b] }

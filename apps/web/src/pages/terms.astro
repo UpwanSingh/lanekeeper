@@ -1,0 +1,152 @@
+---
+import { SITE } from "../data/site.ts";
+import Page from "../layouts/Page.astro";
+---
+<Page title="Terms of service" description="The terms for using Lanekeeper's website, its free local tools, the GitHub Action and the hosted team service, and what each side agrees to." updated="November 29, 2026">
+  <p>
+    <strong>Effective date:</strong> November 29, 2026. These terms are a legal agreement between you and
+    Upwan Singh ("Lanekeeper", "we", "us"). By creating an account or using the hosted service you accept
+    them. The CLI, daemon, hooks, MCP server and GitHub Action are open source under the
+    <a href="https://www.apache.org/licenses/LICENSE-2.0">Apache License 2.0</a>; that license, not these
+    terms, governs their use as software you run yourself. The team service's code (the hosted service, the
+    dashboard and the self-hosted server) is proprietary; its source is published to be read, and running it
+    yourself needs a separate written agreement.
+  </p>
+
+  <h2>1. Eligibility</h2>
+  <p>
+    You must be at least 16 years old and legally able to enter a contract. If you use Lanekeeper on behalf of
+    an organization, you represent that you have the authority to bind it to these terms.
+  </p>
+
+  <h2>2. Your account</h2>
+  <p>
+    You are responsible for your account and for what members of your organization do with it. Keep your tokens
+    secret and revoke any you believe are exposed. You must provide accurate information when you sign up and
+    keep it current.
+  </p>
+
+  <h2>3. Acceptable use</h2>
+  <p>You agree not to:</p>
+  <ul>
+    <li>use the service to violate any applicable law or regulation;</li>
+    <li>attempt to gain unauthorized access to the service, other accounts, or the systems it runs on;</li>
+    <li>interfere with or disrupt the service, including by sending excessive automated requests;</li>
+    <li>reverse-engineer the hosted service (the open-source tools are covered by their own license);</li>
+    <li>circumvent plan limits, rate limits, or other customers' isolation;</li>
+    <li>upload data you don't have the right to share.</li>
+  </ul>
+  <p>We may suspend or terminate accounts that violate these rules, with notice when practical.</p>
+
+  <h2>4. The service</h2>
+  <p>
+    We will make reasonable efforts to keep the service available, but we don't guarantee uninterrupted access.
+    We may change, suspend or discontinue features with 30 days' notice for material changes. Maintenance
+    windows will be announced in advance when possible. The free local tools are unaffected by any service
+    interruption.
+  </p>
+
+  <h2>5. Payment</h2>
+  <p>
+    Paid plans are billed in advance, monthly or yearly, per active developer as described on the
+    <a href="/pricing">pricing page</a>. Prices may change with 30 days' notice; a change applies at your next
+    renewal, not mid-cycle. If a payment fails, the service keeps working for 7 days and then moves your
+    organization to the free plan. The free local tools never stop working. Refunds are handled case by case;
+    contact us within 30 days of a charge.
+  </p>
+
+  <h2>6. Your data</h2>
+  <p>
+    You own your data. We use it only to provide and improve the service, as described in the
+    <a href="/privacy">privacy policy</a>. You can export your data (<code>lk audit export</code>) or delete
+    your organization at any time. On deletion, your data is removed from active systems within 30 days and
+    from backups within 90 days. We don't sell your data.
+  </p>
+
+  <h2>7. Intellectual property</h2>
+  <p>
+    The hosted service and the self-hosted server (their design, infrastructure and proprietary code) belong to us. The open-source
+    components are licensed under their respective licenses. Nothing in these terms transfers ownership of your
+    data or code to us, or of our service to you. "Lanekeeper" and the Lanekeeper logo are our marks; you may
+    use them to truthfully describe your use of the product.
+  </p>
+
+  <h2>8. Termination</h2>
+  <p>
+    You may close your account or leave an organization at any time from the dashboard. We may terminate your
+    access with 30 days' notice, or immediately if you violate these terms. On termination:
+  </p>
+  <ul>
+    <li>your right to use the hosted service ends;</li>
+    <li>you can export your data for 30 days after termination;</li>
+    <li>the free local tools continue to work (they don't depend on us);</li>
+    <li>we will refund any prepaid, unused portion of your subscription on a pro-rata basis, unless
+        termination was for a violation of Section 3.</li>
+  </ul>
+
+  <h2>9. No warranty</h2>
+  <p>
+    Lanekeeper reduces the chance that parallel work breaks when merged; it cannot guarantee it. The service is
+    provided <strong>"as is"</strong> and <strong>"as available"</strong>, without warranty of any kind, express
+    or implied, including merchantability, fitness for a particular purpose or non-infringement.
+  </p>
+
+  <h2>10. Limitation of liability</h2>
+  <p>
+    To the maximum extent permitted by law, our total liability for any claim arising from or related to the
+    service is limited to the fees you paid us in the twelve months before the event giving rise to the claim.
+    We are not liable for indirect, incidental, special, consequential or punitive damages, or for loss of
+    profits, data or business opportunity, however caused. These limits apply even if we were advised of the
+    possibility of such damages.
+  </p>
+  <p>
+    Nothing in these terms excludes liability for fraud, gross negligence, death or personal injury caused by
+    our negligence, or anything else that cannot be excluded by law.
+  </p>
+
+  <h2>11. Indemnification</h2>
+  <p>
+    You agree to indemnify and hold us harmless from claims, damages and expenses (including reasonable legal
+    fees) arising from your use of the service, your violation of these terms, or your violation of any third
+    party's rights.
+  </p>
+
+  <h2>12. Governing law and disputes</h2>
+  <p>
+    These terms are governed by the laws of India, without regard to conflict-of-law rules. Any dispute that
+    cannot be resolved informally will be settled by binding arbitration under the rules of the Indian Council
+    of Arbitration, in New Delhi, in English. Either party may seek injunctive relief in any court of competent
+    jurisdiction.
+  </p>
+
+  <h2>13. Export control</h2>
+  <p>
+    You may not use the service in violation of applicable export control or sanctions laws, including those of
+    India, the United States and the European Union.
+  </p>
+
+  <h2>14. General</h2>
+  <ul>
+    <li><strong>Entire agreement:</strong> these terms plus the privacy policy are the whole agreement for the
+        hosted service.</li>
+    <li><strong>Severability:</strong> if a court finds any part of these terms unenforceable, the rest
+        remains in effect.</li>
+    <li><strong>Waiver:</strong> not enforcing a right once doesn't waive it.</li>
+    <li><strong>Assignment:</strong> you may not assign your account without our consent; we may assign ours
+        in a merger or acquisition with notice to you.</li>
+    <li><strong>Force majeure:</strong> neither party is liable for delays caused by events outside reasonable
+        control (natural disasters, war, infrastructure outages, government action).</li>
+  </ul>
+
+  <h2>15. Changes</h2>
+  <p>
+    We will update this page and change the "last updated" date. We will notify account owners by email at least
+    30 days before a material change takes effect. Continued use after the change date means you accept the
+    updated terms. If you disagree, close your account before the change takes effect.
+  </p>
+
+  <h2>Contact</h2>
+  <p>
+    Questions about these terms: email <a href={`mailto:${SITE.email.legal}`}>{SITE.email.legal}</a>.
+  </p>
+</Page>

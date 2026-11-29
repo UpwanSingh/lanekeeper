@@ -1,0 +1,68 @@
+Lanekeeper bench corpus — third-party notices
+
+The scenarios under bench/scenarios/real-*/ contain excerpts of the open-source projects below, modified
+to stage parallel edits (each scenario's `source` block names the repository, revision and original paths).
+The excerpts remain under their original licenses, reproduced or referenced here.
+
+--------------------------------------------------------------------------------------------------------------
+fastapi/full-stack-fastapi-template (0.8.0) — MIT License
+Copyright (c) 2019 Sebastián Ramírez
+Scenarios: real-fst-*
+
+fastapi/fastapi (0.115.5) — MIT License
+Copyright (c) 2018 Sebastián Ramírez
+Scenarios: real-fastapi-*
+
+fastapi/typer (0.13.0) — MIT License
+Copyright (c) 2019 Sebastián Ramírez
+Scenarios: real-typer-*
+
+honojs/hono (9c2f2948498434506f9ebc77a213bf67a2da5603) — MIT License
+Copyright (c) 2021 - present, Yusuke Wada and Hono contributors
+Scenarios: real-hono-*
+
+expressjs/express (43fca52d28a422c8be48fd489cbd4f2d6152bab6) — MIT License
+Copyright (c) 2009-2014 TJ Holowaychuk <tj@vision-media.ca>
+Copyright (c) 2013-2014 Roman Shtylman <shtylman+expressjs@gmail.com>
+Copyright (c) 2014-2015 Douglas Christopher Wilson <doug@somethingdoug.com>
+Scenarios: real-express-*
+
+colinhacks/zod (d40c329910436e528d3c26cb1b9179e05abebf05) — MIT License
+Copyright (c) 2025 Colin McDonnell
+Scenarios: real-zod-*
+
+The MIT License text, which applies to each project above:
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
+  associated documentation files (the "Software"), to deal in the Software without restriction, including
+  without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the
+  following conditions:
+
+  The above copyright notice and this permission notice shall be included in all copies or substantial
+  portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT
+  LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO
+  EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN
+  AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE
+  OR OTHER DEALINGS IN THE SOFTWARE.
+
+--------------------------------------------------------------------------------------------------------------
+psf/requests (v2.32.3) — Apache License, Version 2.0
+Scenarios: real-requests-*
+
+Upstream NOTICE file:
+
+  Requests
+  Copyright 2019 Kenneth Reitz
+
+Licensed under the Apache License, Version 2.0 (the "License"); you may not use these excerpts except in
+compliance with the License. You may obtain a copy of the License at
+
+  http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software distributed under the License is
+distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and limitations under the License.
+The excerpts were modified: functions were moved, renamed or added to stage parallel edits.

@@ -1,0 +1,24 @@
+id: r8-requirements-diff-version-001
+lang: txt
+description: Both lanes repin requests in requirements.txt to different versions; same line, so git conflicts too.
+base:
+  files:
+    requirements.txt: |
+      # Runtime dependencies
+      flask==3.0.3
+      gunicorn==23.0.0
+      requests==2.31.0
+      sqlalchemy==2.0.36
+lanes:
+  a:
+    edits:
+      - file: requirements.txt
+        replace: { from: "requests==2.31.0", to: "requests==2.32.3" }
+  b:
+    edits:
+      - file: requirements.txt
+        replace: { from: "requests==2.31.0", to: "requests==2.32.0" }
+expect:
+  clashes:
+    - { rule: R8, severity: warn, symbols: ["dep:pypi:requests"], lanes: [a, b] }
+    - { rule: R4, severity: high, lanes: [a, b] }

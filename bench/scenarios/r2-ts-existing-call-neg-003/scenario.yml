@@ -1,0 +1,40 @@
+id: r2-ts-existing-call-neg-003
+lang: ts
+description: Lane a adds a required parameter to getUser; lane b edits the function that already called getUser at base but adds no new call.
+base:
+  files:
+    src/users.ts: |
+      export interface User { id: string; name: string }
+
+      const users = new Map<string, User>();
+
+      export function getUser(id: string): User {
+        return users.get(id) ?? { id, name: "" };
+      }
+    src/profile.ts: |
+      import { getUser } from "./users";
+
+      export function profileHeader(id: string): string {
+        const user = getUser(id);
+
+        return user.name;
+      }
+lanes:
+  a:
+    edits:
+      - file: src/users.ts
+        replace:
+          from: |-
+            getUser(id: string): User {
+              return users.get(id) ?? { id, name: "" };
+          to: |-
+            getUser(tenantId: string, id: string): User {
+              return users.get(`${tenantId}/${id}`) ?? { id, name: "" };
+  b:
+    edits:
+      - file: src/profile.ts
+        replace:
+          from: "return user.name;"
+          to: 'return user.name.trim() || "Anonymous";'
+expect:
+  clashes: []

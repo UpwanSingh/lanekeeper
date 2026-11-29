@@ -1,0 +1,41 @@
+id: r3-py-classmethod-renamed-003
+lang: py
+description: Lane a renames the classmethod User.from_row to User.from_record; lane b adds a class-level call User.from_row(row).
+base:
+  files:
+    app/__init__.py: ""
+    app/models.py: |
+      from dataclasses import dataclass
+
+
+      @dataclass
+      class User:
+          id: int
+          email: str
+          active: bool
+
+          @classmethod
+          def from_row(cls, row: dict) -> "User":
+              return cls(id=int(row["id"]), email=row["email"].lower(), active=bool(row["active"]))
+lanes:
+  a:
+    edits:
+      - file: app/models.py
+        replace:
+          from: "def from_row(cls, row: dict)"
+          to: "def from_record(cls, row: dict)"
+  b:
+    edits:
+      - file: app/importer.py
+        write: |
+          import csv
+
+          from app.models import User
+
+
+          def import_users(path: str) -> list[User]:
+              with open(path, newline="") as fh:
+                  return [User.from_row(row) for row in csv.DictReader(fh)]
+expect:
+  clashes:
+    - { rule: R3, severity: high, symbols: ["py:app/models.py#User.from_row"], lanes: [a, b] }

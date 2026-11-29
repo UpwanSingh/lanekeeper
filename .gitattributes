@@ -1,0 +1,7 @@
+# Every text file is LF in the repository and in checkouts (Windows CI included): Biome and the tests expect it.
+* text=auto eol=lf
+*.wasm binary
+*.png binary
+*.jpg binary
+*.woff2 binary
+*.ico binary

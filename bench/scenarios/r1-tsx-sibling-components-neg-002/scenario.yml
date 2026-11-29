@@ -1,0 +1,35 @@
+id: r1-tsx-sibling-components-neg-002
+lang: tsx
+description: Two components live in one file; lane a edits Avatar, lane b edits ProfileCard. No same-symbol clash.
+base:
+  files:
+    src/components/Profile.tsx: |
+      export interface User { name: string; email: string }
+
+      export function Avatar({ user }: { user: User }) {
+        return <img alt={user.name} src={`/avatars/${user.email}.png`} />;
+      }
+
+      export function ProfileCard({ user }: { user: User }) {
+        return (
+          <section>
+            <Avatar user={user} />
+            <h2>{user.name}</h2>
+          </section>
+        );
+      }
+lanes:
+  a:
+    edits:
+      - file: src/components/Profile.tsx
+        replace:
+          from: "<img alt={user.name}"
+          to: "<img alt={`Avatar of ${user.name}`}"
+  b:
+    edits:
+      - file: src/components/Profile.tsx
+        replace:
+          from: "<h2>{user.name}</h2>"
+          to: '<h2 className="profile-name">{user.name}</h2>'
+expect:
+  clashes: []

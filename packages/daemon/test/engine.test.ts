@@ -1,0 +1,373 @@
+import { appendFileSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { type FixtureRepo, makeRepo } from "../../../e2e/fixtures/make-repo.ts";
+import { Engine } from "../src/engine.ts";
+
+const AUTH = `export function login(user: string): boolean {
+  return user.length > 0;
+}
+`;
+const APP = `import { login } from "./auth";
+
+export function main(): boolean {
+  return login("x");
+}
+`;
+
+let repos: FixtureRepo[] = [];
+let engines: Engine[] = [];
+afterEach(() => {
+  for (const e of engines) e.close();
+  for (const r of repos) r.cleanup();
+  repos = [];
+  engines = [];
+});
+
+async function setup(config?: string, extra: Record<string, string> = {}) {
+  const files: Record<string, string> = { "src/auth.ts": AUTH, "src/app.ts": APP, ...extra };
+  if (config) files[".lanekeeper/config.yml"] = config;
+  const repo = makeRepo(files);
+  repos.push(repo);
+  const moscow = repo.addWorktree("moscow");
+  const berlin = repo.addWorktree("berlin");
+  const engine = await Engine.open({ repoRoot: repo.dir, machineId: "test-machine" });
+  engines.push(engine);
+  return { repo, moscow, berlin, engine };
+}
+
+function breakLogin(engine: Engine, moscow: FixtureRepo | ReturnType<FixtureRepo["addWorktree"]>) {
+  moscow.write({
+    "src/auth.ts": AUTH.replace("login(user: string)", "login(user: string, opts: { remember: boolean })"),
+  });
+  return engine.refresh();
+}
+
+describe("Engine", () => {
+  it("discovers every worktree as a lane with a readable label", async () => {
+    const { engine, moscow } = await setup();
+    const lanes = engine.status().lanes;
+    expect(lanes.map((l) => l.label).sort()).toEqual(["berlin", "main", "moscow"]);
+    expect(engine.laneFor(`${moscow.dir}/src/auth.ts`)?.label).toBe("moscow");
+    expect(engine.laneFor("/somewhere/else")).toBeNull();
+  });
+
+  it("finds clashes between lanes and reports per-lane change counts", async () => {
+    const { engine, moscow, berlin } = await setup();
+    berlin.write({
+      "src/report.ts": 'import { login } from "./auth";\n\nexport const r = () => login("a");\n',
+    });
+    await breakLogin(engine, moscow);
+    const status = engine.status();
+    const r2 = status.clashes.find((c) => c.rule === "R2");
+    expect(r2).toMatchObject({ severity: "high" });
+    expect(r2?.summary).toContain("moscow");
+    expect(status.lanes.find((l) => l.label === "moscow")?.changedSymbols).toBe(1);
+  });
+
+  it("warns before an edit that would break against another lane, and denies in block mode", async () => {
+    const { engine, moscow, berlin } = await setup();
+    await breakLogin(engine, moscow);
+    const edit = {
+      file: `${berlin.dir}/src/app.ts`,
+      edits: [{ oldString: 'return login("x");', newString: 'return login("x") && login("y");' }],
+    };
+    const result = await engine.checkEdit({ cwd: berlin.dir, edit });
+    expect(result.introduced.map((c) => c.rule)).toEqual(["R2"]);
+    expect(result.decision.kind).toBe("warn");
+    // nothing changed on disk
+    expect(berlin.git("status", "--porcelain")).toBe("");
+
+    const blocking = await setup("mode: block\n");
+    await breakLogin(blocking.engine, blocking.moscow);
+    const denied = await blocking.engine.checkEdit({
+      cwd: blocking.berlin.dir,
+      edit: { file: `${blocking.berlin.dir}/src/app.ts`, edits: edit.edits },
+    });
+    expect(denied.decision.kind).toBe("deny");
+  });
+
+  it("does not repeat clashes that existed before the edit as introduced", async () => {
+    const { engine, moscow, berlin } = await setup();
+    berlin.write({
+      "src/report.ts": 'import { login } from "./auth";\n\nexport const r = () => login("a");\n',
+    });
+    await breakLogin(engine, moscow);
+    const result = await engine.checkEdit({
+      cwd: berlin.dir,
+      edit: { file: "src/other.ts", content: "export const x = 1;\n" },
+    });
+    expect(result.introduced).toEqual([]);
+    expect(result.clashes.map((c) => c.rule)).toContain("R2");
+  });
+
+  it("arbitrates claims and reports edits inside another lane's claim", async () => {
+    const { engine, moscow, berlin } = await setup();
+    const first = await engine.claim({
+      cwd: moscow.dir,
+      target: { type: "path", glob: "src/auth*" },
+      intent: "rework login",
+      mode: "exclusive",
+    });
+    expect(first.ok).toBe(true);
+    const second = await engine.claim({
+      cwd: berlin.dir,
+      target: { type: "path", glob: "src/auth*" },
+      intent: "also auth",
+      mode: "exclusive",
+    });
+    expect(second).toMatchObject({ ok: false, conflict: { laneLabel: "moscow" } });
+    const result = await engine.checkEdit({
+      cwd: berlin.dir,
+      edit: { file: "src/auth.ts", content: `${AUTH}// touch\n` },
+    });
+    expect(result.introduced.map((c) => `${c.rule}:${c.severity}`)).toEqual(["R5:high"]);
+    expect(engine.release({ cwd: moscow.dir, all: true })).toBe(1);
+    expect(engine.listClaims()).toEqual([]);
+  });
+
+  it("passes on a claim the team room refuses for its limits, and keeps nothing", async () => {
+    const { engine, moscow } = await setup();
+    const reason = "a lane holds at most 50 claims; release one first";
+    engine.setClaimArbiter({
+      request: () => Promise.resolve({ ok: false, reason }),
+      released: () => {},
+      renewed: () => {},
+    });
+    const result = await engine.claim({
+      cwd: moscow.dir,
+      target: { type: "path", glob: "src/**" },
+      intent: "rework",
+      mode: "exclusive",
+    });
+    expect(result).toEqual({ ok: false, reason });
+    expect(engine.listClaims()).toEqual([]);
+  });
+
+  it("acknowledges and suppresses clashes", async () => {
+    const { engine, moscow, berlin } = await setup();
+    berlin.write({
+      "src/report.ts": 'import { login } from "./auth";\n\nexport const r = () => login("a");\n',
+    });
+    await breakLogin(engine, moscow);
+    const id = engine.status().clashes[0]!.id;
+    expect(engine.ack(id.slice(0, 6))).toBe(true);
+    expect(engine.clashes({}).map((c) => c.id)).toEqual([]);
+    expect(engine.clashes({ all: true })[0]?.state).toBe("acknowledged");
+    await engine.refresh();
+    expect(engine.clashes({ all: true })[0]?.state).toBe("acknowledged");
+    expect(engine.ack("no-such-id")).toBe(false);
+  });
+
+  it("suggests a merge order with lane labels", async () => {
+    const { engine, moscow, berlin } = await setup();
+    berlin.write({
+      "src/report.ts": 'import { login } from "./auth";\n\nexport const r = () => login("a");\n',
+    });
+    await breakLogin(engine, moscow);
+    const plan = engine.mergePlan();
+    const labels = plan.order.map((id) => plan.labels[id]);
+    expect(labels.indexOf("moscow")).toBeLessThan(labels.indexOf("berlin"));
+  });
+
+  it("tracks agent sessions and their intent on lanes", async () => {
+    const { engine, moscow } = await setup();
+    engine.sessionStart({ cwd: moscow.dir, sessionId: "s1", kind: "claude-code" });
+    engine.sessionIntent({ cwd: moscow.dir, sessionId: "s1", intent: "Add remember-me to login" });
+    const lane = engine.status().lanes.find((l) => l.label === "moscow")!;
+    expect(lane.agents).toEqual([
+      expect.objectContaining({ sessionId: "s1", kind: "claude-code", intent: "Add remember-me to login" }),
+    ]);
+    engine.sessionEnd({ cwd: moscow.dir, sessionId: "s1" });
+    expect(engine.status().lanes.find((l) => l.label === "moscow")!.agents).toEqual([]);
+  });
+
+  it("picks up new and removed worktrees", async () => {
+    const { engine, repo } = await setup();
+    const lima = repo.addWorktree("lima");
+    await engine.syncWorktrees();
+    expect(engine.status().lanes.map((l) => l.label)).toContain("lima");
+    repo.git("worktree", "remove", "--force", lima.dir);
+    await engine.syncWorktrees();
+    expect(engine.status().lanes.map((l) => l.label)).not.toContain("lima");
+  });
+
+  it("never reports a merge conflict on an ignored path as a clash", async () => {
+    const generated = "line 1\nline 2\nline 3\n";
+    const { engine, moscow, berlin } = await setup("ignore:\n  - generated/**\n", {
+      "generated/out.txt": generated,
+    });
+    // Both lanes touch src/app.ts (so the pair goes through git merge-tree) without overlapping, and both
+    // rewrite the same line of the ignored file, which merge-tree reports as conflicted.
+    moscow.write({
+      "src/app.ts": `// moscow\n${APP}`,
+      "generated/out.txt": generated.replace("line 2", "moscow 2"),
+    });
+    berlin.write({
+      "src/app.ts": `${APP}// berlin\n`,
+      "generated/out.txt": generated.replace("line 2", "berlin 2"),
+    });
+    await engine.refresh();
+    const clashes = engine.status().clashes;
+    expect(clashes.flatMap((c) => c.files)).not.toContain("generated/out.txt");
+    expect(clashes.filter((c) => c.rule === "R4")).toEqual([]);
+  });
+
+  it("falls back to defaults when the config file is invalid", async () => {
+    const { engine } = await setup("mode: sometimes\n");
+    expect(engine.config.mode).toBe("warn");
+    expect(engine.configError).toMatch(/mode/);
+  });
+
+  it("records audit events for checked edits and claims", async () => {
+    const { engine, moscow } = await setup();
+    await engine.claim({ cwd: moscow.dir, target: { type: "path", glob: "src/**" }, intent: "x" });
+    await engine.checkEdit({ cwd: moscow.dir, edit: { file: "src/auth.ts", content: AUTH } });
+    const types = engine.store.listEvents().map((e) => e.type);
+    expect(types).toEqual(expect.arrayContaining(["claim.create", "edit.checked"]));
+    expect(engine.store.verifyEvents().ok).toBe(true);
+  });
+
+  it("says which lanes touch a file or one symbol in it, matching whole names only", async () => {
+    const { engine, moscow, berlin } = await setup();
+    berlin.write({
+      "src/report.ts": 'import { login } from "./auth";\n\nexport const r = () => login("a");\n',
+    });
+    await breakLogin(engine, moscow);
+    const file = `${berlin.dir}/src/auth.ts`;
+    const all = engine.touching({ cwd: berlin.dir, file });
+    expect(all.lanes.map((l) => l.label)).toEqual(["moscow"]);
+    expect(
+      engine.touching({ cwd: berlin.dir, file: `${berlin.dir}/src/report.ts`, symbol: "login" }).clashes,
+    ).toHaveLength(1);
+    // "log" is part of "login" but not a name of its own.
+    const partial = engine.touching({ cwd: berlin.dir, file: `${berlin.dir}/src/report.ts`, symbol: "log" });
+    expect(partial.clashes).toEqual([]);
+  });
+
+  it("leaves clashes for later when a prompt is recorded quietly", async () => {
+    const { engine, moscow, berlin } = await setup();
+    berlin.write({
+      "src/report.ts": 'import { login } from "./auth";\n\nexport const r = () => login("a");\n',
+    });
+    await breakLogin(engine, moscow);
+    engine.sessionStart({ cwd: berlin.dir, sessionId: "s", kind: "cursor" });
+    const quiet = engine.sessionIntent({ cwd: berlin.dir, sessionId: "s", intent: "x", quiet: true });
+    expect(quiet.clashes).toEqual([]);
+    const told = engine.sessionIntent({ cwd: berlin.dir, sessionId: "s", intent: "x" });
+    expect(told.clashes.map((c) => c.rule)).toContain("R2");
+  });
+
+  it("records agent token usage from a transcript incrementally and rolls it up", async () => {
+    const { engine, berlin } = await setup();
+    engine.sessionStart({ cwd: berlin.dir, sessionId: "s1", kind: "claude-code" });
+    const line = (model: string, u: Record<string, number>, id: string) =>
+      `${JSON.stringify({ type: "assistant", message: { id, model, usage: u } })}\n`;
+    const path = join(mkdtempSync(join(tmpdir(), "lk-transcript-")), "t.jsonl");
+    writeFileSync(path, line("claude-haiku-5-5", { input_tokens: 1000, output_tokens: 2000 }, "m1"));
+    engine.ingestUsage({ sessionId: "s1", transcriptPath: path });
+    // Appending more and ingesting again only counts the new lines (byte offset).
+    appendFileSync(
+      path,
+      line("claude-haiku-5-5", { input_tokens: 500, output_tokens: 1000 }, "m-new") +
+        line("claude-opus-5-5", { input_tokens: 1_000_000, output_tokens: 0 }, "m2"),
+    );
+    engine.ingestUsage({ sessionId: "s1", transcriptPath: path });
+
+    const byModel = engine.usageReport("model");
+    const haiku = byModel.rows.find((r) => r.key === "claude-haiku-5-5")!;
+    expect(haiku.inputTokens).toBe(1500);
+    expect(haiku.outputTokens).toBe(3000);
+    const opus = byModel.rows.find((r) => r.key === "claude-opus-5-5")!;
+    expect(opus.costUsd).toBeCloseTo(15, 5); // 1M input at $15/MTok
+    // Grouped by agent kind, everything is under claude-code.
+    const byAgent = engine.usageReport("agent");
+    expect(byAgent.rows.map((r) => r.key)).toEqual(["claude-code"]);
+    expect(byAgent.total.inputTokens).toBe(1_001_500);
+
+    // A rotated transcript (file shorter than the cursor) is re-ingested from the top instead of being skipped.
+    writeFileSync(path, line("claude-haiku-5-5", { input_tokens: 7 }, "fresh"));
+    engine.ingestUsage({ sessionId: "s1", transcriptPath: path });
+    expect(engine.usageReport("model").rows.find((r) => r.key === "claude-haiku-5-5")?.inputTokens).toBe(
+      1507,
+    );
+  });
+
+  it("prices usage with configured rates, takes reported usage only when opted in, and imports files", async () => {
+    const { engine } = await setup(
+      "cost:\n  pricing:\n    gpt-5: { input: 2, output: 10, cacheRead: 0, cacheWrite: 0 }\n  acceptReportedUsage: true\n",
+    );
+    const reported = engine.reportUsage({
+      sessionId: "codex-1",
+      usage: { model: "gpt-5", inputTokens: 1_000_000, outputTokens: 100_000, cacheRead: 0, cacheWrite: 0 },
+    });
+    expect(reported).toEqual({ recorded: true, costUsd: 3 }); // $2 + $1
+    const file = join(mkdtempSync(join(tmpdir(), "lk-import-")), "usage.jsonl");
+    writeFileSync(
+      file,
+      `${JSON.stringify({ model: "gpt-5", inputTokens: 500_000, outputTokens: 0 })}\nnot json\n`,
+    );
+    expect(engine.importUsage({ path: file, sessionId: "import-1" })).toEqual({
+      models: 1,
+      costUsd: 1,
+      skipped: 1,
+    });
+    const gpt = engine.usageReport("model").rows.find((r) => r.key === "gpt-5")!;
+    expect(gpt.inputTokens).toBe(1_500_000);
+    expect(gpt.costUsd).toBeCloseTo(4, 5);
+
+    // Without the opt-in, reported usage is refused with the setting to change.
+    const { engine: closed } = await setup();
+    const refused = closed.reportUsage({
+      sessionId: "s",
+      usage: { model: "gpt-5", inputTokens: 1, outputTokens: 1, cacheRead: 0, cacheWrite: 0 },
+    });
+    expect(refused).toMatchObject({ recorded: false, reason: expect.stringMatching(/acceptReportedUsage/) });
+    expect(closed.usageReport("model").rows).toEqual([]);
+  });
+
+  it("enforces the organization's policy over the repository's, keeps it across restarts, and names CODEOWNERS", async () => {
+    const { engine, moscow, berlin, repo } = await setup(undefined, {
+      ".lanekeeper/policy.yml":
+        "version: 1\nowners: { from: CODEOWNERS }\nrules:\n  - id: auth-care\n    match: { paths: ['src/auth.ts'] }\n    effect: warn\n",
+      ".github/CODEOWNERS": "*  @acme/devs\nsrc/auth.ts  @security-team\n",
+    });
+    const lane = engine.status().lanes.find((l) => l.label === "berlin")!;
+    const effects = () =>
+      engine.policyTest({ cwd: berlin.dir, file: "src/auth.ts" }).decisions?.map((d) => [d.ruleId, d.effect]);
+    expect(effects()).toEqual([["auth-care", "warn"]]);
+    // The org's rule with the same id wins (deny), and its other rules apply too.
+    engine.setOrgPolicy(
+      "rules:\n  - id: auth-care\n    match: { paths: ['src/auth.ts'] }\n    effect: deny\n    message: Org rule.\n  - id: no-env\n    match: { paths: ['**/.env'] }\n    effect: deny\n",
+    );
+    expect(effects()).toEqual([["auth-care", "deny"]]);
+    expect(engine.policyTest({ cwd: berlin.dir }).rules).toEqual([
+      { id: "auth-care", from: "org" },
+      { id: "no-env", from: "org" },
+    ]);
+    expect(lane).toBeDefined();
+    // An invalid org policy enforces none of its rules and says why; the repository's rules still apply.
+    engine.setOrgPolicy("rules: [{ id: Bad Id }]");
+    expect(engine.policyTest({ cwd: berlin.dir }).orgError).toMatch(/rules/);
+    expect(effects()).toEqual([["auth-care", "warn"]]);
+    engine.setOrgPolicy("rules:\n  - id: org-deny\n    match: { paths: ['src/**'] }\n    effect: deny\n");
+
+    // The clash suggestion names the owners of the clashing file.
+    berlin.write({
+      "src/report.ts": 'import { login } from "./auth";\n\nexport const r = () => login("a");\n',
+    });
+    await breakLogin(engine, moscow);
+    const r2 = engine.status().clashes.find((c) => c.rule === "R2")!;
+    expect(r2.suggestion).toMatch(/Owners: @security-team/);
+
+    // A restart keeps the org policy that was last fetched.
+    engine.close();
+    engines.splice(engines.indexOf(engine), 1);
+    const again = await Engine.open({ repoRoot: repo.dir, machineId: "test-machine" });
+    engines.push(again);
+    expect(again.policyTest({ cwd: berlin.dir }).rules.map((r) => r.id)).toEqual(["org-deny", "auth-care"]);
+    again.setOrgPolicy(null);
+    expect(again.policyTest({ cwd: berlin.dir }).rules.map((r) => r.id)).toEqual(["auth-care"]);
+  });
+});

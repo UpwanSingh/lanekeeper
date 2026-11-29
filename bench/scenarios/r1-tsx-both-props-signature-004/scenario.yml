@@ -1,0 +1,32 @@
+id: r1-tsx-both-props-signature-004
+lang: tsx
+description: Both lanes change PriceTag's props signature differently (a defaults amount, b narrows currency) on separate lines.
+base:
+  files:
+    src/components/PriceTag.tsx: |
+      export function PriceTag({
+        amount,
+        currency,
+      }: {
+        amount: number;
+        currency: string;
+      }) {
+        const text = new Intl.NumberFormat("en-US", { style: "currency", currency }).format(amount);
+        return <span className="price">{text}</span>;
+      }
+lanes:
+  a:
+    edits:
+      - file: src/components/PriceTag.tsx
+        replace:
+          from: "  amount,\n"
+          to: "  amount = 0,\n"
+  b:
+    edits:
+      - file: src/components/PriceTag.tsx
+        replace:
+          from: "  currency: string;"
+          to: '  currency: "USD" | "EUR";'
+expect:
+  clashes:
+    - { rule: R1, severity: high, symbols: ["tsx:src/components/PriceTag.tsx#PriceTag"], lanes: [a, b] }

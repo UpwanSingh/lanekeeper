@@ -1,0 +1,35 @@
+id: r2-py-same-name-other-module-neg-005
+lang: py
+description: Lane a changes app.legacy.billing.charge; lane b adds a call to app.billing.charge (same name, different module). No clash.
+base:
+  files:
+    app/__init__.py: ""
+    app/legacy/__init__.py: ""
+    app/legacy/billing.py: |
+      def charge(amount):
+          return {"amount": amount, "gateway": "legacy"}
+    app/billing.py: |
+      def charge(amount, currency="USD"):
+          return {"amount": amount, "currency": currency, "gateway": "stripe"}
+lanes:
+  a:
+    edits:
+      - file: app/legacy/billing.py
+        replace:
+          from: |-
+            def charge(amount):
+                return {"amount": amount, "gateway": "legacy"}
+          to: |-
+            def charge(amount, merchant_id):
+                return {"amount": amount, "merchant": merchant_id, "gateway": "legacy"}
+  b:
+    edits:
+      - file: app/tips.py
+        write: |
+          from app.billing import charge
+
+
+          def add_tip(order, tip_cents: int):
+              return charge(tip_cents)
+expect:
+  clashes: []

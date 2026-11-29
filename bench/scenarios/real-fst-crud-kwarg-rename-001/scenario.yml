@@ -1,0 +1,278 @@
+id: real-fst-crud-kwarg-rename-001
+lang: py
+description: "full-stack-fastapi-template: lane a renames crud.create_user's keyword-only user_create to user_in (matching update_user) and migrates its callers; lane b adds a demo-user seed script calling crud.create_user(session=..., user_create=...). Keyword-only, so the new call raises TypeError."
+source:
+  repo: fastapi/full-stack-fastapi-template
+  license: MIT
+  ref: 0.8.0
+  paths:
+    - backend/app/__init__.py
+    - backend/app/core/__init__.py
+    - backend/app/api/__init__.py
+    - backend/app/api/routes/__init__.py
+    - backend/app/crud.py
+    - backend/app/core/db.py
+    - backend/app/api/routes/users.py
+base:
+  files:
+    backend/app/__init__.py: ""
+    backend/app/core/__init__.py: ""
+    backend/app/api/__init__.py: ""
+    backend/app/api/routes/__init__.py: ""
+    backend/app/crud.py: |
+      import uuid
+      from typing import Any
+
+      from sqlmodel import Session, select
+
+      from app.core.security import get_password_hash, verify_password
+      from app.models import Item, ItemCreate, User, UserCreate, UserUpdate
+
+
+      def create_user(*, session: Session, user_create: UserCreate) -> User:
+          db_obj = User.model_validate(
+              user_create, update={"hashed_password": get_password_hash(user_create.password)}
+          )
+          session.add(db_obj)
+          session.commit()
+          session.refresh(db_obj)
+          return db_obj
+
+
+      def update_user(*, session: Session, db_user: User, user_in: UserUpdate) -> Any:
+          user_data = user_in.model_dump(exclude_unset=True)
+          extra_data = {}
+          if "password" in user_data:
+              password = user_data["password"]
+              hashed_password = get_password_hash(password)
+              extra_data["hashed_password"] = hashed_password
+          db_user.sqlmodel_update(user_data, update=extra_data)
+          session.add(db_user)
+          session.commit()
+          session.refresh(db_user)
+          return db_user
+
+
+      def get_user_by_email(*, session: Session, email: str) -> User | None:
+          statement = select(User).where(User.email == email)
+          session_user = session.exec(statement).first()
+          return session_user
+
+
+      def authenticate(*, session: Session, email: str, password: str) -> User | None:
+          db_user = get_user_by_email(session=session, email=email)
+          if not db_user:
+              return None
+          if not verify_password(password, db_user.hashed_password):
+              return None
+          return db_user
+
+
+      def create_item(*, session: Session, item_in: ItemCreate, owner_id: uuid.UUID) -> Item:
+          db_item = Item.model_validate(item_in, update={"owner_id": owner_id})
+          session.add(db_item)
+          session.commit()
+          session.refresh(db_item)
+          return db_item
+    backend/app/core/db.py: |
+      from sqlmodel import Session, create_engine, select
+
+      from app import crud
+      from app.core.config import settings
+      from app.models import User, UserCreate
+
+      engine = create_engine(str(settings.SQLALCHEMY_DATABASE_URI))
+
+
+      # make sure all SQLModel models are imported (app.models) before initializing DB
+      # otherwise, SQLModel might fail to initialize relationships properly
+      # for more details: https://github.com/fastapi/full-stack-fastapi-template/issues/28
+
+
+      def init_db(session: Session) -> None:
+          # Tables should be created with Alembic migrations
+          # But if you don't want to use migrations, create
+          # the tables un-commenting the next lines
+          # from sqlmodel import SQLModel
+
+          # This works because the models are already imported and registered from app.models
+          # SQLModel.metadata.create_all(engine)
+
+          user = session.exec(
+              select(User).where(User.email == settings.FIRST_SUPERUSER)
+          ).first()
+          if not user:
+              user_in = UserCreate(
+                  email=settings.FIRST_SUPERUSER,
+                  password=settings.FIRST_SUPERUSER_PASSWORD,
+                  is_superuser=True,
+              )
+              user = crud.create_user(session=session, user_create=user_in)
+    backend/app/api/routes/users.py: |
+      import uuid
+      from typing import Any
+
+      from fastapi import APIRouter, Depends, HTTPException
+      from sqlmodel import col, delete, func, select
+
+      from app import crud
+      from app.api.deps import (
+          CurrentUser,
+          SessionDep,
+          get_current_active_superuser,
+      )
+      from app.core.config import settings
+      from app.core.security import get_password_hash, verify_password
+      from app.models import (
+          Item,
+          Message,
+          UpdatePassword,
+          User,
+          UserCreate,
+          UserPublic,
+          UserRegister,
+          UsersPublic,
+          UserUpdate,
+          UserUpdateMe,
+      )
+      from app.utils import generate_new_account_email, send_email
+
+      router = APIRouter(prefix="/users", tags=["users"])
+
+
+      @router.get(
+          "/",
+          dependencies=[Depends(get_current_active_superuser)],
+          response_model=UsersPublic,
+      )
+      def read_users(session: SessionDep, skip: int = 0, limit: int = 100) -> Any:
+          """
+          Retrieve users.
+          """
+
+          count_statement = select(func.count()).select_from(User)
+          count = session.exec(count_statement).one()
+
+          statement = select(User).offset(skip).limit(limit)
+          users = session.exec(statement).all()
+
+          return UsersPublic(data=users, count=count)
+
+
+      @router.post(
+          "/", dependencies=[Depends(get_current_active_superuser)], response_model=UserPublic
+      )
+      def create_user(*, session: SessionDep, user_in: UserCreate) -> Any:
+          """
+          Create new user.
+          """
+          user = crud.get_user_by_email(session=session, email=user_in.email)
+          if user:
+              raise HTTPException(
+                  status_code=400,
+                  detail="The user with this email already exists in the system.",
+              )
+
+          user = crud.create_user(session=session, user_create=user_in)
+          if settings.emails_enabled and user_in.email:
+              email_data = generate_new_account_email(
+                  email_to=user_in.email, username=user_in.email, password=user_in.password
+              )
+              send_email(
+                  email_to=user_in.email,
+                  subject=email_data.subject,
+                  html_content=email_data.html_content,
+              )
+          return user
+
+
+
+      @router.post("/signup", response_model=UserPublic)
+      def register_user(session: SessionDep, user_in: UserRegister) -> Any:
+          """
+          Create new user without the need to be logged in.
+          """
+          user = crud.get_user_by_email(session=session, email=user_in.email)
+          if user:
+              raise HTTPException(
+                  status_code=400,
+                  detail="The user with this email already exists in the system",
+              )
+          user_create = UserCreate.model_validate(user_in)
+          user = crud.create_user(session=session, user_create=user_create)
+          return user
+lanes:
+  a:
+    edits:
+      - file: backend/app/crud.py
+        replace:
+          from: |-
+            def create_user(*, session: Session, user_create: UserCreate) -> User:
+                db_obj = User.model_validate(
+                    user_create, update={"hashed_password": get_password_hash(user_create.password)}
+                )
+          to: |-
+            def create_user(*, session: Session, user_in: UserCreate) -> User:
+                db_obj = User.model_validate(
+                    user_in, update={"hashed_password": get_password_hash(user_in.password)}
+                )
+      - file: backend/app/core/db.py
+        replace:
+          from: crud.create_user(session=session, user_create=user_in)
+          to: crud.create_user(session=session, user_in=user_in)
+      - file: backend/app/api/routes/users.py
+        replace:
+          from: |2
+                user = crud.create_user(session=session, user_create=user_in)
+          to: |2
+                user = crud.create_user(session=session, user_in=user_in)
+      - file: backend/app/api/routes/users.py
+        replace:
+          from: crud.create_user(session=session, user_create=user_create)
+          to: crud.create_user(session=session, user_in=user_create)
+  b:
+    edits:
+      - file: backend/app/seed_demo_users.py
+        write: |
+          import logging
+
+          from sqlmodel import Session
+
+          from app import crud
+          from app.core.db import engine
+          from app.models import UserCreate
+
+          logging.basicConfig(level=logging.INFO)
+          logger = logging.getLogger(__name__)
+
+          DEMO_USERS = [
+              ("alice@example.com", "Alice Demo"),
+              ("bob@example.com", "Bob Demo"),
+          ]
+
+
+          def seed_demo_users(session: Session) -> None:
+              for email, full_name in DEMO_USERS:
+                  if crud.get_user_by_email(session=session, email=email):
+                      continue
+                  user_in = UserCreate(email=email, password="changethis", full_name=full_name)
+                  crud.create_user(session=session, user_create=user_in)
+                  logger.info("Created demo user %s", email)
+
+
+          def main() -> None:
+              with Session(engine) as session:
+                  seed_demo_users(session)
+
+
+          if __name__ == "__main__":
+              main()
+expect:
+  clashes:
+    - rule: R2
+      severity: high
+      symbols:
+        - py:backend/app/crud.py#create_user
+      lanes:
+        - a
+        - b

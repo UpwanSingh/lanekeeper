@@ -1,0 +1,39 @@
+id: r3-tsx-deleted-file-003
+lang: tsx
+description: Lane a deletes the whole Promo.tsx file; lane b adds a page that imports and renders Promo.
+base:
+  files:
+    src/components/Promo.tsx: |
+      export function Promo({ code }: { code: string }) {
+        return (
+          <aside className="promo">
+            Use code <strong>{code}</strong> at checkout.
+          </aside>
+        );
+      }
+    src/pages/Cart.tsx: |
+      export function Cart() {
+        return <h1>Your cart</h1>;
+      }
+lanes:
+  a:
+    edits:
+      - file: src/components/Promo.tsx
+        delete: true
+  b:
+    edits:
+      - file: src/pages/Checkout.tsx
+        write: |
+          import { Promo } from "../components/Promo";
+
+          export function Checkout() {
+            return (
+              <section>
+                <h1>Checkout</h1>
+                <Promo code="WELCOME10" />
+              </section>
+            );
+          }
+expect:
+  clashes:
+    - { rule: R3, severity: high, symbols: ["tsx:src/components/Promo.tsx#Promo"], lanes: [a, b] }

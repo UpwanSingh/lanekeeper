@@ -1,0 +1,44 @@
+id: r2-tsx-existing-jsx-neg-004
+lang: tsx
+description: Lane a adds a required parameter to useCartCount; lane b only edits markup in a component whose call already existed at base. No new use, no clash.
+base:
+  files:
+    src/cart.tsx: |
+      import { useSyncExternalStore } from "react";
+
+      const store = { count: 0, subscribe: (cb: () => void) => () => void cb };
+
+      export function useCartCount(): number {
+        return useSyncExternalStore(store.subscribe, () => store.count);
+      }
+    src/components/CartIcon.tsx: |
+      import { useCartCount } from "../cart";
+
+      export function CartIcon() {
+        const count = useCartCount();
+
+        return (
+          <a href="/cart" className="cart-icon">
+            Cart ({count})
+          </a>
+        );
+      }
+lanes:
+  a:
+    edits:
+      - file: src/cart.tsx
+        replace:
+          from: |-
+            useCartCount(): number {
+              return useSyncExternalStore(store.subscribe, () => store.count);
+          to: |-
+            useCartCount(userId: string): number {
+              return useSyncExternalStore(store.subscribe, () => (userId ? store.count : 0));
+  b:
+    edits:
+      - file: src/components/CartIcon.tsx
+        replace:
+          from: "    Cart ({count})"
+          to: '    <span aria-label="Items in cart">{count}</span>'
+expect:
+  clashes: []

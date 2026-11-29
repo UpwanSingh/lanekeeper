@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Lanekeeper</title>
+    <meta name="description" content="See every AI coding agent's lane, claims and clashes across your team." />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <script>
+      // Theme follows the OS before first paint (DESIGN.md §3: the dashboard defaults to the OS setting).
+      const dark = matchMedia("(prefers-color-scheme: dark)");
+      const apply = () => (document.documentElement.dataset.theme = dark.matches ? "dark" : "light");
+      apply();
+      dark.addEventListener("change", apply);
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

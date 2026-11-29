@@ -1,0 +1,38 @@
+id: r2-ts-type-only-change-006
+lang: ts
+description: Lane a changes cancelOrder's parameter type only (arity unchanged); lane b's new one-argument call still fits the arity, so warn.
+base:
+  files:
+    src/orders.ts: |
+      const cancelled = new Set<string>();
+
+      export function cancelOrder(orderId: string): boolean {
+        if (cancelled.has(orderId)) return false;
+        cancelled.add(orderId);
+        return true;
+      }
+lanes:
+  a:
+    edits:
+      - file: src/orders.ts
+        replace:
+          from: |-
+            const cancelled = new Set<string>();
+
+            export function cancelOrder(orderId: string): boolean {
+          to: |-
+            const cancelled = new Set<number>();
+
+            export function cancelOrder(orderId: number): boolean {
+  b:
+    edits:
+      - file: src/admin.ts
+        write: |
+          import { cancelOrder } from "./orders";
+
+          export function cancelFromDashboard(id: string): string {
+            return cancelOrder(id) ? "cancelled" : "already cancelled";
+          }
+expect:
+  clashes:
+    - { rule: R2, severity: warn, symbols: ["ts:src/orders.ts#cancelOrder"], lanes: [a, b] }

@@ -1,0 +1,1 @@
+Source: "sharp-edges" by Trail of Bits, https://github.com/trailofbits/skills (plugins/sharp-edges/skills/sharp-edges) at 149d7b21f4067765b82e67029730b42d228ef4b4, licensed CC-BY-SA-4.0 (LICENSE.txt). Copied unchanged except the agents/ and assets/ folders, which were left out.

@@ -1,0 +1,38 @@
+id: r2-py-required-param-001
+lang: py
+description: Lane a adds a required currency parameter to create_invoice; lane b adds a new call with the old two arguments.
+base:
+  files:
+    app/__init__.py: ""
+    app/billing.py: |
+      from dataclasses import dataclass
+
+
+      @dataclass
+      class Invoice:
+          customer_id: str
+          amount_cents: int
+
+
+      def create_invoice(customer_id: str, amount_cents: int) -> Invoice:
+          return Invoice(customer_id=customer_id, amount_cents=amount_cents)
+lanes:
+  a:
+    edits:
+      - file: app/billing.py
+        replace:
+          from: "def create_invoice(customer_id: str, amount_cents: int) -> Invoice:"
+          to: "def create_invoice(customer_id: str, amount_cents: int, currency: str) -> Invoice:"
+  b:
+    edits:
+      - file: app/subscriptions.py
+        write: |
+          from app.billing import create_invoice
+
+
+          def renew(customer_id: str, plan_cents: int) -> int:
+              invoice = create_invoice(customer_id, plan_cents)
+              return invoice.amount_cents
+expect:
+  clashes:
+    - { rule: R2, severity: high, symbols: ["py:app/billing.py#create_invoice"], lanes: [a, b] }

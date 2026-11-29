@@ -1,0 +1,38 @@
+id: ctl-py-tests-added-001
+lang: py
+description: Lane a adds pytest coverage for pricing; lane b adds a new function to shipping.py. Additive work in different files.
+base:
+  files:
+    app/__init__.py: ""
+    app/pricing.py: |
+      def apply_discount(cents: int, percent: int) -> int:
+          return cents - (cents * percent) // 100
+    app/shipping.py: |
+      def flat_rate(weight_grams: int) -> int:
+          return 499 if weight_grams <= 1000 else 999
+lanes:
+  a:
+    edits:
+      - file: tests/__init__.py
+        write: ""
+      - file: tests/test_pricing.py
+        write: |
+          from app.pricing import apply_discount
+
+
+          def test_apply_discount_rounds_down() -> None:
+              assert apply_discount(999, 10) == 900
+
+
+          def test_zero_discount_is_identity() -> None:
+              assert apply_discount(1234, 0) == 1234
+  b:
+    edits:
+      - file: app/shipping.py
+        append: |
+
+
+          def express_rate(weight_grams: int) -> int:
+              return flat_rate(weight_grams) * 2 + 300
+expect:
+  clashes: []

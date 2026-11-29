@@ -1,0 +1,40 @@
+id: r6-js-class-field-001
+lang: js
+description: Lane a adds a field to the Session class; lane b starts constructing Session objects.
+base:
+  files:
+    src/session.js: |
+      export class Session {
+        token = null;
+        expiresAt = 0;
+
+        constructor(userId) {
+          this.userId = userId;
+        }
+
+        isValid(now = Date.now()) {
+          return this.token !== null && this.expiresAt > now;
+        }
+      }
+lanes:
+  a:
+    edits:
+      - file: src/session.js
+        replace:
+          from: "  token = null;\n  expiresAt = 0;"
+          to: "  token = null;\n  refreshToken = null;\n  expiresAt = 0;"
+  b:
+    edits:
+      - file: src/login.js
+        write: |
+          import { Session } from "./session.js";
+
+          export function startSession(userId, token, ttlMs) {
+            const session = new Session(userId);
+            session.token = token;
+            session.expiresAt = Date.now() + ttlMs;
+            return session;
+          }
+expect:
+  clashes:
+    - { rule: R6, severity: warn, symbols: ["js:src/session.js#Session"], lanes: [a, b] }

@@ -1,0 +1,64 @@
+---
+// Install command block (DESIGN.md §6): asphalt, mono, yellow prompt, a copy button that says "Copied".
+interface Props {
+  commands: string[];
+}
+const { commands } = Astro.props;
+---
+<div class="install">
+  <pre tabindex="0"><code>{commands.map((c, i) => <>{i > 0 && "\n"}<span class="prompt" aria-hidden="true">$ </span>{c}</>)}</code></pre>
+  <button type="button" class="copy" data-copy={commands.join("\n")} aria-live="polite">Copy</button>
+</div>
+<script is:inline>
+  for (const b of document.querySelectorAll("button[data-copy]:not([data-ready])")) {
+    b.dataset.ready = "1";
+    b.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(b.dataset.copy);
+        b.textContent = "Copied";
+      } catch (_) {
+        b.textContent = "Select and copy";
+      }
+      setTimeout(() => (b.textContent = "Copy"), 2000);
+    });
+  }
+</script>
+<style>
+  .install {
+    display: flex;
+    align-items: stretch;
+    max-width: 560px;
+    background: var(--asphalt);
+  }
+  pre {
+    flex: 1;
+    padding: 14px 18px;
+    font-size: 0.9375rem;
+    background: transparent;
+    border: 0;
+  }
+  .prompt {
+    color: var(--marking);
+    user-select: none;
+  }
+  .copy {
+    min-width: 92px;
+    min-height: 44px;
+    border: 0;
+    border-left: 1px solid var(--line-dark);
+    background: var(--asphalt-2);
+    color: #eceae4;
+    font: 600 0.875rem/1 var(--font);
+    cursor: pointer;
+  }
+  .copy:hover {
+    background: #34363a;
+  }
+  .copy:active {
+    background: #3f4145;
+  }
+  .copy:focus-visible {
+    outline: 2px solid var(--marking);
+    outline-offset: -2px;
+  }
+</style>

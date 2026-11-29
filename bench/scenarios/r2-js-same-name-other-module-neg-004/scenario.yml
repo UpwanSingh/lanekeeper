@@ -1,0 +1,35 @@
+id: r2-js-same-name-other-module-neg-004
+lang: js
+description: Lane a changes lib/money/format.js#format; lane b calls a different format imported from lib/dates/format.js. Must not be confused.
+base:
+  files:
+    lib/money/format.js: |
+      export function format(cents) {
+        return `$${(cents / 100).toFixed(2)}`;
+      }
+    lib/dates/format.js: |
+      export function format(date) {
+        return date.toISOString().slice(0, 10);
+      }
+lanes:
+  a:
+    edits:
+      - file: lib/money/format.js
+        replace:
+          from: |-
+            format(cents) {
+              return `$${(cents / 100).toFixed(2)}`;
+          to: |-
+            format(cents, currency) {
+              return new Intl.NumberFormat("en-US", { style: "currency", currency }).format(cents / 100);
+  b:
+    edits:
+      - file: lib/audit.js
+        write: |
+          import { format } from "./dates/format.js";
+
+          export function auditLine(event) {
+            return `${format(event.at)} ${event.actor} ${event.action}`;
+          }
+expect:
+  clashes: []

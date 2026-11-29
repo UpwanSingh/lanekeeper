@@ -1,0 +1,40 @@
+id: r5-tsx-glob-exclusive-001
+lang: tsx
+description: Lane a exclusively claims the checkout components; lane b edits AddressForm inside them.
+base:
+  files:
+    src/components/checkout/AddressForm.tsx: |
+      interface AddressFormProps {
+        onSubmit: (line1: string, city: string) => void;
+      }
+
+      export function AddressForm({ onSubmit }: AddressFormProps) {
+        return (
+          <form onSubmit={(e) => { e.preventDefault(); onSubmit("", ""); }}>
+            <input name="line1" placeholder="Street" />
+            <input name="city" placeholder="City" />
+            <button type="submit">Continue</button>
+          </form>
+        );
+      }
+    src/components/Layout.tsx: |
+      export function Layout({ children }: { children: React.ReactNode }) {
+        return <main className="layout">{children}</main>;
+      }
+lanes:
+  a:
+    claims:
+      - {
+          target: "src/components/checkout/**",
+          intent: "Rebuild checkout as a multi-step wizard",
+          mode: exclusive,
+        }
+  b:
+    edits:
+      - file: src/components/checkout/AddressForm.tsx
+        replace:
+          from: '<input name="city" placeholder="City" />'
+          to: '<input name="city" placeholder="City" required />'
+expect:
+  clashes:
+    - { rule: R5, severity: high, lanes: [a, b] }

@@ -1,0 +1,39 @@
+id: r3-ts-same-name-other-module-neg-006
+lang: ts
+description: Lane a deletes src/legacy/format.ts#formatDate; lane b adds a use of formatDate imported from ./dates (a different module). No clash.
+base:
+  files:
+    src/legacy/format.ts: |
+      export function formatDate(d: Date): string {
+        return `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()}`;
+      }
+
+      export function formatTime(d: Date): string {
+        return `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
+      }
+    src/dates.ts: |
+      export function formatDate(d: Date): string {
+        return d.toISOString().slice(0, 10);
+      }
+lanes:
+  a:
+    edits:
+      - file: src/legacy/format.ts
+        replace:
+          from: |
+            export function formatDate(d: Date): string {
+              return `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()}`;
+            }
+
+          to: ""
+  b:
+    edits:
+      - file: src/export.ts
+        write: |
+          import { formatDate } from "./dates";
+
+          export function csvRow(order: { id: string; placedAt: Date }): string {
+            return `${order.id},${formatDate(order.placedAt)}`;
+          }
+expect:
+  clashes: []

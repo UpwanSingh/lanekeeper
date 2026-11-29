@@ -1,0 +1,47 @@
+id: r5-js-three-lanes-001
+lang: js
+description: Lane a softly claims lib/cache/**; lanes b and c each edit a different file in it, so each hits the claim.
+base:
+  files:
+    lib/cache/lru.js: |
+      export function createLru(limit = 100) {
+        const map = new Map();
+        return {
+          get(key) {
+            const v = map.get(key);
+            if (v !== undefined) {
+              map.delete(key);
+              map.set(key, v);
+            }
+            return v;
+          },
+          set(key, value) {
+            map.set(key, value);
+            if (map.size > limit) map.delete(map.keys().next().value);
+          },
+        };
+      }
+    lib/cache/ttl.js: |
+      export function expiresAt(ttlSeconds, now = Date.now()) {
+        return now + ttlSeconds * 1000;
+      }
+lanes:
+  a:
+    claims:
+      - { target: "lib/cache/**", intent: "Replace the cache with a shared Redis client", mode: soft }
+  b:
+    edits:
+      - file: lib/cache/lru.js
+        replace:
+          from: "createLru(limit = 100)"
+          to: "createLru(limit = 500)"
+  c:
+    edits:
+      - file: lib/cache/ttl.js
+        replace:
+          from: "return now + ttlSeconds * 1000;"
+          to: "return now + Math.max(1, ttlSeconds) * 1000;"
+expect:
+  clashes:
+    - { rule: R5, severity: warn, lanes: [a, b] }
+    - { rule: R5, severity: warn, lanes: [a, c] }

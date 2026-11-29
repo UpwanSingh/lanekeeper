@@ -1,0 +1,39 @@
+id: r9-fastapi-same-route-001
+lang: py
+description: FastAPI; lane a adds GET /items/{item_id}, lane b adds GET /items/{sku} in another module on the same app.
+base:
+  files:
+    app/__init__.py: ""
+    app/main.py: |
+      from fastapi import FastAPI
+
+      app = FastAPI()
+
+
+      @app.get("/health")
+      def health() -> dict[str, str]:
+          return {"status": "ok"}
+lanes:
+  a:
+    edits:
+      - file: app/items.py
+        write: |
+          from app.main import app
+
+
+          @app.get("/items/{item_id}")
+          def read_item(item_id: int) -> dict[str, int]:
+              return {"id": item_id}
+  b:
+    edits:
+      - file: app/catalog.py
+        write: |
+          from app.main import app
+
+
+          @app.get("/items/{sku}")
+          def get_catalog_item(sku: str) -> dict[str, str]:
+              return {"sku": sku, "source": "catalog"}
+expect:
+  clashes:
+    - { rule: R9, severity: warn, lanes: [a, b] }

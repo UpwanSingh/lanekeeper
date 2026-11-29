@@ -1,0 +1,32 @@
+id: r1-js-same-name-other-file-neg-002
+lang: js
+description: Lanes edit two different functions both named validate (forms vs checkout). Not the same symbol.
+base:
+  files:
+    lib/forms.js: |
+      export function validate(form) {
+        const errors = [];
+        if (!form.email) errors.push("email");
+        return errors;
+      }
+    lib/checkout.js: |
+      export function validate(order) {
+        const errors = [];
+        if (order.items.length === 0) errors.push("items");
+        return errors;
+      }
+lanes:
+  a:
+    edits:
+      - file: lib/forms.js
+        replace:
+          from: 'if (!form.email) errors.push("email");'
+          to: 'if (!form.email || !form.email.includes("@")) errors.push("email");'
+  b:
+    edits:
+      - file: lib/checkout.js
+        replace:
+          from: 'if (order.items.length === 0) errors.push("items");'
+          to: 'if (!order.items || order.items.length === 0) errors.push("items");'
+expect:
+  clashes: []

@@ -1,0 +1,66 @@
+{
+  "name": "lanekeeper",
+  "version": "0.2.0",
+  "description": "Keeps every AI coding agent in its lane: detects clashes between parallel agents before they merge",
+  "keywords": [
+    "ai-agents",
+    "claude-code",
+    "cursor",
+    "codex",
+    "mcp",
+    "git-worktree",
+    "merge-conflicts",
+    "parallel-agents",
+    "developer-tools",
+    "static-analysis",
+    "cli"
+  ],
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/UpwanSingh/lanekeeper.git",
+    "directory": "packages/cli"
+  },
+  "homepage": "https://lanekeeper.dev",
+  "type": "module",
+  "bin": {
+    "lanekeeper": "./src/bin.ts",
+    "lk": "./src/bin.ts"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "bin": {
+      "lanekeeper": "./dist/bin.js",
+      "lk": "./dist/bin.js"
+    },
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js"
+      }
+    }
+  },
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsup && node scripts/copy-assets.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@lanekeeper/analysis": "workspace:*",
+    "@lanekeeper/daemon": "workspace:*",
+    "@lanekeeper/hooks": "workspace:*",
+    "@lanekeeper/mcp": "workspace:*",
+    "@lanekeeper/protocol": "workspace:*",
+    "yaml": "2.9.1",
+    "zod": "^4.6.7"
+  }
+}

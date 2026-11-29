@@ -1,0 +1,35 @@
+id: r8-poetry-same-version-neg-001
+lang: toml
+description: Both lanes bump pydantic to the same caret version in Poetry dependencies; they agree, and the edits are identical.
+base:
+  files:
+    pyproject.toml: |
+      [tool.poetry]
+      name = "orders-service"
+      version = "1.2.0"
+      description = "Order processing service"
+      authors = ["Platform Team <platform@example.com>"]
+
+      [tool.poetry.dependencies]
+      python = "^3.12"
+      fastapi = "^0.115.0"
+      pydantic = "^2.8.2"
+      sqlalchemy = "^2.0.36"
+
+      [tool.poetry.group.dev.dependencies]
+      pytest = "^8.3.3"
+
+      [build-system]
+      requires = ["poetry-core"]
+      build-backend = "poetry.core.masonry.api"
+lanes:
+  a:
+    edits:
+      - file: pyproject.toml
+        replace: { from: 'pydantic = "^2.8.2"', to: 'pydantic = "^2.9.2"' }
+  b:
+    edits:
+      - file: pyproject.toml
+        replace: { from: 'pydantic = "^2.8.2"', to: 'pydantic = "^2.9.2"' }
+expect:
+  clashes: []

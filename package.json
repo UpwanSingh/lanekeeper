@@ -1,0 +1,33 @@
+{
+  "name": "lanekeeper-monorepo",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.23.0",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "test": "vitest run",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm test:e2e",
+    "bench": "pnpm --filter @lanekeeper/bench bench",
+    "perf": "pnpm --filter @lanekeeper/bench perf",
+    "test:e2e": "pnpm --filter lanekeeper --filter @lanekeeper/action build && vitest run --root e2e",
+    "changeset": "changeset",
+    "release:dry-run": "node scripts/release/dry-run.ts",
+    "deploy:web": "sh scripts/deploy-web.sh"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.9",
+    "@changesets/cli": "^3.0.3",
+    "@types/node": "^26.6.6",
+    "@vitest/coverage-v8": "^5.1.1",
+    "tsup": "^9.0.0",
+    "turbo": "^2.11.13",
+    "typescript": "5.9.3",
+    "vitest": "^5.1.1"
+  }
+}

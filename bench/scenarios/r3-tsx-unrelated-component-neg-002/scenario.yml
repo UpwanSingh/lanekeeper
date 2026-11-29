@@ -1,0 +1,40 @@
+id: r3-tsx-unrelated-component-neg-002
+lang: tsx
+description: Lane a deletes LegacyBanner; lane b renders SaleBanner from the same module. No clash.
+base:
+  files:
+    src/components/Banners.tsx: |
+      export function SaleBanner({ percent }: { percent: number }) {
+        return <div className="banner banner-sale">Everything {percent}% off this week</div>;
+      }
+
+      export function LegacyBanner() {
+        return <div className="banner banner-legacy">This site will move to a new address soon.</div>;
+      }
+lanes:
+  a:
+    edits:
+      - file: src/components/Banners.tsx
+        replace:
+          from: |
+
+            export function LegacyBanner() {
+              return <div className="banner banner-legacy">This site will move to a new address soon.</div>;
+            }
+          to: ""
+  b:
+    edits:
+      - file: src/pages/Home.tsx
+        write: |
+          import { SaleBanner } from "../components/Banners";
+
+          export function Home() {
+            return (
+              <main>
+                <SaleBanner percent={20} />
+                <h1>Welcome back</h1>
+              </main>
+            );
+          }
+expect:
+  clashes: []

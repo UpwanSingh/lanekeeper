@@ -1,0 +1,23 @@
+id: ts-r2-optional-param-neg-001
+lang: ts
+description: Lane a adds an optional parameter; lane b's new call still fits, so at most a low-confidence warn.
+base:
+  files:
+    src/auth.ts: |
+      export function login(user: string): boolean {
+        return user.length > 0;
+      }
+lanes:
+  a:
+    edits:
+      - file: src/auth.ts
+        replace: { from: "login(user: string)", to: "login(user: string, remember?: boolean)" }
+  b:
+    edits:
+      - file: src/report.ts
+        write: |
+          import { login } from "./auth";
+          export const ok = (u: string) => login(u);
+expect:
+  clashes:
+    - { rule: R2, severity: warn, symbols: ["ts:src/auth.ts#login"] }

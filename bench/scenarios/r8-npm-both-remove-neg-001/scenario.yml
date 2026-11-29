@@ -1,0 +1,37 @@
+id: r8-npm-both-remove-neg-001
+lang: json
+description: Both lanes remove moment; they agree on the outcome and identical deletions merge cleanly.
+base:
+  files:
+    package.json: |
+      {
+        "name": "storefront-api",
+        "version": "1.4.0",
+        "private": true,
+        "type": "module",
+        "scripts": {
+          "build": "tsc -p .",
+          "start": "node dist/server.js"
+        },
+        "dependencies": {
+          "express": "^4.21.1",
+          "helmet": "^8.0.0",
+          "moment": "^2.29.4",
+          "pino": "^9.5.0",
+          "zod": "^3.23.8"
+        },
+        "devDependencies": {
+          "typescript": "^5.6.3"
+        }
+      }
+lanes:
+  a:
+    edits:
+      - file: package.json
+        replace: { from: "    \"moment\": \"^2.29.4\",\n", to: "" }
+  b:
+    edits:
+      - file: package.json
+        replace: { from: "    \"moment\": \"^2.29.4\",\n", to: "" }
+expect:
+  clashes: []

@@ -1,0 +1,69 @@
+id: r7-alembic-edit-existing-neg-001
+lang: py
+description: Lane a fixes an existing revision's downgrade; lane b adds the next revision. Only one lane adds a migration.
+base:
+  files:
+    alembic/versions/3c4d5e6f7a8b_create_orders.py: |
+      """create orders"""
+      import sqlalchemy as sa
+      from alembic import op
+
+      revision = "3c4d5e6f7a8b"
+      down_revision = None
+      branch_labels = None
+      depends_on = None
+
+
+      def upgrade():
+          op.create_table("orders", sa.Column("id", sa.Integer(), primary_key=True))
+
+
+      def downgrade():
+          op.drop_table("orders")
+    alembic/versions/7e8f9a0b1c2d_add_order_index.py: |
+      """add order index"""
+      import sqlalchemy as sa
+      from alembic import op
+
+      revision = "7e8f9a0b1c2d"
+      down_revision = "3c4d5e6f7a8b"
+      branch_labels = None
+      depends_on = None
+
+
+      def upgrade():
+          op.add_column("orders", sa.Column("placed_at", sa.DateTime(), nullable=True))
+          op.create_index("ix_orders_placed_at", "orders", ["placed_at"])
+
+
+      def downgrade():
+          op.drop_column("orders", "placed_at")
+lanes:
+  a:
+    edits:
+      - file: alembic/versions/7e8f9a0b1c2d_add_order_index.py
+        replace:
+          from: "    op.drop_column(\"orders\", \"placed_at\")\n"
+          to: "    op.drop_index(\"ix_orders_placed_at\", table_name=\"orders\")\n    op.drop_column(\"orders\", \"placed_at\")\n"
+  b:
+    edits:
+      - file: alembic/versions/d9e0f1a2b3c4_add_order_currency.py
+        write: |
+          """add order currency"""
+          import sqlalchemy as sa
+          from alembic import op
+
+          revision = "d9e0f1a2b3c4"
+          down_revision = "7e8f9a0b1c2d"
+          branch_labels = None
+          depends_on = None
+
+
+          def upgrade():
+              op.add_column("orders", sa.Column("currency", sa.String(3), nullable=False, server_default="USD"))
+
+
+          def downgrade():
+              op.drop_column("orders", "currency")
+expect:
+  clashes: []

@@ -1,0 +1,40 @@
+id: r5-tsx-symbol-call-only-neg-001
+lang: tsx
+description: Lane a exclusively claims Avatar; lane b only renders <Avatar> from a new component. Using a claimed symbol is not editing it.
+base:
+  files:
+    src/components/Avatar.tsx: |
+      interface AvatarProps {
+        name: string;
+        src?: string;
+      }
+
+      export function Avatar({ name, src }: AvatarProps) {
+        if (!src) return <span className="avatar avatar-initials">{name.slice(0, 1)}</span>;
+        return <img className="avatar" src={src} alt={name} />;
+      }
+lanes:
+  a:
+    claims:
+      - {
+          target: "src/components/Avatar.tsx#Avatar",
+          intent: "Add lazy loading and fallbacks",
+          mode: exclusive,
+        }
+  b:
+    edits:
+      - file: src/components/CommentHeader.tsx
+        write: |
+          import { Avatar } from "./Avatar";
+
+          export function CommentHeader({ author, postedAt }: { author: string; postedAt: string }) {
+            return (
+              <header className="comment-header">
+                <Avatar name={author} />
+                <span>{author}</span>
+                <time>{postedAt}</time>
+              </header>
+            );
+          }
+expect:
+  clashes: []

@@ -1,0 +1,32 @@
+id: r2-ts-removed-optional-008
+lang: ts
+description: Lane a drops formatDate's optional locale parameter; lane b adds a call passing a locale. Two arguments no longer fit, so high.
+base:
+  files:
+    src/dates.ts: |
+      export function formatDate(date: Date, locale?: string): string {
+        return date.toLocaleDateString(locale ?? "en-US", { dateStyle: "medium" });
+      }
+lanes:
+  a:
+    edits:
+      - file: src/dates.ts
+        replace:
+          from: |-
+            formatDate(date: Date, locale?: string): string {
+              return date.toLocaleDateString(locale ?? "en-US", { dateStyle: "medium" });
+          to: |-
+            formatDate(date: Date): string {
+              return date.toLocaleDateString("en-US", { dateStyle: "medium" });
+  b:
+    edits:
+      - file: src/invoice-pdf.ts
+        write: |
+          import { formatDate } from "./dates";
+
+          export function issuedLine(issuedAt: Date): string {
+            return `Ausgestellt am ${formatDate(issuedAt, "de-DE")}`;
+          }
+expect:
+  clashes:
+    - { rule: R2, severity: high, symbols: ["ts:src/dates.ts#formatDate"], lanes: [a, b] }

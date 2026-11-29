@@ -1,0 +1,37 @@
+id: r4-tsx-add-add-001
+lang: tsx
+description: Both lanes create the same new component file with different contents (add/add conflict).
+base:
+  files:
+    src/components/Header.tsx: |
+      export function Header({ title }: { title: string }) {
+        return <header className="page-header">{title}</header>;
+      }
+lanes:
+  a:
+    edits:
+      - file: src/components/EmptyState.tsx
+        write: |
+          export function EmptyState({ message }: { message: string }) {
+            return <p className="empty">{message}</p>;
+          }
+  b:
+    edits:
+      - file: src/components/EmptyState.tsx
+        write: |
+          interface EmptyStateProps {
+            title: string;
+            hint?: string;
+          }
+
+          export function EmptyState({ title, hint }: EmptyStateProps) {
+            return (
+              <div className="empty-state">
+                <h3>{title}</h3>
+                {hint && <p>{hint}</p>}
+              </div>
+            );
+          }
+expect:
+  clashes:
+    - { rule: R4, severity: high, lanes: [a, b] }

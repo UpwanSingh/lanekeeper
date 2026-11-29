@@ -1,0 +1,26 @@
+---
+import { SITE } from "../data/site.ts";
+import Page from "../layouts/Page.astro";
+---
+<Page title="Security" description="How to report a vulnerability in Lanekeeper, how reports are handled, and the design choices that keep your code on your machine." updated="November 25, 2026">
+  <h2>Reporting a vulnerability</h2>
+  <p>
+    Email <a href={`mailto:${SITE.email.security}`}>{SITE.email.security}</a>, or
+    <a href={SITE.securityAdvisories}>report it privately on GitHub</a> (Security → Report a vulnerability), with a
+    description, steps to reproduce, and the version you tested. Please don't open a public issue for security
+    problems.
+  </p>
+  <p>
+    We reply within 2 business days, keep you updated while we fix it, and credit you in the release notes if you'd
+    like. We won't take legal action against good-faith research that respects users' privacy and doesn't disrupt
+    the service.
+  </p>
+  <h2>How Lanekeeper is built</h2>
+  <ul>
+    <li>Your source code never leaves your machine or your CI; the team service receives only metadata.</li>
+    <li>The daemon listens on a local socket only, in a directory only your user can read.</li>
+    <li>Lanekeeper never changes your git index, stash, refs or config.</li>
+    <li>The GitHub Action never builds code from forks, and its build commands never see its token.</li>
+    <li>Every input from outside (hook payloads, API requests, config files) is validated before use.</li>
+  </ul>
+</Page>

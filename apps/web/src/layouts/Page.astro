@@ -1,0 +1,35 @@
+---
+// A plain text page (legal, security): title, last updated, prose.
+import Base from "./Base.astro";
+
+interface Props {
+  title: string;
+  description: string;
+  updated?: string;
+}
+const { title, description, updated } = Astro.props;
+---
+<Base title={title} description={description}>
+  <article class="wrap page">
+    <header>
+      <h1>{title}</h1>
+      {updated && <p class="muted">Last updated {updated}</p>}
+    </header>
+    <div class="prose">
+      <slot />
+    </div>
+  </article>
+</Base>
+<style>
+  .page {
+    padding-block: 64px 128px;
+  }
+  header {
+    display: grid;
+    gap: 12px;
+    margin-bottom: 40px;
+    padding-bottom: 24px;
+    border-bottom: 1px solid var(--border);
+    max-width: 68ch;
+  }
+</style>

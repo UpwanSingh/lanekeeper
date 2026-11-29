@@ -1,0 +1,42 @@
+id: ctl-ts-different-files-001
+lang: ts
+description: Lane a tightens session expiry logic in auth; lane b fixes invoice rounding in billing. Unrelated files.
+base:
+  files:
+    src/auth/session.ts: |
+      export interface Session {
+        userId: string;
+        expiresAt: number;
+      }
+
+      export function isExpired(session: Session, now: number = Date.now()): boolean {
+        return session.expiresAt < now;
+      }
+    src/billing/invoice.ts: |
+      export interface LineItem {
+        unitCents: number;
+        quantity: number;
+      }
+
+      export function invoiceTotal(items: LineItem[]): number {
+        return items.reduce((sum, i) => sum + i.unitCents * i.quantity, 0);
+      }
+lanes:
+  a:
+    edits:
+      - file: src/auth/session.ts
+        replace:
+          {
+            from: "return session.expiresAt < now;",
+            to: "const skewMs = 30_000;\n  return session.expiresAt - skewMs <= now;",
+          }
+  b:
+    edits:
+      - file: src/billing/invoice.ts
+        replace:
+          {
+            from: "return items.reduce((sum, i) => sum + i.unitCents * i.quantity, 0);",
+            to: "return Math.round(items.reduce((sum, i) => sum + i.unitCents * i.quantity, 0));",
+          }
+expect:
+  clashes: []

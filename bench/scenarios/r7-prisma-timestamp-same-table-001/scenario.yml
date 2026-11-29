@@ -1,0 +1,59 @@
+id: r7-prisma-timestamp-same-table-001
+lang: sql
+description: Prisma migration folders from both lanes alter "posts"; schema.prisma edits are in separate places.
+base:
+  files:
+    prisma/schema.prisma: |
+      generator client {
+        provider = "prisma-client-js"
+      }
+
+      datasource db {
+        provider = "postgresql"
+        url      = env("DATABASE_URL")
+      }
+
+      model Post {
+        id        Int      @id @default(autoincrement())
+        title     String
+        body      String
+        authorId  Int
+        createdAt DateTime @default(now())
+
+        @@map("posts")
+      }
+    prisma/migrations/migration_lock.toml: |
+      provider = "postgresql"
+    prisma/migrations/20261101000000_init/migration.sql: |
+      CREATE TABLE "posts" (
+          "id" SERIAL NOT NULL,
+          "title" TEXT NOT NULL,
+          "body" TEXT NOT NULL,
+          "authorId" INTEGER NOT NULL,
+          "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          CONSTRAINT "posts_pkey" PRIMARY KEY ("id")
+      );
+lanes:
+  a:
+    edits:
+      - file: prisma/schema.prisma
+        replace: { from: "  title     String\n", to: "  title     String\n  slug      String   @unique\n" }
+      - file: prisma/migrations/20261124093000_add_post_slug/migration.sql
+        write: |
+          ALTER TABLE "posts" ADD COLUMN "slug" TEXT NOT NULL;
+
+          CREATE UNIQUE INDEX "posts_slug_key" ON "posts"("slug");
+  b:
+    edits:
+      - file: prisma/schema.prisma
+        replace:
+          {
+            from: "  createdAt DateTime @default(now())\n",
+            to: "  createdAt DateTime @default(now())\n  publishedAt DateTime?\n",
+          }
+      - file: prisma/migrations/20261124161500_add_post_published_at/migration.sql
+        write: |
+          ALTER TABLE "posts" ADD COLUMN "publishedAt" TIMESTAMP(3);
+expect:
+  clashes:
+    - { rule: R7, severity: warn, symbols: ["table:posts"], lanes: [a, b] }

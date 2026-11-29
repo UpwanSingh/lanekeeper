@@ -1,0 +1,26 @@
+{
+  "session_id": "001ffde9-d662-49c8-a89a-dd2af9524e80",
+  "transcript_path": "{{TRANSCRIPT}}",
+  "cwd": "{{WORKTREE}}",
+  "prompt_id": "6873758c-dfa0-4ce7-ae16-3aed1a40eec1",
+  "permission_mode": "acceptEdits",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Write",
+  "tool_input": {
+    "file_path": "{{WORKTREE}}/src/report.ts",
+    "content": "import { login, User } from './auth';\n\nexport function weeklyReport(u: User): string {\n  return login(u) ? 'ok' : 'denied';\n}\n"
+  },
+  "tool_response": {
+    "type": "create",
+    "filePath": "{{WORKTREE}}/src/report.ts",
+    "content": "import { login, User } from './auth';\n\nexport function weeklyReport(u: User): string {\n  return login(u) ? 'ok' : 'denied';\n}\n",
+    "structuredPatch": [],
+    "originalFile": null,
+    "userModified": false
+  },
+  "tool_use_id": "toolu_01Y8gZc3yZ7QUvodLsUFU95W",
+  "duration_ms": 1
+}

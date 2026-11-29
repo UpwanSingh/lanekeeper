@@ -1,0 +1,39 @@
+id: r2-tsx-param-rename-neg-003
+lang: tsx
+description: Lane a renames highlight's query parameter to term (not a TS signature change); lane b adds a new call. No clash.
+base:
+  files:
+    src/components/SearchResult.tsx: |
+      export function highlight(text: string, query: string): string[] {
+        if (!query) return [text];
+        return text.split(new RegExp(`(${query})`, "i"));
+      }
+
+      export function SearchResult({ title, q }: { title: string; q: string }) {
+        return <li>{highlight(title, q).join("")}</li>;
+      }
+lanes:
+  a:
+    edits:
+      - file: src/components/SearchResult.tsx
+        replace:
+          from: |-
+            highlight(text: string, query: string): string[] {
+              if (!query) return [text];
+              return text.split(new RegExp(`(${query})`, "i"));
+          to: |-
+            highlight(text: string, term: string): string[] {
+              if (!term) return [text];
+              return text.split(new RegExp(`(${term})`, "i"));
+  b:
+    edits:
+      - file: src/components/UserMatch.tsx
+        write: |
+          import { highlight } from "./SearchResult";
+
+          export function UserMatch({ name, q }: { name: string; q: string }) {
+            const parts = highlight(name, q);
+            return <span title={name}>{parts.length > 1 ? parts.join("") : name}</span>;
+          }
+expect:
+  clashes: []

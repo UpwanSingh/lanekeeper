@@ -1,0 +1,29 @@
+id: r4-js-rename-vs-modify-neg-001
+lang: js
+description: Lane a renames format.js unchanged; lane b edits a function inside it. git's rename detection merges this cleanly.
+base:
+  files:
+    src/format.js: |
+      export function formatDate(date) {
+        return date.toISOString().slice(0, 10);
+      }
+
+      export function formatBytes(bytes) {
+        if (bytes < 1024) return `${bytes} B`;
+        if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+        return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+      }
+lanes:
+  a:
+    commit: true
+    edits:
+      - file: src/format.js
+        rename: src/formatting.js
+  b:
+    edits:
+      - file: src/format.js
+        replace:
+          from: "  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;"
+          to: "  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;\n  return `${(bytes / 1024 ** 3).toFixed(1)} GB`;"
+expect:
+  clashes: []

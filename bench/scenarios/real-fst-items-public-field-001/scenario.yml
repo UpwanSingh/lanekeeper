@@ -1,0 +1,333 @@
+id: real-fst-items-public-field-001
+lang: py
+description: "full-stack-fastapi-template: lane a adds required skip/limit fields to the ItemsPublic response model (and fills them in read_items); lane b adds a search route that builds ItemsPublic(data=..., count=...) the old way."
+source:
+  repo: fastapi/full-stack-fastapi-template
+  license: MIT
+  ref: 0.8.0
+  paths:
+    - backend/app/__init__.py
+    - backend/app/api/__init__.py
+    - backend/app/api/routes/__init__.py
+    - backend/app/core/__init__.py
+    - backend/app/models.py
+    - backend/app/api/main.py
+    - backend/app/api/routes/items.py
+base:
+  files:
+    backend/app/__init__.py: ""
+    backend/app/api/__init__.py: ""
+    backend/app/api/routes/__init__.py: ""
+    backend/app/core/__init__.py: ""
+    backend/app/models.py: |
+      import uuid
+
+      from pydantic import EmailStr
+      from sqlmodel import Field, Relationship, SQLModel
+
+
+      # Shared properties
+      class UserBase(SQLModel):
+          email: EmailStr = Field(unique=True, index=True, max_length=255)
+          is_active: bool = True
+          is_superuser: bool = False
+          full_name: str | None = Field(default=None, max_length=255)
+
+
+      # Properties to receive via API on creation
+      class UserCreate(UserBase):
+          password: str = Field(min_length=8, max_length=40)
+
+
+      class UserRegister(SQLModel):
+          email: EmailStr = Field(max_length=255)
+          password: str = Field(min_length=8, max_length=40)
+          full_name: str | None = Field(default=None, max_length=255)
+
+
+      # Properties to receive via API on update, all are optional
+      class UserUpdate(UserBase):
+          email: EmailStr | None = Field(default=None, max_length=255)  # type: ignore
+          password: str | None = Field(default=None, min_length=8, max_length=40)
+
+
+      class UserUpdateMe(SQLModel):
+          full_name: str | None = Field(default=None, max_length=255)
+          email: EmailStr | None = Field(default=None, max_length=255)
+
+
+      class UpdatePassword(SQLModel):
+          current_password: str = Field(min_length=8, max_length=40)
+          new_password: str = Field(min_length=8, max_length=40)
+
+
+      # Database model, database table inferred from class name
+      class User(UserBase, table=True):
+          id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+          hashed_password: str
+          items: list["Item"] = Relationship(back_populates="owner", cascade_delete=True)
+
+
+      # Properties to return via API, id is always required
+      class UserPublic(UserBase):
+          id: uuid.UUID
+
+
+      class UsersPublic(SQLModel):
+          data: list[UserPublic]
+          count: int
+
+
+      # Shared properties
+      class ItemBase(SQLModel):
+          title: str = Field(min_length=1, max_length=255)
+          description: str | None = Field(default=None, max_length=255)
+
+
+      # Properties to receive on item creation
+      class ItemCreate(ItemBase):
+          pass
+
+
+      # Properties to receive on item update
+      class ItemUpdate(ItemBase):
+          title: str | None = Field(default=None, min_length=1, max_length=255)  # type: ignore
+
+
+      # Database model, database table inferred from class name
+      class Item(ItemBase, table=True):
+          id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+          title: str = Field(max_length=255)
+          owner_id: uuid.UUID = Field(
+              foreign_key="user.id", nullable=False, ondelete="CASCADE"
+          )
+          owner: User | None = Relationship(back_populates="items")
+
+
+      # Properties to return via API, id is always required
+      class ItemPublic(ItemBase):
+          id: uuid.UUID
+          owner_id: uuid.UUID
+
+
+      class ItemsPublic(SQLModel):
+          data: list[ItemPublic]
+          count: int
+
+
+      # Generic message
+      class Message(SQLModel):
+          message: str
+
+
+      # JSON payload containing access token
+      class Token(SQLModel):
+          access_token: str
+          token_type: str = "bearer"
+
+
+      # Contents of JWT token
+      class TokenPayload(SQLModel):
+          sub: str | None = None
+
+
+      class NewPassword(SQLModel):
+          token: str
+          new_password: str = Field(min_length=8, max_length=40)
+    backend/app/api/main.py: |
+      from fastapi import APIRouter
+
+      from app.api.routes import items, login, private, users, utils
+      from app.core.config import settings
+
+      api_router = APIRouter()
+      api_router.include_router(login.router)
+      api_router.include_router(users.router)
+      api_router.include_router(utils.router)
+      api_router.include_router(items.router)
+
+
+      if settings.ENVIRONMENT == "local":
+          api_router.include_router(private.router)
+    backend/app/api/routes/items.py: |
+      import uuid
+      from typing import Any
+
+      from fastapi import APIRouter, HTTPException
+      from sqlmodel import func, select
+
+      from app.api.deps import CurrentUser, SessionDep
+      from app.models import Item, ItemCreate, ItemPublic, ItemsPublic, ItemUpdate, Message
+
+      router = APIRouter(prefix="/items", tags=["items"])
+
+
+      @router.get("/", response_model=ItemsPublic)
+      def read_items(
+          session: SessionDep, current_user: CurrentUser, skip: int = 0, limit: int = 100
+      ) -> Any:
+          """
+          Retrieve items.
+          """
+
+          if current_user.is_superuser:
+              count_statement = select(func.count()).select_from(Item)
+              count = session.exec(count_statement).one()
+              statement = select(Item).offset(skip).limit(limit)
+              items = session.exec(statement).all()
+          else:
+              count_statement = (
+                  select(func.count())
+                  .select_from(Item)
+                  .where(Item.owner_id == current_user.id)
+              )
+              count = session.exec(count_statement).one()
+              statement = (
+                  select(Item)
+                  .where(Item.owner_id == current_user.id)
+                  .offset(skip)
+                  .limit(limit)
+              )
+              items = session.exec(statement).all()
+
+          return ItemsPublic(data=items, count=count)
+
+
+      @router.get("/{id}", response_model=ItemPublic)
+      def read_item(session: SessionDep, current_user: CurrentUser, id: uuid.UUID) -> Any:
+          """
+          Get item by ID.
+          """
+          item = session.get(Item, id)
+          if not item:
+              raise HTTPException(status_code=404, detail="Item not found")
+          if not current_user.is_superuser and (item.owner_id != current_user.id):
+              raise HTTPException(status_code=400, detail="Not enough permissions")
+          return item
+
+
+      @router.post("/", response_model=ItemPublic)
+      def create_item(
+          *, session: SessionDep, current_user: CurrentUser, item_in: ItemCreate
+      ) -> Any:
+          """
+          Create new item.
+          """
+          item = Item.model_validate(item_in, update={"owner_id": current_user.id})
+          session.add(item)
+          session.commit()
+          session.refresh(item)
+          return item
+
+
+      @router.put("/{id}", response_model=ItemPublic)
+      def update_item(
+          *,
+          session: SessionDep,
+          current_user: CurrentUser,
+          id: uuid.UUID,
+          item_in: ItemUpdate,
+      ) -> Any:
+          """
+          Update an item.
+          """
+          item = session.get(Item, id)
+          if not item:
+              raise HTTPException(status_code=404, detail="Item not found")
+          if not current_user.is_superuser and (item.owner_id != current_user.id):
+              raise HTTPException(status_code=400, detail="Not enough permissions")
+          update_dict = item_in.model_dump(exclude_unset=True)
+          item.sqlmodel_update(update_dict)
+          session.add(item)
+          session.commit()
+          session.refresh(item)
+          return item
+
+
+      @router.delete("/{id}")
+      def delete_item(
+          session: SessionDep, current_user: CurrentUser, id: uuid.UUID
+      ) -> Message:
+          """
+          Delete an item.
+          """
+          item = session.get(Item, id)
+          if not item:
+              raise HTTPException(status_code=404, detail="Item not found")
+          if not current_user.is_superuser and (item.owner_id != current_user.id):
+              raise HTTPException(status_code=400, detail="Not enough permissions")
+          session.delete(item)
+          session.commit()
+          return Message(message="Item deleted successfully")
+lanes:
+  a:
+    edits:
+      - file: backend/app/models.py
+        replace:
+          from: |
+            class ItemsPublic(SQLModel):
+                data: list[ItemPublic]
+                count: int
+          to: |
+            class ItemsPublic(SQLModel):
+                data: list[ItemPublic]
+                count: int
+                skip: int
+                limit: int
+      - file: backend/app/api/routes/items.py
+        replace:
+          from: |2
+                return ItemsPublic(data=items, count=count)
+          to: |2
+                return ItemsPublic(data=items, count=count, skip=skip, limit=limit)
+  b:
+    edits:
+      - file: backend/app/api/routes/search.py
+        write: |
+          from typing import Any
+
+          from fastapi import APIRouter
+          from sqlmodel import col, func, select
+
+          from app.api.deps import CurrentUser, SessionDep
+          from app.models import Item, ItemsPublic
+
+          router = APIRouter(prefix="/search", tags=["search"])
+
+
+          @router.get("/items", response_model=ItemsPublic)
+          def search_items(
+              session: SessionDep, current_user: CurrentUser, q: str, limit: int = 20
+          ) -> Any:
+              """
+              Search items by title.
+              """
+              conditions = [col(Item.title).ilike(f"%{q}%")]
+              if not current_user.is_superuser:
+                  conditions.append(Item.owner_id == current_user.id)
+              count_statement = select(func.count()).select_from(Item).where(*conditions)
+              count = session.exec(count_statement).one()
+              items = session.exec(select(Item).where(*conditions).limit(limit)).all()
+              return ItemsPublic(data=items, count=count)
+      - file: backend/app/api/main.py
+        replace:
+          from: |
+            from app.api.routes import items, login, private, users, utils
+          to: |
+            from app.api.routes import items, login, private, search, users, utils
+      - file: backend/app/api/main.py
+        replace:
+          from: |
+            api_router.include_router(items.router)
+          to: |
+            api_router.include_router(items.router)
+            api_router.include_router(search.router)
+expect:
+  clashes:
+    - rule: R6
+      severity: warn
+      symbols:
+        - py:backend/app/models.py#ItemsPublic
+      lanes:
+        - a
+        - b

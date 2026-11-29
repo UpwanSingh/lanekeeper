@@ -1,0 +1,31 @@
+# Self-hosted Lanekeeper API and team sync (SETUP.md, "Self-hosted server"; ADR 0014). Data, including each
+# repository's room, lives in the `lanekeeper-data` volume.
+#   API_URL=https://lanekeeper.internal APP_URL=https://app.lanekeeper.internal SECRETS_KEY=... docker compose up -d
+services:
+  server:
+    build:
+      context: .
+      dockerfile: apps/server/Dockerfile
+    image: lanekeeper-server:local
+    # Published on this host's loopback only: the server speaks plain HTTP, so it shouldn't be reachable from the
+    # network directly. Put a TLS reverse proxy on this host in front of it (and set TRUST_PROXY=1); only when the
+    # proxy runs on another machine, set LANEKEEPER_BIND to an address it can reach (e.g. 0.0.0.0) and firewall
+    # the port to that proxy.
+    ports:
+      - "${LANEKEEPER_BIND:-127.0.0.1}:${PORT:-8080}:8080"
+    environment:
+      API_URL: ${API_URL:-http://localhost:8080}
+      APP_URL: ${APP_URL:-http://localhost:4321}
+      # Set to 1 only behind a reverse proxy that appends the client to X-Forwarded-For.
+      TRUST_PROXY: ${TRUST_PROXY:-0}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      SECRETS_KEY: ${SECRETS_KEY:-}
+      # Local testing only: honored only while API_URL is http://localhost or 127.0.0.1, and only for clients on
+      # the server's own loopback (`docker compose exec server ...`), never through the published port.
+      DEV_LOGIN: ${DEV_LOGIN:-}
+    volumes:
+      - lanekeeper-data:/data
+    restart: unless-stopped
+volumes:
+  lanekeeper-data:

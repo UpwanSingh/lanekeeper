@@ -1,0 +1,271 @@
+id: real-fst-migration-vs-route-neg-001
+lang: py
+description: "full-stack-fastapi-template: lane a adds Item.priority plus an Alembic revision; lane b adds a /utils/version/ endpoint. Independent work, nothing to report."
+source:
+  repo: fastapi/full-stack-fastapi-template
+  license: MIT
+  ref: 0.8.0
+  paths:
+    - backend/app/__init__.py
+    - backend/app/api/__init__.py
+    - backend/app/api/routes/__init__.py
+    - backend/app/core/__init__.py
+    - backend/app/models.py
+    - backend/app/alembic/versions/1a31ce608336_add_cascade_delete_relationships.py
+    - backend/app/api/routes/utils.py
+base:
+  files:
+    backend/app/__init__.py: ""
+    backend/app/api/__init__.py: ""
+    backend/app/api/routes/__init__.py: ""
+    backend/app/core/__init__.py: ""
+    backend/app/models.py: |
+      import uuid
+
+      from pydantic import EmailStr
+      from sqlmodel import Field, Relationship, SQLModel
+
+
+      # Shared properties
+      class UserBase(SQLModel):
+          email: EmailStr = Field(unique=True, index=True, max_length=255)
+          is_active: bool = True
+          is_superuser: bool = False
+          full_name: str | None = Field(default=None, max_length=255)
+
+
+      # Properties to receive via API on creation
+      class UserCreate(UserBase):
+          password: str = Field(min_length=8, max_length=40)
+
+
+      class UserRegister(SQLModel):
+          email: EmailStr = Field(max_length=255)
+          password: str = Field(min_length=8, max_length=40)
+          full_name: str | None = Field(default=None, max_length=255)
+
+
+      # Properties to receive via API on update, all are optional
+      class UserUpdate(UserBase):
+          email: EmailStr | None = Field(default=None, max_length=255)  # type: ignore
+          password: str | None = Field(default=None, min_length=8, max_length=40)
+
+
+      class UserUpdateMe(SQLModel):
+          full_name: str | None = Field(default=None, max_length=255)
+          email: EmailStr | None = Field(default=None, max_length=255)
+
+
+      class UpdatePassword(SQLModel):
+          current_password: str = Field(min_length=8, max_length=40)
+          new_password: str = Field(min_length=8, max_length=40)
+
+
+      # Database model, database table inferred from class name
+      class User(UserBase, table=True):
+          id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+          hashed_password: str
+          items: list["Item"] = Relationship(back_populates="owner", cascade_delete=True)
+
+
+      # Properties to return via API, id is always required
+      class UserPublic(UserBase):
+          id: uuid.UUID
+
+
+      class UsersPublic(SQLModel):
+          data: list[UserPublic]
+          count: int
+
+
+      # Shared properties
+      class ItemBase(SQLModel):
+          title: str = Field(min_length=1, max_length=255)
+          description: str | None = Field(default=None, max_length=255)
+
+
+      # Properties to receive on item creation
+      class ItemCreate(ItemBase):
+          pass
+
+
+      # Properties to receive on item update
+      class ItemUpdate(ItemBase):
+          title: str | None = Field(default=None, min_length=1, max_length=255)  # type: ignore
+
+
+      # Database model, database table inferred from class name
+      class Item(ItemBase, table=True):
+          id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+          title: str = Field(max_length=255)
+          owner_id: uuid.UUID = Field(
+              foreign_key="user.id", nullable=False, ondelete="CASCADE"
+          )
+          owner: User | None = Relationship(back_populates="items")
+
+
+      # Properties to return via API, id is always required
+      class ItemPublic(ItemBase):
+          id: uuid.UUID
+          owner_id: uuid.UUID
+
+
+      class ItemsPublic(SQLModel):
+          data: list[ItemPublic]
+          count: int
+
+
+      # Generic message
+      class Message(SQLModel):
+          message: str
+
+
+      # JSON payload containing access token
+      class Token(SQLModel):
+          access_token: str
+          token_type: str = "bearer"
+
+
+      # Contents of JWT token
+      class TokenPayload(SQLModel):
+          sub: str | None = None
+
+
+      class NewPassword(SQLModel):
+          token: str
+          new_password: str = Field(min_length=8, max_length=40)
+    backend/app/alembic/versions/1a31ce608336_add_cascade_delete_relationships.py: |
+      """Add cascade delete relationships
+
+      Revision ID: 1a31ce608336
+      Revises: d98dd8ec85a3
+      Create Date: 2024-07-31 22:24:34.447891
+
+      """
+      from alembic import op
+      import sqlalchemy as sa
+      import sqlmodel.sql.sqltypes
+
+
+      # revision identifiers, used by Alembic.
+      revision = '1a31ce608336'
+      down_revision = 'd98dd8ec85a3'
+      branch_labels = None
+      depends_on = None
+
+
+      def upgrade():
+          # ### commands auto generated by Alembic - please adjust! ###
+          op.alter_column('item', 'owner_id',
+                     existing_type=sa.UUID(),
+                     nullable=False)
+          op.drop_constraint('item_owner_id_fkey', 'item', type_='foreignkey')
+          op.create_foreign_key(None, 'item', 'user', ['owner_id'], ['id'], ondelete='CASCADE')
+          # ### end Alembic commands ###
+
+
+      def downgrade():
+          # ### commands auto generated by Alembic - please adjust! ###
+          op.drop_constraint(None, 'item', type_='foreignkey')
+          op.create_foreign_key('item_owner_id_fkey', 'item', 'user', ['owner_id'], ['id'])
+          op.alter_column('item', 'owner_id',
+                     existing_type=sa.UUID(),
+                     nullable=True)
+          # ### end Alembic commands ###
+    backend/app/api/routes/utils.py: |
+      from fastapi import APIRouter, Depends
+      from pydantic.networks import EmailStr
+
+      from app.api.deps import get_current_active_superuser
+      from app.models import Message
+      from app.utils import generate_test_email, send_email
+
+      router = APIRouter(prefix="/utils", tags=["utils"])
+
+
+      @router.post(
+          "/test-email/",
+          dependencies=[Depends(get_current_active_superuser)],
+          status_code=201,
+      )
+      def test_email(email_to: EmailStr) -> Message:
+          """
+          Test emails.
+          """
+          email_data = generate_test_email(email_to=email_to)
+          send_email(
+              email_to=email_to,
+              subject=email_data.subject,
+              html_content=email_data.html_content,
+          )
+          return Message(message="Test email sent")
+
+
+      @router.get("/health-check/")
+      async def health_check() -> bool:
+          return True
+lanes:
+  a:
+    edits:
+      - file: backend/app/models.py
+        replace:
+          from: |2-
+                description: str | None = Field(default=None, max_length=255)
+
+
+            # Properties to receive on item creation
+          to: |2-
+                description: str | None = Field(default=None, max_length=255)
+                priority: int = Field(default=0, ge=0, le=5)
+
+
+            # Properties to receive on item creation
+      - file: backend/app/alembic/versions/2b7f6a0c9e1d_add_priority_to_item.py
+        write: |
+          """Add priority to item
+
+          Revision ID: 2b7f6a0c9e1d
+          Revises: 1a31ce608336
+          Create Date: 2026-11-24 10:12:41.118202
+
+          """
+          from alembic import op
+          import sqlalchemy as sa
+          import sqlmodel.sql.sqltypes
+
+
+          # revision identifiers, used by Alembic.
+          revision = '2b7f6a0c9e1d'
+          down_revision = '1a31ce608336'
+          branch_labels = None
+          depends_on = None
+
+
+          def upgrade():
+              # ### commands auto generated by Alembic - please adjust! ###
+              op.add_column('item', sa.Column('priority', sa.Integer(), nullable=False, server_default='0'))
+              # ### end Alembic commands ###
+
+
+          def downgrade():
+              # ### commands auto generated by Alembic - please adjust! ###
+              op.drop_column('item', 'priority')
+              # ### end Alembic commands ###
+  b:
+    edits:
+      - file: backend/app/api/routes/utils.py
+        replace:
+          from: |
+            from app.api.deps import get_current_active_superuser
+          to: |
+            from app.api.deps import get_current_active_superuser
+            from app.core.config import settings
+      - file: backend/app/api/routes/utils.py
+        append: |
+          
+
+          @router.get("/version/")
+          async def version() -> dict[str, str]:
+              return {"name": settings.PROJECT_NAME, "environment": settings.ENVIRONMENT}
+expect:
+  clashes: []

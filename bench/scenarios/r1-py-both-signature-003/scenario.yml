@@ -1,0 +1,30 @@
+id: r1-py-both-signature-003
+lang: py
+description: Both lanes change issue_refund's signature differently on separate parameter lines.
+base:
+  files:
+    app/__init__.py: ""
+    app/refunds.py: |
+      def issue_refund(
+          order_id: str,
+          amount_cents: int,
+          reason: str,
+          notify: bool,
+      ) -> dict:
+          return {"order": order_id, "amount": amount_cents, "reason": reason, "notify": notify}
+lanes:
+  a:
+    edits:
+      - file: app/refunds.py
+        replace:
+          from: "    order_id: str,"
+          to: "    order_id: int,"
+  b:
+    edits:
+      - file: app/refunds.py
+        replace:
+          from: "    notify: bool,"
+          to: "    notify: bool = True,"
+expect:
+  clashes:
+    - { rule: R1, severity: high, symbols: ["py:app/refunds.py#issue_refund"], lanes: [a, b] }

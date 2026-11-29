@@ -1,0 +1,42 @@
+id: r6-ts-interface-field-001
+lang: ts
+description: Lane a adds a required field to the User interface; lane b adds a new function typed with User.
+base:
+  files:
+    src/models.ts: |
+      export interface User {
+        id: string;
+        email: string;
+        createdAt: Date;
+      }
+
+      export interface Team {
+        id: string;
+        name: string;
+        memberIds: string[];
+      }
+    src/users/service.ts: |
+      import type { User } from "../models";
+
+      export function displayName(user: User): string {
+        return user.email.split("@")[0] ?? user.id;
+      }
+lanes:
+  a:
+    edits:
+      - file: src/models.ts
+        replace:
+          from: "  email: string;\n  createdAt: Date;"
+          to: "  email: string;\n  role: \"admin\" | \"member\";\n  createdAt: Date;"
+  b:
+    edits:
+      - file: src/users/invite.ts
+        write: |
+          import type { User } from "../models";
+
+          export function inviteMessage(inviter: User, teamName: string): string {
+            return `${inviter.email} invited you to ${teamName}`;
+          }
+expect:
+  clashes:
+    - { rule: R6, severity: warn, symbols: ["ts:src/models.ts#User"], lanes: [a, b] }

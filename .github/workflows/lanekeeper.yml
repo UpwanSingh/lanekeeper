@@ -1,0 +1,39 @@
+# Dogfood: Lanekeeper checks this repository's own pull requests with the Action built from this commit.
+name: Lanekeeper
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [master, main]
+
+concurrency:
+  group: lanekeeper-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+  checks: write
+
+jobs:
+  lanekeeper:
+    runs-on: ubuntu-latest
+    steps:
+      # The Action fetches the base and other PRs' heads from origin with these credentials.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0  # zizmor: ignore[artipacked]
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @lanekeeper/action build
+      - uses: ./packages/action
+        with:
+          build-command: pnpm install --frozen-lockfile --prefer-offline && pnpm typecheck
+          test-command: pnpm test
+          max-pairs: 2

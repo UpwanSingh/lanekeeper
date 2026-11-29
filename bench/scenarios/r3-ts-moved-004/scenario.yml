@@ -1,0 +1,52 @@
+id: r3-ts-moved-004
+lang: ts
+description: Lane a moves formatCents from utils.ts to money.ts (updating cart.ts); lane b adds a new import of formatCents from ./utils.
+base:
+  files:
+    src/utils.ts: |
+      export function slugify(s: string): string {
+        return s.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-");
+      }
+
+      export function formatCents(cents: number, currency = "USD"): string {
+        const amount = (cents / 100).toFixed(2);
+        return currency === "USD" ? `$${amount}` : `${amount} ${currency}`;
+      }
+    src/cart.ts: |
+      import { formatCents } from "./utils";
+
+      export const cartLabel = (total: number) => `Total: ${formatCents(total)}`;
+lanes:
+  a:
+    edits:
+      - file: src/utils.ts
+        replace:
+          from: |
+
+            export function formatCents(cents: number, currency = "USD"): string {
+              const amount = (cents / 100).toFixed(2);
+              return currency === "USD" ? `$${amount}` : `${amount} ${currency}`;
+            }
+          to: ""
+      - file: src/money.ts
+        write: |
+          export function formatCents(cents: number, currency = "USD"): string {
+            const amount = (cents / 100).toFixed(2);
+            return currency === "USD" ? `$${amount}` : `${amount} ${currency}`;
+          }
+      - file: src/cart.ts
+        replace:
+          from: 'import { formatCents } from "./utils";'
+          to: 'import { formatCents } from "./money";'
+  b:
+    edits:
+      - file: src/invoice.ts
+        write: |
+          import { formatCents } from "./utils";
+
+          export function invoiceLine(desc: string, cents: number): string {
+            return `${desc.padEnd(30)}${formatCents(cents)}`;
+          }
+expect:
+  clashes:
+    - { rule: R3, severity: high, symbols: ["ts:src/utils.ts#formatCents"], lanes: [a, b] }

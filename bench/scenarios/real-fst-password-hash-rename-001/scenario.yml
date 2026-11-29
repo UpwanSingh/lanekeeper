@@ -1,0 +1,141 @@
+id: real-fst-password-hash-rename-001
+lang: py
+description: "full-stack-fastapi-template: lane a renames security.get_password_hash to hash_password and updates crud.py; lane b appends a crud.update_password helper that calls get_password_hash through crud's existing import, which lane a rewrote."
+source:
+  repo: fastapi/full-stack-fastapi-template
+  license: MIT
+  ref: 0.8.0
+  paths:
+    - backend/app/__init__.py
+    - backend/app/core/__init__.py
+    - backend/app/core/security.py
+    - backend/app/crud.py
+base:
+  files:
+    backend/app/__init__.py: ""
+    backend/app/core/__init__.py: ""
+    backend/app/core/security.py: |
+      from datetime import datetime, timedelta, timezone
+      from typing import Any
+
+      import jwt
+      from passlib.context import CryptContext
+
+      from app.core.config import settings
+
+      pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+
+
+      ALGORITHM = "HS256"
+
+
+      def create_access_token(subject: str | Any, expires_delta: timedelta) -> str:
+          expire = datetime.now(timezone.utc) + expires_delta
+          to_encode = {"exp": expire, "sub": str(subject)}
+          encoded_jwt = jwt.encode(to_encode, settings.SECRET_KEY, algorithm=ALGORITHM)
+          return encoded_jwt
+
+
+      def verify_password(plain_password: str, hashed_password: str) -> bool:
+          return pwd_context.verify(plain_password, hashed_password)
+
+
+      def get_password_hash(password: str) -> str:
+          return pwd_context.hash(password)
+    backend/app/crud.py: |
+      import uuid
+      from typing import Any
+
+      from sqlmodel import Session, select
+
+      from app.core.security import get_password_hash, verify_password
+      from app.models import Item, ItemCreate, User, UserCreate, UserUpdate
+
+
+      def create_user(*, session: Session, user_create: UserCreate) -> User:
+          db_obj = User.model_validate(
+              user_create, update={"hashed_password": get_password_hash(user_create.password)}
+          )
+          session.add(db_obj)
+          session.commit()
+          session.refresh(db_obj)
+          return db_obj
+
+
+      def update_user(*, session: Session, db_user: User, user_in: UserUpdate) -> Any:
+          user_data = user_in.model_dump(exclude_unset=True)
+          extra_data = {}
+          if "password" in user_data:
+              password = user_data["password"]
+              hashed_password = get_password_hash(password)
+              extra_data["hashed_password"] = hashed_password
+          db_user.sqlmodel_update(user_data, update=extra_data)
+          session.add(db_user)
+          session.commit()
+          session.refresh(db_user)
+          return db_user
+
+
+      def get_user_by_email(*, session: Session, email: str) -> User | None:
+          statement = select(User).where(User.email == email)
+          session_user = session.exec(statement).first()
+          return session_user
+
+
+      def authenticate(*, session: Session, email: str, password: str) -> User | None:
+          db_user = get_user_by_email(session=session, email=email)
+          if not db_user:
+              return None
+          if not verify_password(password, db_user.hashed_password):
+              return None
+          return db_user
+
+
+      def create_item(*, session: Session, item_in: ItemCreate, owner_id: uuid.UUID) -> Item:
+          db_item = Item.model_validate(item_in, update={"owner_id": owner_id})
+          session.add(db_item)
+          session.commit()
+          session.refresh(db_item)
+          return db_item
+lanes:
+  a:
+    edits:
+      - file: backend/app/core/security.py
+        replace:
+          from: "def get_password_hash(password: str) -> str:"
+          to: "def hash_password(password: str) -> str:"
+      - file: backend/app/crud.py
+        replace:
+          from: from app.core.security import get_password_hash, verify_password
+          to: from app.core.security import hash_password, verify_password
+      - file: backend/app/crud.py
+        replace:
+          from: 'update={"hashed_password": get_password_hash(user_create.password)}'
+          to: 'update={"hashed_password": hash_password(user_create.password)}'
+      - file: backend/app/crud.py
+        replace:
+          from: |2
+                    hashed_password = get_password_hash(password)
+          to: |2
+                    hashed_password = hash_password(password)
+  b:
+    edits:
+      - file: backend/app/crud.py
+        append: |
+          
+
+          def update_password(*, session: Session, db_user: User, new_password: str) -> User:
+              db_user.hashed_password = get_password_hash(new_password)
+              session.add(db_user)
+              session.commit()
+              session.refresh(db_user)
+              return db_user
+expect:
+  clashes:
+    - rule: R3
+      severity: high
+      symbols:
+        - py:backend/app/core/security.py#get_password_hash
+      lanes:
+        - a
+        - b

@@ -1,0 +1,155 @@
+// The cloud reporter resolves the linked repository by its remote key and posts the verdict; it never throws.
+import { repoIdFromRemote } from "@lanekeeper/protocol/ids";
+import { describe, expect, it } from "vitest";
+import type { Analysis } from "../src/analyze.ts";
+import { cloudReport, orgPolicyYaml, reportToCloud } from "../src/cloud.ts";
+import type { Pull } from "../src/inputs.ts";
+
+const pull: Pull = {
+  number: 7,
+  title: "add report",
+  draft: false,
+  createdAt: "2026-11-25T00:00:00Z",
+  author: "sam",
+  headSha: "c".repeat(40),
+  headRef: "weekly-report",
+  baseRef: "main",
+  sameRepo: true,
+};
+
+const analysis: Analysis = {
+  clashes: [
+    {
+      id: "k1",
+      rule: "R2",
+      severity: "high",
+      confidence: 0.9,
+      lanes: ["pr-7", "pr-8"],
+      symbols: ["ts:src/auth.ts#login"],
+      files: ["src/auth.ts"],
+      summary: "login's signature changed",
+      detail: "d",
+      suggestion: "s",
+      firstSeenAt: "2026-11-25T00:00:00Z",
+      lastSeenAt: "2026-11-25T00:00:00Z",
+      state: "open",
+    },
+  ],
+  plan: { order: [], edges: [], cycles: [], notes: [] },
+  labels: { "pr-7": "#7", "pr-8": "#8" },
+  combined: [{ other: 8, outcome: "failed-together", failure: "boom" }],
+};
+
+const remote = "https://github.com/acme/app";
+const key = repoIdFromRemote(remote);
+
+/** Records requests and answers from a route table. */
+function mockFetch(routes: Record<string, { status?: number; body: unknown }>) {
+  const calls: { url: string; method: string; body?: unknown }[] = [];
+  const fetchFn: typeof globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
+    const u = String(url);
+    calls.push({
+      url: u,
+      method: init?.method ?? "GET",
+      body: init?.body ? JSON.parse(String(init.body)) : undefined,
+    });
+    const path = u.replace(/^https?:\/\/[^/]+/, "");
+    const r = routes[path];
+    if (!r) return new Response("not found", { status: 404 });
+    return new Response(JSON.stringify(r.body), {
+      status: r.status ?? 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }) as unknown as typeof globalThis.fetch;
+  return { fetch: fetchFn, calls };
+}
+
+describe("cloudReport", () => {
+  it("summarises the verdict and names the pull requests a clash is with, never the code", () => {
+    const body = cloudReport(analysis, pull);
+    expect(body.summary).toBe("Fails to build or test together with #8.");
+    expect(body.clashes).toEqual([
+      { rule: "R2", severity: "high", summary: "login's signature changed", with: [8] },
+    ]);
+    expect(JSON.stringify(body)).not.toContain("function");
+  });
+});
+
+describe("reportToCloud", () => {
+  it("finds the repo by its remote key across the token's orgs and posts the report", async () => {
+    const { fetch, calls } = mockFetch({
+      "/v1/orgs": { body: { orgs: [{ slug: "other" }, { slug: "acme" }] } },
+      "/v1/orgs/other/repos": { body: { repos: [{ id: "r0", repo_key: "deadbeef" }] } },
+      "/v1/orgs/acme/repos": { body: { repos: [{ id: "repo-1", repo_key: key }] } },
+      "/v1/repos/repo-1/ci-report": { status: 201, body: { ok: true } },
+    });
+    const lines: string[] = [];
+    await reportToCloud({
+      apiBase: "https://api.example",
+      token: "lk_live_x",
+      remote,
+      pull,
+      analysis,
+      fetch,
+      write: (l) => lines.push(l),
+    });
+    const post = calls.find((c) => c.method === "POST");
+    expect(post?.url).toBe("https://api.example/v1/repos/repo-1/ci-report");
+    expect(post?.body).toMatchObject({ prNumber: 7, headSha: "c".repeat(40), verdict: "breaks" });
+    expect(lines.some((l) => l.includes("reported #7"))).toBe(true);
+  });
+
+  it("notices and gives up when the repository isn't linked, without posting or throwing", async () => {
+    const { fetch, calls } = mockFetch({
+      "/v1/orgs": { body: { orgs: [{ slug: "acme" }] } },
+      "/v1/orgs/acme/repos": { body: { repos: [] } },
+    });
+    const lines: string[] = [];
+    await reportToCloud({
+      apiBase: "https://api.example",
+      token: "t",
+      remote,
+      pull,
+      analysis,
+      fetch,
+      write: (l) => lines.push(l),
+    });
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+    expect(lines.some((l) => l.includes("isn't linked"))).toBe(true);
+  });
+
+  it("never throws when the API is unreachable", async () => {
+    const fetchFn = (() => Promise.reject(new Error("network down"))) as unknown as typeof globalThis.fetch;
+    const lines: string[] = [];
+    await reportToCloud({
+      apiBase: "https://api.example",
+      token: "t",
+      remote,
+      pull,
+      analysis,
+      fetch: fetchFn,
+      write: (l) => lines.push(l),
+    });
+    expect(lines.some((l) => l.includes("could not report"))).toBe(true);
+  });
+});
+
+describe("orgPolicyYaml", () => {
+  it("reads the policy of the org the repository is linked in, and is null on any problem", async () => {
+    const linked = {
+      "/v1/orgs": { body: { orgs: [{ slug: "acme" }] } },
+      "/v1/orgs/acme/repos": { body: { repos: [{ id: "repo-1", repo_key: key }] } },
+    };
+    const lines: string[] = [];
+    const base = { apiBase: "https://api.example", token: "t", remote, write: (l: string) => lines.push(l) };
+    const ok = mockFetch({ ...linked, "/v1/orgs/acme/policy": { body: { yaml: "rules: []\n" } } });
+    expect(await orgPolicyYaml({ ...base, fetch: ok.fetch })).toBe("rules: []\n");
+    const none = mockFetch({ ...linked, "/v1/orgs/acme/policy": { body: { yaml: null } } });
+    expect(await orgPolicyYaml({ ...base, fetch: none.fetch })).toBeNull();
+    const denied = mockFetch({ ...linked, "/v1/orgs/acme/policy": { status: 403, body: {} } });
+    expect(await orgPolicyYaml({ ...base, fetch: denied.fetch })).toBeNull();
+    expect(lines.some((l) => l.includes("organization policy returned 403"))).toBe(true);
+    const down = (() => Promise.reject(new Error("network down"))) as unknown as typeof globalThis.fetch;
+    expect(await orgPolicyYaml({ ...base, fetch: down })).toBeNull();
+  });
+});

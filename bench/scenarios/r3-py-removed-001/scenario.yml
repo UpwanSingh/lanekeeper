@@ -1,0 +1,40 @@
+id: r3-py-removed-001
+lang: py
+description: Lane a removes legacy_token from app/tokens.py; lane b adds an import and call of it.
+base:
+  files:
+    app/__init__.py: ""
+    app/tokens.py: |
+      import hashlib
+      import secrets
+
+
+      def generate_token() -> str:
+          return secrets.token_urlsafe(32)
+
+
+      def legacy_token(user_id: int) -> str:
+          return hashlib.md5(str(user_id).encode()).hexdigest()
+lanes:
+  a:
+    edits:
+      - file: app/tokens.py
+        replace:
+          from: |
+
+
+            def legacy_token(user_id: int) -> str:
+                return hashlib.md5(str(user_id).encode()).hexdigest()
+          to: "\n"
+  b:
+    edits:
+      - file: app/password_reset.py
+        write: |
+          from app.tokens import legacy_token
+
+
+          def reset_link(user_id: int) -> str:
+              return f"/reset?token={legacy_token(user_id)}"
+expect:
+  clashes:
+    - { rule: R3, severity: high, symbols: ["py:app/tokens.py#legacy_token"], lanes: [a, b] }

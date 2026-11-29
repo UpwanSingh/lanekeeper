@@ -1,0 +1,35 @@
+id: r2-ts-param-rename-neg-002
+lang: ts
+description: Lane a only renames a parameter of verifyPassword (not a signature change in TS); lane b adds a call. No clash.
+base:
+  files:
+    src/auth.ts: |
+      import { timingSafeEqual } from "node:crypto";
+
+      export function verifyPassword(plain: string, hash: string): boolean {
+        const a = Buffer.from(plain);
+        const b = Buffer.from(hash);
+        return a.length === b.length && timingSafeEqual(a, b);
+      }
+lanes:
+  a:
+    edits:
+      - file: src/auth.ts
+        replace:
+          from: |-
+            verifyPassword(plain: string, hash: string): boolean {
+              const a = Buffer.from(plain);
+          to: |-
+            verifyPassword(candidate: string, hash: string): boolean {
+              const a = Buffer.from(candidate);
+  b:
+    edits:
+      - file: src/login.ts
+        write: |
+          import { verifyPassword } from "./auth";
+
+          export function login(password: string, storedHash: string): boolean {
+            return verifyPassword(password, storedHash);
+          }
+expect:
+  clashes: []

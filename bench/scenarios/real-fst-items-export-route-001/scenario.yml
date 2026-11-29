@@ -1,0 +1,218 @@
+id: real-fst-items-export-route-001
+lang: py
+description: "full-stack-fastapi-template: lane a adds GET /items/export (CSV) to the items router; lane b adds a separate exports router with prefix /items and its own GET /export (JSON). Both claim GET /items/export."
+source:
+  repo: fastapi/full-stack-fastapi-template
+  license: MIT
+  ref: 0.8.0
+  paths:
+    - backend/app/__init__.py
+    - backend/app/api/__init__.py
+    - backend/app/api/routes/__init__.py
+    - backend/app/core/__init__.py
+    - backend/app/api/main.py
+    - backend/app/api/routes/items.py
+base:
+  files:
+    backend/app/__init__.py: ""
+    backend/app/api/__init__.py: ""
+    backend/app/api/routes/__init__.py: ""
+    backend/app/core/__init__.py: ""
+    backend/app/api/main.py: |
+      from fastapi import APIRouter
+
+      from app.api.routes import items, login, private, users, utils
+      from app.core.config import settings
+
+      api_router = APIRouter()
+      api_router.include_router(login.router)
+      api_router.include_router(users.router)
+      api_router.include_router(utils.router)
+      api_router.include_router(items.router)
+
+
+      if settings.ENVIRONMENT == "local":
+          api_router.include_router(private.router)
+    backend/app/api/routes/items.py: |
+      import uuid
+      from typing import Any
+
+      from fastapi import APIRouter, HTTPException
+      from sqlmodel import func, select
+
+      from app.api.deps import CurrentUser, SessionDep
+      from app.models import Item, ItemCreate, ItemPublic, ItemsPublic, ItemUpdate, Message
+
+      router = APIRouter(prefix="/items", tags=["items"])
+
+
+      @router.get("/", response_model=ItemsPublic)
+      def read_items(
+          session: SessionDep, current_user: CurrentUser, skip: int = 0, limit: int = 100
+      ) -> Any:
+          """
+          Retrieve items.
+          """
+
+          if current_user.is_superuser:
+              count_statement = select(func.count()).select_from(Item)
+              count = session.exec(count_statement).one()
+              statement = select(Item).offset(skip).limit(limit)
+              items = session.exec(statement).all()
+          else:
+              count_statement = (
+                  select(func.count())
+                  .select_from(Item)
+                  .where(Item.owner_id == current_user.id)
+              )
+              count = session.exec(count_statement).one()
+              statement = (
+                  select(Item)
+                  .where(Item.owner_id == current_user.id)
+                  .offset(skip)
+                  .limit(limit)
+              )
+              items = session.exec(statement).all()
+
+          return ItemsPublic(data=items, count=count)
+
+
+      @router.get("/{id}", response_model=ItemPublic)
+      def read_item(session: SessionDep, current_user: CurrentUser, id: uuid.UUID) -> Any:
+          """
+          Get item by ID.
+          """
+          item = session.get(Item, id)
+          if not item:
+              raise HTTPException(status_code=404, detail="Item not found")
+          if not current_user.is_superuser and (item.owner_id != current_user.id):
+              raise HTTPException(status_code=400, detail="Not enough permissions")
+          return item
+
+
+      @router.post("/", response_model=ItemPublic)
+      def create_item(
+          *, session: SessionDep, current_user: CurrentUser, item_in: ItemCreate
+      ) -> Any:
+          """
+          Create new item.
+          """
+          item = Item.model_validate(item_in, update={"owner_id": current_user.id})
+          session.add(item)
+          session.commit()
+          session.refresh(item)
+          return item
+
+
+      @router.put("/{id}", response_model=ItemPublic)
+      def update_item(
+          *,
+          session: SessionDep,
+          current_user: CurrentUser,
+          id: uuid.UUID,
+          item_in: ItemUpdate,
+      ) -> Any:
+          """
+          Update an item.
+          """
+          item = session.get(Item, id)
+          if not item:
+              raise HTTPException(status_code=404, detail="Item not found")
+          if not current_user.is_superuser and (item.owner_id != current_user.id):
+              raise HTTPException(status_code=400, detail="Not enough permissions")
+          update_dict = item_in.model_dump(exclude_unset=True)
+          item.sqlmodel_update(update_dict)
+          session.add(item)
+          session.commit()
+          session.refresh(item)
+          return item
+
+
+      @router.delete("/{id}")
+      def delete_item(
+          session: SessionDep, current_user: CurrentUser, id: uuid.UUID
+      ) -> Message:
+          """
+          Delete an item.
+          """
+          item = session.get(Item, id)
+          if not item:
+              raise HTTPException(status_code=404, detail="Item not found")
+          if not current_user.is_superuser and (item.owner_id != current_user.id):
+              raise HTTPException(status_code=400, detail="Not enough permissions")
+          session.delete(item)
+          session.commit()
+          return Message(message="Item deleted successfully")
+lanes:
+  a:
+    edits:
+      - file: backend/app/api/routes/items.py
+        replace:
+          from: |
+            from fastapi import APIRouter, HTTPException
+          to: |
+            from fastapi import APIRouter, HTTPException
+            from fastapi.responses import PlainTextResponse
+      - file: backend/app/api/routes/items.py
+        replace:
+          from: |
+            @router.get("/{id}", response_model=ItemPublic)
+          to: |
+            @router.get("/export")
+            def export_items(session: SessionDep, current_user: CurrentUser) -> PlainTextResponse:
+                """
+                Export the current user's items as CSV.
+                """
+                statement = select(Item).where(Item.owner_id == current_user.id)
+                items = session.exec(statement).all()
+                rows = ["id,title,description"]
+                rows += [f"{item.id},{item.title},{item.description or ''}" for item in items]
+                return PlainTextResponse("\n".join(rows), media_type="text/csv")
+
+
+            @router.get("/{id}", response_model=ItemPublic)
+  b:
+    edits:
+      - file: backend/app/api/routes/exports.py
+        write: |
+          from typing import Any
+
+          from fastapi import APIRouter, Depends
+          from sqlmodel import select
+
+          from app.api.deps import SessionDep, get_current_active_superuser
+          from app.models import Item, ItemPublic
+
+          router = APIRouter(prefix="/items", tags=["exports"])
+
+
+          @router.get(
+              "/export",
+              dependencies=[Depends(get_current_active_superuser)],
+              response_model=list[ItemPublic],
+          )
+          def export_all_items(session: SessionDep) -> Any:
+              """
+              Export every item (superusers only).
+              """
+              return session.exec(select(Item)).all()
+      - file: backend/app/api/main.py
+        replace:
+          from: |
+            from app.api.routes import items, login, private, users, utils
+          to: |
+            from app.api.routes import exports, items, login, private, users, utils
+      - file: backend/app/api/main.py
+        replace:
+          from: |
+            api_router.include_router(items.router)
+          to: |
+            api_router.include_router(items.router)
+            api_router.include_router(exports.router)
+expect:
+  clashes:
+    - rule: R9
+      severity: warn
+      lanes:
+        - a
+        - b

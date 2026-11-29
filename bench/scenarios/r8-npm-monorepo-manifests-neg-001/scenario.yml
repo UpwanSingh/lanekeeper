@@ -1,0 +1,43 @@
+id: r8-npm-monorepo-manifests-neg-001
+lang: json
+description: Lanes bump zod to different versions in two different workspace manifests (apps/web vs apps/api), not the same manifest.
+base:
+  files:
+    package.json: |
+      {
+        "name": "acme",
+        "private": true,
+        "workspaces": ["apps/*"]
+      }
+    apps/web/package.json: |
+      {
+        "name": "@acme/web",
+        "version": "0.3.0",
+        "private": true,
+        "dependencies": {
+          "next": "^15.0.3",
+          "react": "^19.0.0",
+          "zod": "^3.23.8"
+        }
+      }
+    apps/api/package.json: |
+      {
+        "name": "@acme/api",
+        "version": "0.5.0",
+        "private": true,
+        "dependencies": {
+          "hono": "^4.6.10",
+          "zod": "^3.23.8"
+        }
+      }
+lanes:
+  a:
+    edits:
+      - file: apps/web/package.json
+        replace: { from: '"zod": "^3.23.8"', to: '"zod": "^3.24.1"' }
+  b:
+    edits:
+      - file: apps/api/package.json
+        replace: { from: '"zod": "^3.23.8"', to: '"zod": "^4.1.12"' }
+expect:
+  clashes: []

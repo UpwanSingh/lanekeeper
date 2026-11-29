@@ -1,0 +1,31 @@
+id: r9-env-same-value-neg-001
+lang: env
+description: Both lanes declare SENTRY_DSN with the same empty example value in different sections; same meaning, no text conflict.
+base:
+  files:
+    .env.example: |
+      # Server
+      PORT=3000
+      LOG_LEVEL=info
+
+      # Database
+      DATABASE_URL=postgres://app:app@localhost:5432/app
+      DATABASE_POOL_SIZE=10
+
+      # Cache
+      REDIS_URL=redis://localhost:6379
+
+      # Email
+      SMTP_HOST=localhost
+      SMTP_PORT=1025
+lanes:
+  a:
+    edits:
+      - file: .env.example
+        replace: { from: "LOG_LEVEL=info\n", to: "LOG_LEVEL=info\nSENTRY_DSN=\n" }
+  b:
+    edits:
+      - file: .env.example
+        replace: { from: "SMTP_PORT=1025\n", to: "SMTP_PORT=1025\nSENTRY_DSN=\n" }
+expect:
+  clashes: []

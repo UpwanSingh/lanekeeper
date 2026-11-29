@@ -1,0 +1,67 @@
+id: ctl-ts-docs-sections-001
+lang: ts
+description: Lane a edits the README Installation section; lane b edits README API section and adds a test. Separate sections.
+base:
+  files:
+    README.md: |
+      # tinyqueue
+
+      A small in-memory job queue.
+
+      ## Installation
+
+      ```sh
+      npm install tinyqueue
+      ```
+
+      ## Configuration
+
+      | Option | Default |
+      | --- | --- |
+      | concurrency | 1 |
+
+      ## API
+
+      ### `enqueue(job)`
+
+      Adds a job to the queue.
+
+      ## License
+
+      MIT
+    src/queue.ts: |
+      export const DEFAULT_CONCURRENCY = 1;
+
+      export class Queue<T> {
+        private readonly jobs: T[] = [];
+
+        enqueue(job: T): number {
+          this.jobs.push(job);
+          return this.jobs.length;
+        }
+      }
+lanes:
+  a:
+    edits:
+      - file: README.md
+        replace: { from: "npm install tinyqueue\n", to: "npm install tinyqueue\n# or\npnpm add tinyqueue\n" }
+  b:
+    edits:
+      - file: README.md
+        replace:
+          {
+            from: "Adds a job to the queue.\n",
+            to: "Adds a job to the queue and returns the new queue length.\n",
+          }
+      - file: test/queue.test.ts
+        write: |
+          import { expect, test } from "vitest";
+          import { Queue } from "../src/queue";
+
+          test("enqueue returns the queue length", () => {
+            const q = new Queue<string>();
+            expect(q.enqueue("a")).toBe(1);
+            expect(q.enqueue("b")).toBe(2);
+          });
+expect:
+  clashes: []

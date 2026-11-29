@@ -1,0 +1,95 @@
+id: r7-alembic-same-parent-001
+lang: py
+description: Both lanes add an Alembic revision on top of the same head; `alembic upgrade head` then fails with multiple heads.
+base:
+  files:
+    alembic/versions/3c4d5e6f7a8b_create_orders.py: |
+      """create orders
+
+      Revision ID: 3c4d5e6f7a8b
+      Revises:
+      Create Date: 2026-11-01 09:00:00
+      """
+      from typing import Sequence, Union
+
+      import sqlalchemy as sa
+      from alembic import op
+
+      revision: str = "3c4d5e6f7a8b"
+      down_revision: Union[str, None] = None
+      branch_labels: Union[str, Sequence[str], None] = None
+      depends_on: Union[str, Sequence[str], None] = None
+
+
+      def upgrade() -> None:
+          op.create_table(
+              "orders",
+              sa.Column("id", sa.Integer(), primary_key=True),
+              sa.Column("total_cents", sa.Integer(), nullable=False),
+          )
+
+
+      def downgrade() -> None:
+          op.drop_table("orders")
+lanes:
+  a:
+    edits:
+      - file: alembic/versions/a1b2c3d4e5f6_add_order_status.py
+        write: |
+          """add order status
+
+          Revision ID: a1b2c3d4e5f6
+          Revises: 3c4d5e6f7a8b
+          Create Date: 2026-11-24 10:15:00
+          """
+          from typing import Sequence, Union
+
+          import sqlalchemy as sa
+          from alembic import op
+
+          revision: str = "a1b2c3d4e5f6"
+          down_revision: Union[str, None] = "3c4d5e6f7a8b"
+          branch_labels: Union[str, Sequence[str], None] = None
+          depends_on: Union[str, Sequence[str], None] = None
+
+
+          def upgrade() -> None:
+              op.add_column("orders", sa.Column("status", sa.String(20), nullable=False, server_default="pending"))
+
+
+          def downgrade() -> None:
+              op.drop_column("orders", "status")
+  b:
+    edits:
+      - file: alembic/versions/9f8e7d6c5b4a_create_customers.py
+        write: |
+          """create customers
+
+          Revision ID: 9f8e7d6c5b4a
+          Revises: 3c4d5e6f7a8b
+          Create Date: 2026-11-24 14:40:00
+          """
+          from typing import Sequence, Union
+
+          import sqlalchemy as sa
+          from alembic import op
+
+          revision: str = "9f8e7d6c5b4a"
+          down_revision: Union[str, None] = "3c4d5e6f7a8b"
+          branch_labels: Union[str, Sequence[str], None] = None
+          depends_on: Union[str, Sequence[str], None] = None
+
+
+          def upgrade() -> None:
+              op.create_table(
+                  "customers",
+                  sa.Column("id", sa.Integer(), primary_key=True),
+                  sa.Column("email", sa.String(255), nullable=False, unique=True),
+              )
+
+
+          def downgrade() -> None:
+              op.drop_table("customers")
+expect:
+  clashes:
+    - { rule: R7, severity: high, lanes: [a, b] }

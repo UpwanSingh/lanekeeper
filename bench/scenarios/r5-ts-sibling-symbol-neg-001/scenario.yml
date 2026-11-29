@@ -1,0 +1,30 @@
+id: r5-ts-sibling-symbol-neg-001
+lang: ts
+description: Lane a claims login only; lane b edits logout in the same file, which the symbol claim does not cover.
+base:
+  files:
+    src/auth.ts: |
+      const sessions = new Map<string, string>();
+
+      export function login(user: string, password: string): string | null {
+        if (password.length < 8) return null;
+        const token = `${user}:${Date.now()}`;
+        sessions.set(token, user);
+        return token;
+      }
+
+      export function logout(token: string): void {
+        sessions.delete(token);
+      }
+lanes:
+  a:
+    claims:
+      - { target: "src/auth.ts#login", intent: "Add rate limiting to login", mode: soft }
+  b:
+    edits:
+      - file: src/auth.ts
+        replace:
+          from: "  sessions.delete(token);"
+          to: '  if (!sessions.delete(token)) console.warn("unknown session");'
+expect:
+  clashes: []

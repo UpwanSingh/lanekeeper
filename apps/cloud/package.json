@@ -1,0 +1,35 @@
+{
+  "name": "@lanekeeper/cloud",
+  "license": "UNLICENSED",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "types": "wrangler types",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json"
+  },
+  "dependencies": {
+    "@hono/zod-validator": "0.9.1",
+    "@lanekeeper/protocol": "workspace:*",
+    "@lanekeeper/room": "workspace:*",
+    "@lanekeeper/rules": "workspace:*",
+    "arctic": "3.7.0",
+    "hono": "4.13.22",
+    "yaml": "2.9.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@lanekeeper/daemon": "workspace:*",
+    "wrangler": "4.168.0"
+  },
+  "exports": {
+    "./app": "./src/app.ts",
+    "./auth": "./src/auth.ts",
+    "./store": "./src/store.ts",
+    "./db": "./src/db.ts",
+    "./crypto": "./src/crypto.ts",
+    "./seats": "./src/seats.ts",
+    "./room-core": "./src/room-core.ts",
+    "./audit": "./src/audit.ts"
+  }
+}

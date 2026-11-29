@@ -1,0 +1,35 @@
+id: r6-js-extends-001
+lang: js
+description: Lane a adds a field to AppError; lane b adds a subclass that extends AppError.
+base:
+  files:
+    src/errors.js: |
+      export class AppError extends Error {
+        code = "APP_ERROR";
+        status = 500;
+
+        constructor(message) {
+          super(message);
+          this.name = "AppError";
+        }
+      }
+lanes:
+  a:
+    edits:
+      - file: src/errors.js
+        replace:
+          from: "  status = 500;\n"
+          to: "  status = 500;\n  retryable = false;\n"
+  b:
+    edits:
+      - file: src/http-errors.js
+        write: |
+          import { AppError } from "./errors.js";
+
+          export class NotFoundError extends AppError {
+            code = "NOT_FOUND";
+            status = 404;
+          }
+expect:
+  clashes:
+    - { rule: R6, severity: warn, symbols: ["js:src/errors.js#AppError"], lanes: [a, b] }

@@ -1,0 +1,35 @@
+id: r4-py-config-yaml-001
+lang: py
+description: Both lanes set the queue visibility timeout in settings.yml to different values.
+base:
+  files:
+    config/settings.yml: |
+      service: report-builder
+      workers: 4
+      queue:
+        name: reports
+        visibility_timeout: 120
+      storage:
+        bucket: reports-prod
+        retention_days: 30
+    app/__init__.py: ""
+    app/settings.py: |
+      from pathlib import Path
+
+      SETTINGS_PATH = Path(__file__).parent.parent / "config" / "settings.yml"
+lanes:
+  a:
+    edits:
+      - file: config/settings.yml
+        replace:
+          from: "visibility_timeout: 120"
+          to: "visibility_timeout: 300"
+  b:
+    edits:
+      - file: config/settings.yml
+        replace:
+          from: "visibility_timeout: 120"
+          to: "visibility_timeout: 90"
+expect:
+  clashes:
+    - { rule: R4, severity: high, lanes: [a, b] }

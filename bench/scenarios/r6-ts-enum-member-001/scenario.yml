@@ -1,0 +1,35 @@
+id: r6-ts-enum-member-001
+lang: ts
+description: Lane a adds a member to the Role enum; lane b adds a guard that uses Role.
+base:
+  files:
+    src/auth/roles.ts: |
+      export enum Role {
+        Admin = "admin",
+        Editor = "editor",
+        Viewer = "viewer",
+      }
+
+      export function canEdit(role: Role): boolean {
+        return role === Role.Admin || role === Role.Editor;
+      }
+lanes:
+  a:
+    commit: true
+    edits:
+      - file: src/auth/roles.ts
+        replace:
+          from: "  Viewer = \"viewer\",\n}"
+          to: "  Viewer = \"viewer\",\n  Billing = \"billing\",\n}"
+  b:
+    edits:
+      - file: src/auth/guard.ts
+        write: |
+          import { Role } from "./roles";
+
+          export function requireAdmin(role: Role): void {
+            if (role !== Role.Admin) throw new Error("admin only");
+          }
+expect:
+  clashes:
+    - { rule: R6, severity: warn, symbols: ["ts:src/auth/roles.ts#Role"], lanes: [a, b] }

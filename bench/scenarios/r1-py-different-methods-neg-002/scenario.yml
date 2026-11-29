@@ -1,0 +1,35 @@
+id: r1-py-different-methods-neg-002
+lang: py
+description: Lane a edits AccountService.deactivate, lane b edits AccountService.rename. Different methods, no R1.
+base:
+  files:
+    app/__init__.py: ""
+    app/accounts.py: |
+      class AccountService:
+          def __init__(self, repo):
+              self.repo = repo
+
+          def deactivate(self, account_id):
+              account = self.repo.get(account_id)
+              account.active = False
+              self.repo.save(account)
+
+          def rename(self, account_id, name):
+              account = self.repo.get(account_id)
+              account.name = name
+              self.repo.save(account)
+lanes:
+  a:
+    edits:
+      - file: app/accounts.py
+        replace:
+          from: "account.active = False"
+          to: "account.active = False\n        account.sessions.clear()"
+  b:
+    edits:
+      - file: app/accounts.py
+        replace:
+          from: "account.name = name"
+          to: "account.name = name.strip()"
+expect:
+  clashes: []

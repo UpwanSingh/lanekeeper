@@ -1,0 +1,40 @@
+id: r4-py-same-line-001
+lang: py
+description: Both lanes rewrite the same base-rate line of shipping_cost differently.
+base:
+  files:
+    app/__init__.py: ""
+    app/shipping.py: |
+      from dataclasses import dataclass
+
+
+      @dataclass
+      class Parcel:
+          weight_kg: float
+          domestic: bool
+
+
+      def shipping_cost(parcel: Parcel) -> float:
+          base = 4.99 if parcel.domestic else 14.99
+          return round(base + parcel.weight_kg * 1.25, 2)
+
+
+      def estimated_days(parcel: Parcel) -> int:
+          return 2 if parcel.domestic else 7
+lanes:
+  a:
+    edits:
+      - file: app/shipping.py
+        replace:
+          from: "base = 4.99 if parcel.domestic else 14.99"
+          to: "base = 5.49 if parcel.domestic else 15.99"
+  b:
+    edits:
+      - file: app/shipping.py
+        replace:
+          from: "base = 4.99 if parcel.domestic else 14.99"
+          to: "base = 0.0 if parcel.weight_kg < 0.5 else (4.99 if parcel.domestic else 14.99)"
+expect:
+  clashes:
+    - { rule: R4, severity: high, lanes: [a, b] }
+    - { rule: R1, severity: warn, symbols: ["py:app/shipping.py#shipping_cost"], lanes: [a, b] }

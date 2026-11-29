@@ -1,0 +1,23 @@
+{
+  "name": "@lanekeeper/action",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Lanekeeper GitHub Action: checks a pull request against the other open pull requests",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsup && node ../cli/scripts/copy-assets.ts dist",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@lanekeeper/analysis": "workspace:*",
+    "@lanekeeper/daemon": "workspace:*",
+    "@lanekeeper/protocol": "workspace:*",
+    "@lanekeeper/rules": "workspace:*",
+    "yaml": "2.9.1",
+    "zod": "^4.6.7"
+  }
+}

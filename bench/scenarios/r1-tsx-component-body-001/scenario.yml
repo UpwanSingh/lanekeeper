@@ -1,0 +1,38 @@
+id: r1-tsx-component-body-001
+lang: tsx
+description: Both lanes edit the App component's body (title constant and button label) on separate lines.
+base:
+  files:
+    src/App.tsx: |
+      import { useState } from "react";
+
+      export function App() {
+        const [count, setCount] = useState(0);
+        const title = "Orders";
+
+        return (
+          <main>
+            <h1>{title}</h1>
+            <p>You have {count} open orders.</p>
+            <button type="button" onClick={() => setCount(count + 1)}>
+              Refresh
+            </button>
+          </main>
+        );
+      }
+lanes:
+  a:
+    edits:
+      - file: src/App.tsx
+        replace:
+          from: 'const title = "Orders";'
+          to: 'const title = "Your orders";'
+  b:
+    edits:
+      - file: src/App.tsx
+        replace:
+          from: "        Refresh"
+          to: "        Reload orders"
+expect:
+  clashes:
+    - { rule: R1, severity: warn, symbols: ["tsx:src/App.tsx#App"], lanes: [a, b] }

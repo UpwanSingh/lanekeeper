@@ -1,0 +1,37 @@
+id: r6-py-method-body-neg-001
+lang: py
+description: Lane a changes only the body of Account.can_withdraw; lane b adds an isinstance check on Account.
+base:
+  files:
+    app/__init__.py: ""
+    app/accounts.py: |
+      from dataclasses import dataclass
+
+
+      @dataclass
+      class Account:
+          id: str
+          balance_cents: int
+
+          def can_withdraw(self, cents: int) -> bool:
+              return 0 < cents <= self.balance_cents
+lanes:
+  a:
+    edits:
+      - file: app/accounts.py
+        replace:
+          from: "return 0 < cents <= self.balance_cents"
+          to: "return 0 < cents <= self.balance_cents - 100"
+  b:
+    edits:
+      - file: app/audit.py
+        write: |
+          from app.accounts import Account
+
+
+          def describe(obj: object) -> str:
+              if isinstance(obj, Account):
+                  return f"account {obj.id}"
+              return "unknown"
+expect:
+  clashes: []

@@ -1,0 +1,28 @@
+id: r5-js-glob-soft-001
+lang: js
+description: Lane a softly claims lib/payments/**; lane b (committed work) edits refunds.js inside it.
+base:
+  files:
+    lib/payments/refunds.js: |
+      export function refundable(charge, now = Date.now()) {
+        const ageDays = (now - charge.createdAt) / 86_400_000;
+        return charge.status === "succeeded" && ageDays <= 30;
+      }
+    lib/payments/charges.js: |
+      export function describeCharge(charge) {
+        return `${charge.id}: ${charge.amount} ${charge.currency}`;
+      }
+lanes:
+  a:
+    claims:
+      - { target: "lib/payments/**", intent: "Support partial refunds", mode: soft }
+  b:
+    commit: true
+    edits:
+      - file: lib/payments/refunds.js
+        replace:
+          from: "ageDays <= 30"
+          to: "ageDays <= 60"
+expect:
+  clashes:
+    - { rule: R5, severity: warn, lanes: [a, b] }

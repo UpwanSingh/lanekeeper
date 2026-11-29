@@ -1,0 +1,31 @@
+id: r1-ts-identical-edit-neg-002
+lang: ts
+description: Both lanes make the exact same fix to addDays; identical results are not a clash.
+base:
+  files:
+    src/dates.ts: |
+      export function addDays(date: Date, days: number): Date {
+        const next = new Date(date);
+        next.setDate(next.getDate() + days);
+        return next;
+      }
+
+      export function isWeekend(date: Date): boolean {
+        const day = date.getDay();
+        return day === 0 || day === 6;
+      }
+lanes:
+  a:
+    edits:
+      - file: src/dates.ts
+        replace:
+          from: "const next = new Date(date);"
+          to: "const next = new Date(date.getTime());"
+  b:
+    edits:
+      - file: src/dates.ts
+        replace:
+          from: "const next = new Date(date);"
+          to: "const next = new Date(date.getTime());"
+expect:
+  clashes: []

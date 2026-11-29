@@ -1,0 +1,1399 @@
+// The daemon's brain, independent of sockets and watchers: lanes, change sets, clashes, claims, sessions.
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import {
+  type ChangeContext,
+  computeChangeSet,
+  createChangeContext,
+  defaultBase,
+  emptyChangeSet,
+  gitCommonDir,
+  includedPath,
+  listWorktrees,
+  mergeTree,
+  type PendingEdit,
+  projectEdit,
+  revParse,
+  runGit,
+} from "@lanekeeper/analysis";
+import { realPath } from "@lanekeeper/analysis/git";
+import {
+  type AgentKind,
+  type Claim,
+  type ClaimMode,
+  type ClaimTarget,
+  type Clash,
+  DEFAULT_CONFIG,
+  type Decision,
+  type Hasher,
+  type LaneChangeSet,
+  type LanekeeperConfig,
+  LanekeeperConfigSchema,
+  laneIdFor,
+  type MergePlan,
+  parseDuration,
+  parseSymbolId,
+  repoIdFromCommonDir,
+  repoIdFromRemote,
+  SEVERITY_RANK,
+  type Severity,
+  type SyncedAgent,
+  type SyncedLane,
+  symbolNamed,
+  tokensIn,
+  unhashDeep,
+} from "@lanekeeper/protocol";
+import {
+  claimTargetsOverlap,
+  costOf,
+  DEFAULT_PRICING,
+  decide,
+  detectClashes,
+  type LaneInfo,
+  type OwnerRule,
+  ownersFor,
+  type Pricing,
+  pairKey,
+  parseCodeowners,
+  planItemSize,
+  planMerge,
+  rulesConfigFrom,
+  type TokenUsage,
+  withOverrides,
+} from "@lanekeeper/rules";
+import {
+  type CiPolicy,
+  EMPTY_POLICY,
+  evaluateCi as evaluatePolicyCi,
+  evaluateEdit as evaluatePolicyEdit,
+  mergePolicies,
+  type Policy,
+  type PolicyDecision,
+  parsePolicy,
+} from "@lanekeeper/rules/policy";
+import {
+  type AuditEvent,
+  type LaneRecord,
+  type SessionRecord,
+  Store,
+  type UsageRecord,
+} from "@lanekeeper/store";
+import { parse as parseYaml } from "yaml";
+import { parseUsageChunk, parseUsageImport } from "./usage.ts";
+
+export interface EngineOptions {
+  repoRoot: string;
+  machineId?: string;
+  now?: () => Date;
+  log?: (msg: string) => void;
+}
+
+/** A lane on another machine, from the team room (team sync). */
+export interface RemoteLane {
+  id: string;
+  label: string;
+  machineId: string;
+  owner: string | null;
+  branch: string | null;
+  baseRef: string;
+  status: SyncedLane["status"];
+  agents: SyncedAgent[];
+  changedSymbols: number;
+  changedFiles: number;
+}
+
+/** What the team room knows about other machines; set by the sync client. */
+export interface RemoteState {
+  lanes: RemoteLane[];
+  changeSets: LaneChangeSet[];
+  claims: Claim[];
+}
+
+/** Team sync's say in claims: the room grants exclusive claims across machines and hears about releases. */
+export interface ClaimArbiter {
+  /** The room's answer, or a provisional claim while offline (the room decides on replay). */
+  request(request: {
+    laneId: string;
+    sessionId?: string;
+    target: ClaimTarget;
+    intent: string;
+    mode: ClaimMode;
+    ttlMinutes: number;
+  }): Promise<ClaimResult>;
+  released(claimIds: string[]): void;
+  renewed(claimIds: string[], ttlMinutes: number): void;
+}
+
+export interface LaneStatus extends LaneRecord {
+  agents: { sessionId: string; kind: AgentKind; intent?: string; lastSeenAt: string }[];
+  changedSymbols: number;
+  changedFiles: number;
+}
+
+export interface StatusResult {
+  repoId: string;
+  base: string;
+  baseCommit: string;
+  mode: LanekeeperConfig["mode"];
+  lanes: LaneStatus[];
+  clashes: Clash[];
+  claims: Claim[];
+  configError: string | null;
+  /** The caller's lane when `status` was asked with a cwd inside a worktree. */
+  laneId: string | null;
+  /** Lanes on other machines (team sync); empty when sync is off. */
+  remoteLanes: RemoteLane[];
+}
+
+/** Lane id → label, sent along with clashes so clients can name lanes in messages. */
+export type LaneLabels = Record<string, string>;
+
+/** The parse cache is never trimmed below this many entries (the in-memory cache's limit). */
+const PARSE_CACHE_MIN_ROWS = 20_000;
+
+export interface CheckEditResult {
+  laneId: string;
+  labels: LaneLabels;
+  decision: Decision;
+  /** Open clashes involving the lane after the edit. */
+  clashes: Clash[];
+  /** Clashes the edit would create (absent before it). */
+  introduced: Clash[];
+  /** Repository-policy decisions this edit triggers (PLAN.md §23). */
+  policy: PolicyDecision[];
+}
+
+/**
+ * A claim granted, refused for an overlapping exclusive claim (`conflict`), or refused by the team room for another
+ * reason, such as its limit on claims per lane (`reason`, one line written by the server).
+ */
+export type ClaimResult =
+  | { ok: true; claim: Claim }
+  | { ok: false; conflict: { claim: Claim; laneLabel: string } }
+  | { ok: false; reason: string };
+
+const LANE_IDLE_MS = 15 * 60_000;
+const LANE_STALE_MS = 24 * 60 * 60_000;
+
+/** Store key for the organization's policy YAML as last fetched. */
+const ORG_POLICY_KEY = "org_policy_yaml";
+
+/** CODEOWNERS where GitHub looks for it: .github/, the root, then docs/ (the first found wins). */
+export function loadCodeowners(repoRoot: string): OwnerRule[] {
+  for (const rel of [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"]) {
+    try {
+      return parseCodeowners(readFileSync(join(repoRoot, rel), "utf8"));
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+    }
+  }
+  return [];
+}
+
+/** Reads a YAML file for loadConfig/loadPolicy: a missing file is `{yaml: undefined}`, any other error is `error`. */
+function readYamlFile(path: string): { yaml: unknown; error: string | null } {
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return { yaml: undefined, error: null };
+    return { yaml: undefined, error: String(err) };
+  }
+  return yamlOf(text);
+}
+
+/** YAML text as a value (`null` text: no file, `{yaml: undefined}`). */
+function yamlOf(text: string | null): { yaml: unknown; error: string | null } {
+  if (text === null) return { yaml: undefined, error: null };
+  try {
+    return { yaml: parseYaml(text) ?? {}, error: null };
+  } catch (err) {
+    return { yaml: undefined, error: `invalid YAML: ${err instanceof Error ? err.message : String(err)}` };
+  }
+}
+
+function configOf({ yaml, error }: { yaml: unknown; error: string | null }): {
+  config: LanekeeperConfig;
+  error: string | null;
+} {
+  if (error || yaml === undefined) return { config: DEFAULT_CONFIG, error };
+  const parsed = LanekeeperConfigSchema.safeParse(yaml);
+  if (parsed.success) return { config: parsed.data, error: null };
+  return {
+    config: DEFAULT_CONFIG,
+    error: parsed.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("; "),
+  };
+}
+
+function policyOf({ yaml, error }: { yaml: unknown; error: string | null }): {
+  policy: Policy;
+  error: string | null;
+} {
+  if (error || yaml === undefined) return { policy: EMPTY_POLICY, error };
+  return parsePolicy(yaml);
+}
+
+/** Loads `.lanekeeper/config.yml` (or `path`); an invalid file falls back to defaults and reports why (fail open). */
+export function loadConfig(
+  repoRoot: string,
+  path = join(repoRoot, ".lanekeeper", "config.yml"),
+): { config: LanekeeperConfig; error: string | null } {
+  return configOf(readYamlFile(path));
+}
+
+/** loadConfig for the file's text (`null`: there is no file), e.g. as another commit has it. */
+export function parseConfigText(text: string | null): { config: LanekeeperConfig; error: string | null } {
+  return configOf(yamlOf(text));
+}
+
+/** Loads `.lanekeeper/policy.yml` (fail open): a missing file is an empty policy, an invalid one enforces nothing and reports why. */
+export function loadPolicy(
+  repoRoot: string,
+  path = join(repoRoot, ".lanekeeper", "policy.yml"),
+): { policy: Policy; error: string | null } {
+  return policyOf(readYamlFile(path));
+}
+
+/** loadPolicy for the file's text (`null`: there is no file). */
+export function parsePolicyText(text: string | null): { policy: Policy; error: string | null } {
+  return policyOf(yamlOf(text));
+}
+
+async function repoIdentity(repoRoot: string, commonDir: string): Promise<string> {
+  const r = await runGit(["config", "--get", "remote.origin.url"], { cwd: repoRoot, okCodes: [0, 1] });
+  const url = r.stdout.trim();
+  return url ? repoIdFromRemote(url) : repoIdFromCommonDir(commonDir);
+}
+
+/** Real path of `path`, resolving the nearest existing ancestor (new files and dirs don't exist yet). */
+function canonicalPath(path: string): string {
+  let head = resolve(path);
+  const tail: string[] = [];
+  for (;;) {
+    try {
+      return join(realPath(head), ...tail.reverse());
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT" && code !== "ENOTDIR") throw err;
+      const parent = dirname(head);
+      if (parent === head) return resolve(path);
+      tail.push(basename(head));
+      head = parent;
+    }
+  }
+}
+
+export class Engine {
+  readonly repoRoot: string;
+  readonly commonDir: string;
+  readonly repoId: string;
+  readonly store: Store;
+  readonly machineId: string;
+  config: LanekeeperConfig;
+  configError: string | null;
+  /** The policy in force: the organization's rules (team sync) merged over the repository's `policy.yml`. */
+  policy: Policy;
+  policyError: string | null;
+  private repoPolicy: Policy;
+  /** The organization's policy as last fetched from the team service (kept across restarts, so it holds offline). */
+  private orgPolicy: Policy | null = null;
+  orgPolicyError: string | null = null;
+  /** CODEOWNERS rules, when the policy sets `owners: { from: CODEOWNERS }`. */
+  private owners: OwnerRule[] = [];
+  base = "";
+  baseCommit = "";
+  private ctx: ChangeContext | null = null;
+  private readonly lanes = new Map<string, LaneRecord>();
+  private readonly changeSets = new Map<string, LaneChangeSet>();
+  private readonly snapshots = new Map<string, string>();
+  private readonly now: () => Date;
+  private readonly log: (msg: string) => void;
+  /** Refreshes and rebuilds run one at a time so their clash writes never interleave. */
+  private queue: Promise<unknown> = Promise.resolve();
+  /** Bumped whenever inputs to clash detection change (refresh, claims, clash states). */
+  private generation = 0;
+  /** checkEdit's "before" clashes per lane, valid while the generation and change set are unchanged. */
+  private readonly beforeCache = new Map<
+    string,
+    { generation: number; current: LaneChangeSet; clashes: Clash[] }
+  >();
+  private lastOpened: Clash[] = [];
+  private remote: RemoteState = { lanes: [], changeSets: [], claims: [] };
+  /** merge-tree conflicts by snapshot pair: commits don't change, so neither does the answer. */
+  private readonly mergeCache = new Map<string, string[]>();
+  private arbiter: ClaimArbiter | null = null;
+  /** Hashed-metadata sync (`sync.hashedSymbols`): other machines' names arrive hashed with this team key. */
+  private hasher: Hasher | null = null;
+  private learned = new WeakSet<LaneChangeSet>();
+  /** Unhashed remote state by the object it came from and the dictionary size it was unhashed with. */
+  private plainCache = new WeakMap<object, { size: number; value: unknown; tokens: Set<string> }>();
+  /** Called when local lanes or their sessions change (team sync publishes then). */
+  onLocalChange: (() => void) | null = null;
+  /** Called after usage is recorded (team sync uploads the daily totals). */
+  onUsage: (() => void) | null = null;
+
+  private constructor(opts: EngineOptions, commonDir: string, repoId: string, store: Store) {
+    this.repoRoot = opts.repoRoot;
+    this.commonDir = commonDir;
+    this.repoId = repoId;
+    this.store = store;
+    this.machineId = opts.machineId ?? "local";
+    this.now = opts.now ?? (() => new Date());
+    this.log = opts.log ?? (() => {});
+    const { config, error } = loadConfig(opts.repoRoot);
+    this.config = config;
+    this.configError = error;
+    if (error) this.log(`config: ${error} (using defaults)`);
+    const loaded = loadPolicy(opts.repoRoot);
+    this.repoPolicy = loaded.policy;
+    this.policy = loaded.policy;
+    this.policyError = loaded.error;
+    if (loaded.error) this.log(`policy: ${loaded.error} (ignoring the policy file)`);
+    this.applyOrgPolicy(store.getMeta(ORG_POLICY_KEY));
+    if (this.repoPolicy.owners?.from === "CODEOWNERS") {
+      try {
+        this.owners = loadCodeowners(opts.repoRoot);
+      } catch (err) {
+        this.log(
+          `CODEOWNERS: ${err instanceof Error ? err.message : String(err)} (suggestions won't name owners)`,
+        );
+      }
+    }
+  }
+
+  /**
+   * Sets the organization's policy (YAML from the team service; null when the org has none) and keeps it for
+   * restarts. An invalid org policy enforces none of its rules and says why, like an invalid policy.yml.
+   */
+  setOrgPolicy(yaml: string | null): void {
+    if (yaml === this.store.getMeta(ORG_POLICY_KEY)) return;
+    this.store.setMeta(ORG_POLICY_KEY, yaml ?? "");
+    this.applyOrgPolicy(yaml);
+    this.generation++;
+  }
+
+  private applyOrgPolicy(yaml: string | null): void {
+    this.orgPolicy = null;
+    this.orgPolicyError = null;
+    if (yaml) {
+      try {
+        const { policy, error } = parsePolicy(parseYaml(yaml) ?? {});
+        if (error) this.orgPolicyError = error;
+        else this.orgPolicy = policy;
+      } catch (err) {
+        this.orgPolicyError = `invalid YAML: ${err instanceof Error ? err.message : String(err)}`;
+      }
+      if (this.orgPolicyError) this.log(`org policy: ${this.orgPolicyError} (enforcing none of its rules)`);
+    }
+    this.policy = mergePolicies(this.orgPolicy, this.repoPolicy);
+  }
+
+  static async open(opts: EngineOptions): Promise<Engine> {
+    const commonDir = await gitCommonDir(opts.repoRoot);
+    const repoId = await repoIdentity(opts.repoRoot, commonDir);
+    const store = Store.open(join(commonDir, "lanekeeper"));
+    const engine = new Engine(opts, commonDir, repoId, store);
+    for (const lane of store.listLanes()) engine.lanes.set(lane.id, lane);
+    await engine.syncBase();
+    await engine.syncWorktrees();
+    return engine;
+  }
+
+  close(): void {
+    this.store.close();
+  }
+
+  private iso(): string {
+    return this.now().toISOString();
+  }
+
+  /** Runs `fn` after every earlier queued refresh/rebuild has finished. */
+  serial<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(fn, fn);
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+
+  /** Waits for queued work to finish (used on shutdown). */
+  idle(): Promise<void> {
+    return this.queue.then(() => undefined);
+  }
+
+  /**
+   * Re-resolves the base ref; rebuilds the symbol index when it moved (or when forced). The new context is
+   * swapped in only once built, so readers never see a missing index. Returns true when it changed.
+   */
+  async syncBase(force = false): Promise<boolean> {
+    const base = await defaultBase(this.repoRoot, this.config.base);
+    const commit = await revParse(this.repoRoot, base);
+    if (this.ctx && commit === this.baseCommit && !force) return false;
+    const ctx = await createChangeContext(this.repoRoot, commit, this.config, this.store.parseCache());
+    this.base = base;
+    this.baseCommit = commit;
+    this.ctx = ctx;
+    // Pending edits and snapshots add parse-cache rows nothing else removes: trim it at each new base (and on
+    // start), leaving room for the whole tree twice over so the base index stays warm across restarts.
+    const pruned = this.store.pruneParseCache(Math.max(PARSE_CACHE_MIN_ROWS, 2 * ctx.index.paths.size));
+    if (pruned) this.log(`parse cache: dropped ${pruned} old entries`);
+    return true;
+  }
+
+  private context(): ChangeContext {
+    if (!this.ctx) throw new Error("engine not initialised");
+    return this.ctx;
+  }
+
+  /** Adds lanes for new worktrees and drops lanes whose worktree is gone. */
+  async syncWorktrees(): Promise<void> {
+    const worktrees = (await listWorktrees(this.repoRoot)).filter((w) => !w.bare && !w.prunable);
+    const seen = new Set<string>();
+    for (const w of worktrees) {
+      const id = laneIdFor(this.repoId, w.path, w.branch);
+      seen.add(id);
+      const existing = this.lanes.get(id);
+      const lane: LaneRecord = {
+        id,
+        worktreePath: w.path,
+        label: w.isMain ? (w.branch ?? "main") : basename(w.path),
+        branch: w.branch,
+        baseRef: this.base,
+        baseCommit: this.baseCommit,
+        headCommit: w.head,
+        status: existing?.status ?? "active",
+        lastActivityAt: existing?.lastActivityAt ?? this.iso(),
+        machineId: this.machineId,
+      };
+      this.lanes.set(id, lane);
+      this.store.upsertLane(lane);
+    }
+    for (const id of [...this.lanes.keys()]) {
+      if (seen.has(id)) continue;
+      this.lanes.delete(id);
+      this.changeSets.delete(id);
+      this.store.removeLane(id);
+    }
+  }
+
+  /** The lane whose worktree contains `path` (longest match, so nested worktrees resolve correctly). */
+  laneFor(path: string): LaneRecord | null {
+    const real = canonicalPath(path);
+    let best: LaneRecord | null = null;
+    for (const lane of this.lanes.values()) {
+      const root = lane.worktreePath;
+      if ((real === root || real.startsWith(root + sep)) && (!best || root.length > best.worktreePath.length))
+        best = lane;
+    }
+    return best;
+  }
+
+  /** Clash ids each agent session has already been told about, so every clash reaches it once. */
+  private readonly notified = new Map<string, Set<string>>();
+
+  /** The clashes in `clashes` this session hasn't heard about yet; marks them as heard. */
+  private unheard(sessionId: string | undefined, clashes: Clash[]): Clash[] {
+    if (!sessionId) return clashes;
+    let seen = this.notified.get(sessionId);
+    if (!seen) {
+      // Sessions that crash never send SessionEnd; keep the record bounded by forgetting the oldest.
+      if (this.notified.size >= 500) this.notified.delete(this.notified.keys().next().value!);
+      seen = new Set();
+      this.notified.set(sessionId, seen);
+    }
+    const fresh = clashes.filter((c) => !seen.has(c.id));
+    for (const c of fresh) seen.add(c.id);
+    return fresh;
+  }
+
+  private requireLane(cwd: string): LaneRecord {
+    const lane = this.laneFor(cwd);
+    if (!lane)
+      throw Object.assign(new Error(`${cwd} is not inside a worktree of ${this.repoRoot}`), {
+        code: "NO_LANE",
+      });
+    return lane;
+  }
+
+  private laneInfos(): LaneInfo[] {
+    return [
+      ...[...this.lanes.values()].map((l) => ({ id: l.id, label: l.label, baseRef: l.baseRef })),
+      ...this.plain(this.remote.lanes).map((l) => ({ id: l.id, label: l.label, baseRef: l.baseRef })),
+    ];
+  }
+
+  /** Local change sets and, with team sync, other machines' (as the room has them). */
+  private allChangeSets(): LaneChangeSet[] {
+    const remote = new Set(this.remote.lanes.map((l) => l.id));
+    return [
+      ...[...this.changeSets.values()].filter((cs) => this.lanes.has(cs.laneId)),
+      ...this.plain(this.remote.changeSets).filter((cs) => remote.has(cs.laneId)),
+    ];
+  }
+
+  /** Local claims plus other machines' claims from the room. */
+  private allClaims(): Claim[] {
+    const local = this.store.listClaims(this.iso());
+    // Hashed mode: this machine's claimed names, so other machines' edits and claims on them read back.
+    const h = this.hasher;
+    if (h)
+      for (const c of local) {
+        if (c.target.type === "symbol") h.symbolId(c.target.symbolId);
+        else h.glob(c.target.glob);
+      }
+    return [...local, ...this.plain(this.remote.claims)];
+  }
+
+  /** Turns hashed remote state back into names (hashed mode). */
+  setHashing(hasher: Hasher | null): void {
+    this.hasher = hasher;
+    this.learned = new WeakSet();
+    this.plainCache = new WeakMap();
+    this.generation++;
+  }
+
+  /** Adds every name in these local change sets to the hashing dictionary (hashed mode). */
+  private learn(sets: LaneChangeSet[]): void {
+    if (!this.hasher) return;
+    for (const cs of sets) {
+      if (this.learned.has(cs)) continue;
+      this.hasher.changeSet(cs);
+      this.learned.add(cs);
+    }
+  }
+
+  /** Hashed mode: learns what a projected edit adds to `current` (projectEdit keeps the other entries as they are). */
+  private learnEdit(projected: LaneChangeSet, current: LaneChangeSet): void {
+    if (!this.hasher || projected === current) return;
+    this.learn([current]);
+    const added = <T>(next: T[], old: T[]) => {
+      const kept = new Set(old);
+      return next.filter((x) => !kept.has(x));
+    };
+    this.hasher.changeSet({
+      ...projected,
+      files: added(projected.files, current.files),
+      symbolChanges: added(projected.symbolChanges, current.symbolChanges),
+      referencesAdded: added(projected.referencesAdded, current.referencesAdded),
+      special: added(projected.special, current.special),
+    });
+  }
+
+  /**
+   * Other machines' state as plain names where this machine knows them (hashed mode; otherwise as is). A clash
+   * always needs both sides to mention the same name, and every name in a local change set (a pending edit's
+   * included, via learnEdit()) is in the dictionary, so the remote side of any clash comes back readable. Names
+   * only another machine has stay hashed. The result is cached and only redone when a newly learned name occurs
+   * in the remote state; then clash ids may change, so the generation moves on and cached clashes are recomputed.
+   */
+  private plain<T extends object>(remote: T[]): T[] {
+    const h = this.hasher;
+    if (!h) return remote;
+    this.learn([...this.changeSets.values()]);
+    for (const l of this.lanes.values()) h.token(l.baseRef);
+    const size = h.dictionary.size;
+    // Per item (a lane, change set or claim), so a new name only redoes the items it occurs in.
+    return remote.map((item) => {
+      const hit = this.plainCache.get(item);
+      if (hit) {
+        if (hit.size === size || !h.added(hit.size).some((t) => hit.tokens.has(t))) {
+          hit.size = size;
+          return hit.value as T;
+        }
+        this.generation++;
+      }
+      const value = unhashDeep(item, h.dictionary);
+      this.plainCache.set(item, { size, value, tokens: tokensIn(item) });
+      return value;
+    });
+  }
+
+  /** Replaces what is known about other machines and recomputes clashes with it. */
+  setRemote(state: RemoteState): Promise<void> {
+    this.remote = state;
+    // Cached "before" clashes were computed against the old state.
+    this.generation++;
+    return this.serial(async () => {
+      this.lastOpened = await this.recomputeClashes();
+    });
+  }
+
+  /** Lets team sync arbitrate claims (null when sync stops). */
+  setClaimArbiter(arbiter: ClaimArbiter | null): void {
+    this.arbiter = arbiter;
+  }
+
+  /** The local lanes as they are now, for the sync client. */
+  localLanes(): {
+    lane: LaneRecord;
+    changeSet: LaneChangeSet | undefined;
+    agents: { sessionId: string; kind: AgentKind; intent?: string }[];
+  }[] {
+    const sessions = this.store.listSessions();
+    return [...this.lanes.values()].map((lane) => ({
+      lane,
+      changeSet: this.changeSets.get(lane.id),
+      agents: sessions
+        .filter((s) => s.laneId === lane.id)
+        .map((s) => ({ sessionId: s.id, kind: s.kind, ...(s.intent ? { intent: s.intent } : {}) })),
+    }));
+  }
+
+  private touch(lane: LaneRecord): void {
+    lane.lastActivityAt = this.iso();
+    lane.status = "active";
+    this.store.upsertLane(lane);
+  }
+
+  /** Recomputes change sets (all lanes, or the given ones) and the clash set. Serialized. */
+  refresh(laneIds?: readonly string[]): Promise<void> {
+    return this.serial(() => this.refreshNow(laneIds));
+  }
+
+  private async refreshNow(laneIds?: readonly string[]): Promise<void> {
+    const ctx = this.context();
+    const targets = laneIds
+      ? laneIds.map((id) => this.lanes.get(id)).filter((l): l is LaneRecord => !!l)
+      : [...this.lanes.values()];
+    await Promise.all(
+      targets.map(async (lane) => {
+        try {
+          const result = await computeChangeSet(lane.id, lane.worktreePath, ctx);
+          this.changeSets.set(lane.id, result.changeSet);
+          if (!result.cached) this.snapshots.set(lane.id, result.snapshot);
+        } catch (err) {
+          this.log(`lane ${lane.label}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }),
+    );
+    this.updateLaneStatuses();
+    this.lastOpened = await this.recomputeClashes();
+    this.onLocalChange?.();
+  }
+
+  private updateLaneStatuses(): void {
+    const now = this.now().getTime();
+    for (const lane of this.lanes.values()) {
+      const idle = now - Date.parse(lane.lastActivityAt);
+      const status = idle > LANE_STALE_MS ? "stale" : idle > LANE_IDLE_MS ? "idle" : "active";
+      if (status !== lane.status) {
+        lane.status = status;
+        this.store.upsertLane(lane);
+      }
+    }
+  }
+
+  /** Conflicted paths from `git merge-tree` for lane pairs that touch the same files. */
+  private async mergeConflicts(sets: readonly LaneChangeSet[]): Promise<Map<string, string[]>> {
+    const out = new Map<string, string[]>();
+    const jobs: Promise<void>[] = [];
+    for (let i = 0; i < sets.length; i++) {
+      for (let j = i + 1; j < sets.length; j++) {
+        const a = sets[i]!;
+        const b = sets[j]!;
+        const sa = this.snapshots.get(a.laneId);
+        const sb = this.snapshots.get(b.laneId);
+        const files = new Set(a.files.map((f) => f.path));
+        if (!sa || !sb || !b.files.some((f) => files.has(f.path))) continue;
+        const cached = this.mergeCache.get(`${sa}|${sb}`);
+        if (cached) {
+          out.set(pairKey(a.laneId, b.laneId), cached);
+          continue;
+        }
+        jobs.push(
+          mergeTree(this.repoRoot, sa, sb).then(
+            (r) => {
+              if (this.mergeCache.size > 2000) this.mergeCache.clear();
+              // Ignored and always-skipped files never make a clash, here as in the change sets.
+              const conflicted = r.conflictedPaths.filter((path) => includedPath(this.config, path));
+              this.mergeCache.set(`${sa}|${sb}`, conflicted);
+              out.set(pairKey(a.laneId, b.laneId), conflicted);
+            },
+            (err: unknown) => this.log(`merge-tree ${a.laneId}/${b.laneId}: ${String(err)}`),
+          ),
+        );
+      }
+    }
+    await Promise.all(jobs);
+    return out;
+  }
+
+  private detect(
+    sets: readonly LaneChangeSet[],
+    inputs: { claims: Claim[]; previous: Clash[]; mergeConflicts?: Map<string, string[]> },
+  ): Clash[] {
+    const clashes = detectClashes(sets, inputs.claims, rulesConfigFrom(this.config), {
+      now: this.iso(),
+      lanes: this.laneInfos(),
+      previous: inputs.previous,
+      ...(inputs.mergeConflicts ? { mergeConflicts: inputs.mergeConflicts } : {}),
+    });
+    return this.owners.length ? clashes.map((c) => this.withOwners(c)) : clashes;
+  }
+
+  /** Names the CODEOWNERS of a clash's files in its suggestion (PLAN.md §23 `owners`). */
+  private withOwners(clash: Clash): Clash {
+    const owners = [...new Set(clash.files.flatMap((f) => ownersFor(this.owners, f)))];
+    if (owners.length === 0 || clash.suggestion.includes("Owners:")) return clash;
+    return { ...clash, suggestion: `${clash.suggestion} Owners: ${owners.join(", ")}.` };
+  }
+
+  /** Recomputes and stores the clash set; returns the clashes that are new. */
+  private async recomputeClashes(): Promise<Clash[]> {
+    const sets = this.allChangeSets();
+    const previous = this.store.listClashes();
+    // Clashes between two other machines are theirs to see; this machine keeps the ones involving its lanes.
+    const clashes = this.detect(sets, {
+      claims: this.allClaims(),
+      previous,
+      mergeConflicts: await this.mergeConflicts(sets.filter((cs) => this.lanes.has(cs.laneId))),
+    }).filter((c) => c.lanes.some((l) => this.lanes.has(l)));
+    this.store.replaceClashes(clashes);
+    this.generation++;
+    const before = new Set(previous.map((c) => c.id));
+    const now = new Set(clashes.map((c) => c.id));
+    const opened = clashes.filter((c) => !before.has(c.id));
+    for (const c of opened) {
+      this.store.appendEvent({
+        type: "clash.open",
+        laneId: c.lanes[1],
+        data: { id: c.id, rule: c.rule, severity: c.severity },
+      });
+    }
+    for (const c of previous) {
+      if (!now.has(c.id))
+        this.store.appendEvent({
+          type: "clash.resolve",
+          laneId: c.lanes[1],
+          data: { id: c.id, rule: c.rule },
+        });
+    }
+    return opened;
+  }
+
+  status(cwd?: string): StatusResult {
+    const sessions = this.store.listSessions();
+    const lanes = [...this.lanes.values()]
+      .map((l) => {
+        const cs = this.changeSets.get(l.id);
+        return {
+          ...l,
+          agents: sessions
+            .filter((s) => s.laneId === l.id)
+            .map((s) => ({
+              sessionId: s.id,
+              kind: s.kind,
+              lastSeenAt: s.lastSeenAt,
+              ...(s.intent ? { intent: s.intent } : {}),
+            })),
+          changedSymbols: cs?.symbolChanges.length ?? 0,
+          changedFiles: cs?.files.length ?? 0,
+        };
+      })
+      .sort((a, b) => (a.label < b.label ? -1 : 1));
+    return {
+      repoId: this.repoId,
+      base: this.base,
+      baseCommit: this.baseCommit,
+      mode: this.config.mode,
+      lanes,
+      clashes: this.clashes({}),
+      claims: this.listClaims(),
+      configError: this.configError,
+      laneId: cwd ? (this.laneFor(cwd)?.id ?? null) : null,
+      remoteLanes: this.plain(this.remote.lanes),
+    };
+  }
+
+  clashes(p: { cwd?: string; all?: boolean; severity?: Severity; since?: string }): Clash[] {
+    return this.selectClashes(p.cwd ? this.laneFor(p.cwd) : null, p);
+  }
+
+  /** Clashes of `lane` (all lanes when null), worst first. */
+  private selectClashes(
+    lane: LaneRecord | null,
+    p: { all?: boolean; severity?: Severity; since?: string; file?: string },
+  ): Clash[] {
+    return this.store
+      .listClashes()
+      .filter(
+        (c) =>
+          (p.all || c.state === "open") &&
+          (!lane || c.lanes.includes(lane.id)) &&
+          (!p.severity || SEVERITY_RANK[c.severity] >= SEVERITY_RANK[p.severity]) &&
+          (!p.since || c.lastSeenAt >= p.since) &&
+          (!p.file || c.files.includes(p.file)),
+      )
+      .sort((a, b) => SEVERITY_RANK[b.severity] - SEVERITY_RANK[a.severity] || b.confidence - a.confidence);
+  }
+
+  /** Accepts a full clash id or a unique prefix (as printed by the CLI). */
+  private findClash(idOrPrefix: string): Clash | null {
+    const all = this.store.listClashes();
+    const exact = all.find((c) => c.id === idOrPrefix);
+    if (exact) return exact;
+    const matches = all.filter((c) => c.id.startsWith(idOrPrefix));
+    return matches.length === 1 ? matches[0]! : null;
+  }
+
+  ack(idOrPrefix: string): boolean {
+    return this.setState(idOrPrefix, "acknowledged");
+  }
+
+  suppress(idOrPrefix: string): boolean {
+    return this.setState(idOrPrefix, "suppressed");
+  }
+
+  private setState(idOrPrefix: string, state: "acknowledged" | "suppressed"): boolean {
+    const clash = this.findClash(idOrPrefix);
+    if (!clash) return false;
+    this.store.setClashState(clash.id, state);
+    this.generation++;
+    this.store.appendEvent({
+      type: state === "acknowledged" ? "clash.ack" : "clash.suppress",
+      data: { id: clash.id, rule: clash.rule },
+    });
+    return true;
+  }
+
+  explain(idOrPrefix: string): (Clash & { laneLabels: string[] }) | null {
+    const clash = this.findClash(idOrPrefix);
+    if (!clash) return null;
+    return { ...clash, laneLabels: clash.lanes.map((id) => this.lanes.get(id)?.label ?? id) };
+  }
+
+  /**
+   * Clashes the lane would have after `edit`, computed in memory. "Introduced" are the ones that don't exist
+   * now; only those can block (block mode) or be announced to the agent.
+   */
+  async checkEdit(p: {
+    cwd: string;
+    sessionId?: string;
+    edit: PendingEdit;
+    quiet?: boolean;
+  }): Promise<CheckEditResult> {
+    const lane = this.requireLane(p.cwd);
+    const ctx = this.context();
+    // One consistent snapshot of every lane's change set: "before" and "after" differ only by this edit, so
+    // a refresh landing mid-check can't make old clashes look introduced. A lane not analyzed yet (or whose
+    // analysis failed) starts from an empty change set; a background refresh fills it in.
+    const current =
+      this.changeSets.get(lane.id) ??
+      (() => {
+        void this.refresh([lane.id]).catch((err: unknown) =>
+          this.log(`refresh ${lane.label}: ${String(err)}`),
+        );
+        return emptyChangeSet(lane.id, this.baseCommit);
+      })();
+    const projected = await projectEdit(current, lane.worktreePath, ctx, {
+      ...p.edit,
+      file: isAbsolute(p.edit.file) ? canonicalPath(p.edit.file) : p.edit.file,
+    });
+    // Hashed mode: the edit's names first, so other machines' side of a clash it would open is readable.
+    this.learnEdit(projected, current);
+    const others = this.allChangeSets().filter((cs) => cs.laneId !== lane.id);
+    const involves = (c: Clash) => c.lanes.includes(lane.id) && c.state === "open";
+    const inputs = { claims: this.allClaims(), previous: this.store.listClashes() };
+    const cached = this.beforeCache.get(lane.id);
+    const before =
+      cached && cached.generation === this.generation && cached.current === current
+        ? cached.clashes
+        : this.detect([current, ...others], inputs).filter(involves);
+    this.beforeCache.set(lane.id, { generation: this.generation, current, clashes: before });
+    const after = this.detect([projected, ...others], inputs).filter(involves);
+    const existing = new Set(before.map((c) => c.id));
+    const introduced = after.filter((c) => !existing.has(c.id));
+    const clashDecision = decide(lane.id, after, this.config.mode, {
+      introduced: new Set(introduced.map((c) => c.id)),
+    });
+    const policy = this.evaluatePolicy(lane, p.edit.file, p.sessionId);
+    // A policy `deny` is a hard rule: it blocks regardless of warn/block mode (unlike a clash, which only
+    // blocks in block mode). Both reasons are folded into the decision so every consumer (hook, MCP, future
+    // CLI, audit) sees the complete why.
+    const policyDenies = policy.filter((d) => d.effect === "deny");
+    const policyReason = policyDenies.map((d) => d.message).join("\n");
+    const decision: Decision =
+      clashDecision.kind === "deny"
+        ? {
+            ...clashDecision,
+            reason: policyReason ? `${policyReason}\n\n${clashDecision.reason}` : clashDecision.reason,
+          }
+        : policyDenies.length
+          ? { kind: "deny", clashes: [], reason: policyReason }
+          : clashDecision;
+    this.store.appendEvent({
+      type: "edit.checked",
+      laneId: lane.id,
+      sessionId: p.sessionId ?? null,
+      data: {
+        decision: decision.kind,
+        introduced: introduced.map((c) => ({ id: c.id, rule: c.rule, severity: c.severity })),
+        ...(policy.length ? { policy: policy.map((d) => ({ rule: d.ruleId, effect: d.effect })) } : {}),
+      },
+    });
+    if (!p.quiet) this.unheard(p.sessionId, introduced);
+    return { laneId: lane.id, labels: this.labels(), decision, clashes: after, introduced, policy };
+  }
+
+  /** Repository-policy decisions for an edit to `file` in `lane` (PLAN.md §23). */
+  evaluatePolicy(
+    lane: LaneRecord,
+    file: string,
+    sessionId?: string,
+    agentKind?: AgentKind,
+  ): PolicyDecision[] {
+    if (this.policy.rules.length === 0) return [];
+    // Repo paths use "/" on every platform (as git does); Windows' relative() returns backslashes.
+    const rel = (isAbsolute(file) ? relative(lane.worktreePath, canonicalPath(file)) : file)
+      .split(sep)
+      .join("/");
+    const session = sessionId ? this.store.getSession(sessionId) : null;
+    const claims = this.store.listClaims(this.iso());
+    const lanes = [...this.lanes.values()].map((l) => ({
+      laneId: l.id,
+      files: (this.changeSets.get(l.id)?.files ?? []).map((f) => f.path),
+    }));
+    return evaluatePolicyEdit(this.policy, {
+      file: rel,
+      agentKind: agentKind ?? session?.kind ?? "other",
+      laneId: lane.id,
+      heldClaims: claims.filter((c) => c.laneId === lane.id).map((c) => ({ mode: c.mode, target: c.target })),
+      lanes,
+    });
+  }
+
+  /** `lk audit verify`: recompute the tamper-evident event chain (PLAN.md §24). */
+  auditVerify(): ReturnType<Store["verifyEvents"]> {
+    return this.store.verifyEvents();
+  }
+
+  /** The audit events in order, for `lk audit export`. */
+  auditEvents(afterSeq?: number): AuditEvent[] {
+    return this.store.listEvents(afterSeq !== undefined ? { afterSeq } : {});
+  }
+
+  /**
+   * Reads new transcript bytes for a session and records per-model token usage and estimated cost (PLAN.md §25).
+   * Incremental (byte offset, per transcript path — Claude Code `--resume` keeps writing to the same file) and
+   * fail-open: a Stop/SessionEnd that fires again, or a missing/odd transcript, never double-counts or throws.
+   * A shorter file (rotation/clear) resets the cursor.
+   */
+  ingestUsage(p: { sessionId: string; transcriptPath: string }): void {
+    try {
+      let buf: Buffer;
+      try {
+        buf = readFileSync(p.transcriptPath);
+      } catch {
+        return; // no transcript (another agent, or already gone)
+      }
+      const stored = this.store.transcriptOffset(p.transcriptPath);
+      // Treat a file shorter than the cursor as a new transcript (rotation/clear): start from the top.
+      const offset = buf.length < stored ? 0 : stored;
+      if (buf.length <= offset) return;
+      const { usage, consumed } = parseUsageChunk(buf.subarray(offset).toString("utf8"));
+      const at = this.iso();
+      for (const u of usage)
+        this.store.addUsage({ sessionId: p.sessionId, ...u, costUsd: costOf(this.pricing(), u) ?? 0, at });
+      this.store.setTranscriptOffset(p.transcriptPath, offset + consumed);
+      if (usage.length) this.onUsage?.();
+    } catch (err) {
+      this.log(`usage: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  /** The built-in rates with this repository's `cost.pricing` laid over them. */
+  pricing(): Pricing {
+    return withOverrides(DEFAULT_PRICING, this.config.cost.pricing);
+  }
+
+  /** Records usage an agent reported itself (MCP `lanekeeper_report_usage`), only when config opts in. */
+  reportUsage(p: { sessionId: string; usage: TokenUsage }): {
+    recorded: boolean;
+    costUsd: number | null;
+    reason?: string;
+  } {
+    if (!this.config.cost.acceptReportedUsage)
+      return {
+        recorded: false,
+        costUsd: null,
+        reason:
+          "Reported usage is off for this repository (cost.acceptReportedUsage in .lanekeeper/config.yml).",
+      };
+    const costUsd = costOf(this.pricing(), p.usage);
+    this.store.addUsage({ sessionId: p.sessionId, ...p.usage, costUsd: costUsd ?? 0, at: this.iso() });
+    this.onUsage?.();
+    return { recorded: true, costUsd };
+  }
+
+  /** Imports usage from a transcript or usage JSONL file (`lk usage import`), recorded under `sessionId`. */
+  importUsage(p: { path: string; sessionId: string }): { models: number; costUsd: number; skipped: number } {
+    const { usage, skipped } = parseUsageImport(readFileSync(p.path, "utf8"));
+    const at = this.iso();
+    let costUsd = 0;
+    for (const u of usage) {
+      const cost = costOf(this.pricing(), u) ?? 0;
+      costUsd += cost;
+      this.store.addUsage({ sessionId: p.sessionId, ...u, costUsd: cost, at });
+    }
+    if (usage.length) this.onUsage?.();
+    return { models: usage.length, costUsd, skipped };
+  }
+
+  /** Daily totals per model and agent kind since `sinceDay` (YYYY-MM-DD), for the team's cost rollup. */
+  usageDays(sinceDay: string): {
+    day: string;
+    model: string;
+    agent: string;
+    inputTokens: number;
+    outputTokens: number;
+    cacheRead: number;
+    cacheWrite: number;
+    costUsd: number;
+  }[] {
+    const kinds = new Map(this.store.listSessions().map((sn) => [sn.id, sn.kind]));
+    const days = new Map<string, ReturnType<Engine["usageDays"]>[number]>();
+    for (const u of this.store.listUsage()) {
+      const day = u.at.slice(0, 10);
+      if (day < sinceDay) continue;
+      const agent = kinds.get(u.sessionId) ?? "other";
+      const key = `${day}\u0000${u.model}\u0000${agent}`;
+      const d = days.get(key) ?? {
+        day,
+        model: u.model,
+        agent,
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        costUsd: 0,
+      };
+      d.inputTokens += u.inputTokens;
+      d.outputTokens += u.outputTokens;
+      d.cacheRead += u.cacheRead;
+      d.cacheWrite += u.cacheWrite;
+      d.costUsd += u.costUsd;
+      days.set(key, d);
+    }
+    return [...days.values()].sort((a, b) => a.day.localeCompare(b.day) || a.model.localeCompare(b.model));
+  }
+
+  /** Cost rollup for `lk usage`, grouped by model (default), day, session, lane or agent kind. */
+  usageReport(by: "model" | "day" | "session" | "lane" | "agent" = "model"): {
+    by: string;
+    rows: {
+      key: string;
+      inputTokens: number;
+      outputTokens: number;
+      cacheRead: number;
+      cacheWrite: number;
+      costUsd: number;
+    }[];
+    total: {
+      inputTokens: number;
+      outputTokens: number;
+      cacheRead: number;
+      cacheWrite: number;
+      costUsd: number;
+    };
+  } {
+    const sessions = new Map(this.store.listSessions().map((sn) => [sn.id, sn]));
+    const keyOf = (u: UsageRecord): string => {
+      if (by === "model") return u.model;
+      if (by === "day") return u.at.slice(0, 10);
+      if (by === "session") return u.sessionId;
+      const session = sessions.get(u.sessionId);
+      if (by === "agent") return session?.kind ?? "unknown";
+      return session ? (this.lanes.get(session.laneId)?.label ?? session.laneId) : "unknown";
+    };
+    const empty = () => ({ inputTokens: 0, outputTokens: 0, cacheRead: 0, cacheWrite: 0, costUsd: 0 });
+    const groups = new Map<string, ReturnType<typeof empty>>();
+    const total = empty();
+    for (const u of this.store.listUsage()) {
+      const g = groups.get(keyOf(u)) ?? empty();
+      for (const f of ["inputTokens", "outputTokens", "cacheRead", "cacheWrite", "costUsd"] as const) {
+        g[f] += u[f];
+        total[f] += u[f];
+      }
+      groups.set(keyOf(u), g);
+    }
+    return {
+      by,
+      rows: [...groups.entries()].map(([key, v]) => ({ key, ...v })).sort((a, b) => b.costUsd - a.costUsd),
+      total,
+    };
+  }
+
+  /** `lk policy test`: the loaded policy's status, and (with a file) what an edit to it would trigger. */
+  policyTest(p: { cwd: string; file?: string; agentKind?: AgentKind }): {
+    error: string | null;
+    orgError: string | null;
+    rules: { id: string; from: "org" | "repo" }[];
+    ci: CiPolicy;
+    decisions: PolicyDecision[] | null;
+  } {
+    const decisions = p.file
+      ? this.evaluatePolicy(this.requireLane(p.cwd), p.file, undefined, p.agentKind)
+      : null;
+    return {
+      error: this.policyError,
+      orgError: this.orgPolicyError,
+      rules: this.policy.rules.map((r) => ({
+        id: r.id,
+        from: this.orgPolicy?.rules.some((o) => o.id === r.id) ? ("org" as const) : ("repo" as const),
+      })),
+      ci: evaluatePolicyCi(this.policy),
+      decisions,
+    };
+  }
+
+  /** An edit happened in a lane: recompute it now and renew the session's claims. */
+  async recordEdit(p: {
+    cwd: string;
+    sessionId?: string;
+  }): Promise<{ clashes: Clash[]; labels: LaneLabels }> {
+    const lane = this.requireLane(p.cwd);
+    this.touch(lane);
+    if (p.sessionId) this.renewClaims(lane.id, p.sessionId);
+    await this.refresh([lane.id]);
+    // Per session: everything open on this lane it hasn't heard about (the watcher may have refreshed first).
+    const clashes = p.sessionId
+      ? this.unheard(p.sessionId, this.selectClashes(lane, {}))
+      : this.lastOpened.filter((c) => c.lanes.includes(lane.id) && c.state === "open");
+    return { clashes, labels: this.labels() };
+  }
+
+  labels(): LaneLabels {
+    return Object.fromEntries(this.laneInfos().map((l) => [l.id, l.label]));
+  }
+
+  private renewClaims(laneId: string, sessionId: string): void {
+    const ttl = parseDuration(this.config.claims.defaultTtl);
+    const renewed: string[] = [];
+    for (const c of this.store.listClaims(this.iso())) {
+      if (c.laneId === laneId && c.sessionId === sessionId) {
+        this.store.putClaim({ ...c, expiresAt: new Date(this.now().getTime() + ttl).toISOString() });
+        renewed.push(c.id);
+      }
+    }
+    // The room expires claims on its own clock: renew them there too, or another machine could take them.
+    if (renewed.length) this.arbiter?.renewed(renewed, Math.round(ttl / 60_000));
+  }
+
+  sessionStart(p: { cwd: string; sessionId: string; kind: AgentKind; intent?: string }): SessionRecord {
+    const lane = this.requireLane(p.cwd);
+    this.touch(lane);
+    const now = this.iso();
+    const session: SessionRecord = {
+      id: p.sessionId,
+      laneId: lane.id,
+      kind: p.kind,
+      startedAt: now,
+      lastSeenAt: now,
+    };
+    if (p.intent) session.intent = p.intent;
+    this.store.upsertSession(session);
+    this.store.appendEvent({
+      type: "session.start",
+      laneId: lane.id,
+      sessionId: p.sessionId,
+      data: { kind: p.kind },
+    });
+    queueMicrotask(() => this.onLocalChange?.());
+    return session;
+  }
+
+  /**
+   * Records the session's latest intent and returns the high clashes on its lane that appeared since its
+   * previous prompt, so the agent hears about each one once.
+   */
+  /** Records what the session is doing; unless `quiet`, also hands over high clashes it hasn't heard of. */
+  sessionIntent(p: { cwd: string; sessionId: string; intent: string; kind?: AgentKind; quiet?: boolean }): {
+    clashes: Clash[];
+    labels: LaneLabels;
+  } {
+    const lane = this.requireLane(p.cwd);
+    this.store.setSessionIntent(p.sessionId, lane.id, p.intent, this.iso(), p.kind);
+    return {
+      clashes: p.quiet ? [] : this.unheard(p.sessionId, this.selectClashes(lane, { severity: "high" })),
+      labels: this.labels(),
+    };
+  }
+
+  /** Ends a session: the agent disappears from the lane and its soft claims are released. */
+  sessionEnd(p: { cwd: string; sessionId: string; transcriptPath?: string }): void {
+    this.notified.delete(p.sessionId);
+    if (p.transcriptPath) this.ingestUsage({ sessionId: p.sessionId, transcriptPath: p.transcriptPath });
+    const lane = this.requireLane(p.cwd);
+    this.store.removeSession(p.sessionId);
+    const released: string[] = [];
+    for (const c of this.store.listClaims(this.iso())) {
+      if (c.sessionId === p.sessionId && c.mode === "soft") {
+        this.store.releaseClaims({ id: c.id });
+        released.push(c.id);
+      }
+    }
+    if (released.length) this.arbiter?.released(released);
+    this.store.appendEvent({ type: "session.end", laneId: lane.id, sessionId: p.sessionId, data: {} });
+    this.onLocalChange?.();
+  }
+
+  listClaims(): Claim[] {
+    return this.store.listClaims(this.iso());
+  }
+
+  /**
+   * Creates a claim. Exclusive claims are refused when another lane (on this machine or, with team sync, any
+   * other) holds an overlapping exclusive claim. With team sync connected the room arbitrates; offline, the claim
+   * is kept locally and the room decides when the request is replayed.
+   */
+  async claim(p: {
+    cwd: string;
+    sessionId?: string;
+    target: ClaimTarget;
+    intent: string;
+    mode?: "soft" | "exclusive";
+    ttlMinutes?: number;
+  }): Promise<ClaimResult> {
+    const lane = this.requireLane(p.cwd);
+    const mode = p.mode ?? "soft";
+    const refuse = (claim: Claim, laneLabel: string): ClaimResult => {
+      this.store.appendEvent({
+        type: "claim.conflict",
+        laneId: lane.id,
+        sessionId: p.sessionId ?? null,
+        data: { with: claim.id },
+      });
+      return { ok: false, conflict: { claim, laneLabel } };
+    };
+    // Hashed mode: learn the target's names, so other machines' claims on them come back readable.
+    if (this.hasher) {
+      if (p.target.type === "symbol") this.hasher.symbolId(p.target.symbolId);
+      else this.hasher.glob(p.target.glob);
+    }
+    const conflict = this.allClaims().find(
+      (c) => c.laneId !== lane.id && c.mode === "exclusive" && claimTargetsOverlap(c.target, p.target),
+    );
+    if (conflict && mode === "exclusive")
+      return refuse(conflict, this.labels()[conflict.laneId] ?? conflict.laneId);
+    const ttlMinutes = p.ttlMinutes ?? Math.round(parseDuration(this.config.claims.defaultTtl) / 60_000);
+    const granted = this.arbiter
+      ? await this.arbiter.request({
+          laneId: lane.id,
+          ...(p.sessionId ? { sessionId: p.sessionId } : {}),
+          target: p.target,
+          intent: p.intent,
+          mode,
+          ttlMinutes,
+        })
+      : null;
+    if (granted && !granted.ok)
+      return "conflict" in granted ? refuse(granted.conflict.claim, granted.conflict.laneLabel) : granted;
+    const claim: Claim = granted?.ok
+      ? { ...granted.claim, laneId: lane.id }
+      : {
+          id: randomUUID().slice(0, 8),
+          laneId: lane.id,
+          target: p.target,
+          intent: p.intent,
+          mode,
+          createdAt: this.iso(),
+          expiresAt: new Date(this.now().getTime() + ttlMinutes * 60_000).toISOString(),
+        };
+    if (p.sessionId) claim.sessionId = p.sessionId;
+    this.store.putClaim(claim);
+    this.generation++;
+    this.store.appendEvent({
+      type: "claim.create",
+      laneId: lane.id,
+      sessionId: p.sessionId ?? null,
+      data: { id: claim.id, target: claim.target, mode },
+    });
+    return { ok: true, claim };
+  }
+
+  /** Drops a local claim the team room refused after an offline replay. */
+  revokeClaim(id: string, reason: string): void {
+    if (this.store.releaseClaims({ id }) === 0) return;
+    this.generation++;
+    this.store.appendEvent({ type: "claim.revoked", laneId: null, sessionId: null, data: { id, reason } });
+  }
+
+  release(p: { cwd: string; claimId?: string; all?: boolean }): number {
+    const lane = this.requireLane(p.cwd);
+    const ids = this.store
+      .listClaims(this.iso())
+      .filter((c) => (p.claimId ? c.id === p.claimId : p.all && c.laneId === lane.id))
+      .map((c) => c.id);
+    const n = p.claimId
+      ? this.store.releaseClaims({ id: p.claimId })
+      : p.all
+        ? this.store.releaseClaims({ laneId: lane.id })
+        : 0;
+    if (n > 0) this.generation++;
+    if (ids.length) this.arbiter?.released(ids);
+    if (n > 0)
+      this.store.appendEvent({
+        type: "claim.release",
+        laneId: lane.id,
+        data: { claimId: p.claimId ?? "*", count: n },
+      });
+    return n;
+  }
+
+  mergePlan(): MergePlan & { labels: Record<string, string> } {
+    const items = [...this.lanes.values()]
+      .filter((l) => (this.changeSets.get(l.id)?.files.length ?? 0) > 0)
+      .map((l) => {
+        const cs = this.changeSets.get(l.id)!;
+        return { id: l.id, size: planItemSize(cs), createdAt: l.lastActivityAt };
+      });
+    const plan = planMerge(items, this.store.listClashes());
+    return { ...plan, labels: Object.fromEntries([...this.lanes.values()].map((l) => [l.id, l.label])) };
+  }
+
+  /** Full rebuild: base index, worktrees and every lane. */
+  reindex(): Promise<void> {
+    return this.serial(async () => {
+      await this.syncBase(true);
+      await this.syncWorktrees();
+      await this.refreshNow();
+    });
+  }
+
+  /**
+   * Other lanes' work on one file (and optionally one symbol name in it): the changes they made there and the
+   * open clashes that involve it. Answers "is anyone else working on this?" before an agent starts.
+   */
+  touching(p: { cwd: string; file: string; symbol?: string }): {
+    lanes: {
+      laneId: string;
+      label: string;
+      fileStatus: string | null;
+      symbols: { symbolId: string; changeType: string }[];
+    }[];
+    clashes: Clash[];
+    labels: LaneLabels;
+  } {
+    const lane = this.requireLane(p.cwd);
+    const abs = isAbsolute(p.file) ? canonicalPath(p.file) : join(lane.worktreePath, p.file);
+    const rel = relative(lane.worktreePath, abs).split(sep).join("/");
+    const named = (id: string) => !p.symbol || symbolNamed(id, p.symbol);
+    const lanes = [];
+    for (const cs of this.changeSets.values()) {
+      const other = cs.laneId === lane.id ? undefined : this.lanes.get(cs.laneId);
+      if (!other) continue;
+      const file = cs.files.find((f) => f.path === rel || f.oldPath === rel);
+      const symbols = cs.symbolChanges
+        .filter((c) => parseSymbolId(c.symbolId)?.file === rel && named(c.symbolId))
+        .map((c) => ({ symbolId: c.symbolId, changeType: c.changeType }));
+      if (file || symbols.length)
+        lanes.push({ laneId: cs.laneId, label: other.label, fileStatus: file?.status ?? null, symbols });
+    }
+    const clashes = this.selectClashes(lane, { file: rel }).filter((c) => !p.symbol || c.symbols.some(named));
+    return { lanes, clashes, labels: this.labels() };
+  }
+
+  /** Paths watched for changes: every lane's worktree. */
+  worktreePaths(): string[] {
+    return [...this.lanes.values()].map((l) => l.worktreePath);
+  }
+}

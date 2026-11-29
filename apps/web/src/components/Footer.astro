@@ -1,0 +1,51 @@
+---
+const year = 2026;
+---
+<footer class="site-footer">
+  <hr class="lane-divider" />
+  <div class="wrap cols">
+    <p class="note">Lanekeeper keeps every AI coding agent in its lane. Your code never leaves your machine.</p>
+    <nav aria-label="Footer">
+      <ul>
+        <li><a href="/docs/quick-start">Docs</a></li>
+        <li><a href="/pricing">Pricing</a></li>
+        <li><a href="/docs/changelog">Changelog</a></li>
+        <li><a href="/blog">Blog</a></li>
+        <li><a href="/security">Security</a></li>
+        <li><a href="/privacy">Privacy</a></li>
+        <li><a href="/terms">Terms</a></li>
+        <li><a href="https://github.com/UpwanSingh/lanekeeper">GitHub</a></li>
+        <li><a href="/llms.txt">llms.txt</a></li>
+      </ul>
+    </nav>
+    <p class="muted small">© {year} Lanekeeper. The CLI, daemon, hooks, MCP server and Action are open source (Apache-2.0); the team service is proprietary.</p>
+  </div>
+</footer>
+<style>
+  .site-footer {
+    margin-top: 0;
+  }
+  .cols {
+    display: grid;
+    gap: 24px;
+    padding-block: 48px 64px;
+  }
+  .note {
+    max-width: 44ch;
+    font-weight: 600;
+  }
+  ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 24px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  a {
+    font-size: 0.9375rem;
+  }
+  .small {
+    font-size: 0.875rem;
+  }
+</style>

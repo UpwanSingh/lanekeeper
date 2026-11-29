@@ -1,0 +1,80 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "lanekeeper-api-dev",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  // Workers Logs for requests and console output; query strings (SSO codes and state) never reach the logs.
+  "observability": { "enabled": true, "redact_query_string": true },
+  // Seat sync once a day (DAILY_CRON in src/index.ts); audit archive and retention every 15 minutes, a bounded batch
+  // of orgs per run (Workers Free allows 50 subrequests per invocation).
+  "triggers": { "crons": ["17 3 * * *", "*/15 * * * *"] },
+  "durable_objects": {
+    "bindings": [{ "name": "ROOM", "class_name": "RepoRoom" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RepoRoom"] }],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "lanekeeper-dev",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  // Daily audit log archives (JSONL per org and day); local development uses a simulated bucket.
+  "r2_buckets": [{ "binding": "AUDIT_ARCHIVE", "bucket_name": "lanekeeper-audit-dev" }],
+  "vars": {
+    "APP_URL": "http://localhost:4321",
+    "API_URL": "http://localhost:8787"
+  },
+  "env": {
+    "staging": {
+      "name": "lanekeeper-api-staging",
+      "observability": { "enabled": true, "redact_query_string": true },
+      "durable_objects": { "bindings": [{ "name": "ROOM", "class_name": "RepoRoom" }] },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "lanekeeper-staging",
+          "database_id": "REPLACE_AT_SETUP",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "r2_buckets": [{ "binding": "AUDIT_ARCHIVE", "bucket_name": "lanekeeper-audit-staging" }],
+      // API-wide flood guard, counted per Cloudflare location (ADR 0021; EDGE_LIMIT_PER_MINUTE in ratelimit.ts).
+      "ratelimits": [
+        { "name": "EDGE_LIMITER", "namespace_id": "1001", "simple": { "limit": 600, "period": 60 } }
+      ],
+      // Paddle's API is never defaulted (billing reports "not configured" without it): staging uses the sandbox.
+      // PADDLE_PRICE_TEAM_MONTH/YEAR (and PADDLE_PRICE_ENTERPRISE) are added here once the sandbox prices exist.
+      "vars": {
+        "APP_URL": "https://app.staging.lanekeeper.dev",
+        "API_URL": "https://api.staging.lanekeeper.dev",
+        "PADDLE_API_URL": "https://sandbox-api.paddle.com"
+      }
+    },
+    "production": {
+      "name": "lanekeeper-api",
+      "observability": { "enabled": true, "redact_query_string": true },
+      "durable_objects": { "bindings": [{ "name": "ROOM", "class_name": "RepoRoom" }] },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "lanekeeper-production",
+          "database_id": "REPLACE_AT_SETUP",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "r2_buckets": [{ "binding": "AUDIT_ARCHIVE", "bucket_name": "lanekeeper-audit-production" }],
+      "ratelimits": [
+        { "name": "EDGE_LIMITER", "namespace_id": "1002", "simple": { "limit": 600, "period": 60 } }
+      ],
+      // The live Paddle API. PADDLE_PRICE_TEAM_MONTH/YEAR (and PADDLE_PRICE_ENTERPRISE) are added here once the live
+      // prices exist; until then webhooks answer 500 and Paddle retries them.
+      "vars": {
+        "APP_URL": "https://app.lanekeeper.dev",
+        "API_URL": "https://api.lanekeeper.dev",
+        "PADDLE_API_URL": "https://api.paddle.com"
+      }
+    }
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "name": "@lanekeeper/e2e",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@lanekeeper/protocol": "workspace:*",
+    "@lanekeeper/daemon": "workspace:*"
+  }
+}

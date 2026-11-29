@@ -1,0 +1,37 @@
+id: r2-tsx-optional-prop-002
+lang: tsx
+description: Lane a adds an optional tone prop to Badge; lane b renders a new <Badge label=... />, which still fits. Warn only.
+base:
+  files:
+    src/components/Badge.tsx: |
+      export function Badge({ label }: { label: string }) {
+        return <span className="badge">{label}</span>;
+      }
+lanes:
+  a:
+    edits:
+      - file: src/components/Badge.tsx
+        replace:
+          from: |-
+            export function Badge({ label }: { label: string }) {
+              return <span className="badge">{label}</span>;
+          to: |-
+            export function Badge({ label, tone = "neutral" }: { label: string; tone?: "neutral" | "danger" }) {
+              return <span className={`badge badge-${tone}`}>{label}</span>;
+  b:
+    edits:
+      - file: src/pages/Shipments.tsx
+        write: |
+          import { Badge } from "../components/Badge";
+
+          export function ShipmentRow({ id }: { id: string }) {
+            return (
+              <tr>
+                <td>{id}</td>
+                <td><Badge label="Shipped" /></td>
+              </tr>
+            );
+          }
+expect:
+  clashes:
+    - { rule: R2, severity: warn, symbols: ["tsx:src/components/Badge.tsx#Badge"], lanes: [a, b] }
