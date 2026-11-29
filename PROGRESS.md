@@ -277,6 +277,10 @@ verified: the CI numbers after this change (no push).
 
 ## Follow-ups
 
+- Self-host license key (ADR 0026, PLAN §27): apps/server is now proprietary and needs a written agreement, but it
+  doesn't check an Ed25519-signed license key yet, so the restriction is legal only. Add the key check (signed by
+  the owner's key, verified offline at start-up, with an expiry and a seat count).
+
 - Fixed in M4: intermittent snapshot misses (git racy-clean protection lost on the copied index) — see ADR 0003. Regression test forces second-granularity stat checks.
 
 - Parser cleanup (simplify findings left for later, behaviour-neutral): share one `makeSymbol`, one cursor walk with enclosing/shadow stacks, and one `refFrom` helper across typescript.ts / python.ts / tags.ts.
