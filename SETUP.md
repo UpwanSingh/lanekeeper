@@ -247,11 +247,14 @@ workflow with "dry-run" checked does the same in CI and smoke-tests each binary 
 5. **Action repository.**
    - Create `UpwanSingh/lanekeeper-action` with a README (Marketplace listing text). `lk init --ci` and the docs
      already point at `UpwanSingh/lanekeeper-action@v1`.
-   - Add a fine-grained token with contents read/write on that repository as the secret `ACTION_REPO_TOKEN`.
+   - Access: a write deploy key for that repository only, its private half stored as the secret
+     `ACTION_REPO_DEPLOY_KEY` (set up 2026-11-29). To rotate: `ssh-keygen -t ed25519`, `gh repo deploy-key add
+     key.pub -R UpwanSingh/lanekeeper-action --allow-write`, `gh secret set ACTION_REPO_DEPLOY_KEY < key`.
    - Each release commits `action.yml` + `dist/`, tags `v<version>` and moves `v1`.
    - Publish the listing to the Marketplace once from a release page in that repository.
-6. **Homebrew tap.** Create `UpwanSingh/homebrew-tap`. Add a token with contents read/write on it as
-   `HOMEBREW_TAP_TOKEN`; each release writes `Formula/lanekeeper.rb`. Users run
+6. **Homebrew tap.** `UpwanSingh/homebrew-tap`, written through a write deploy key for that repository only
+   (secret `HOMEBREW_TAP_DEPLOY_KEY`, set up 2026-11-29; rotate as above); each release writes
+   `Formula/lanekeeper.rb`. Users run
    `brew install upwansingh/tap/lanekeeper`.
 7. **Install script.** `apps/web/public/install` is served by the website at `https://lanekeeper.dev/install`;
    nothing to do beyond deploying the site. It downloads over HTTPS only, and verifies `SHA256SUMS`' Sigstore
