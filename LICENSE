@@ -1,11 +1,3 @@
-Lanekeeper is open core. Everything in this repository is licensed under the Apache License, Version 2.0
-(below), except these directories, which carry their own LICENSE file and are proprietary:
-packages/room, packages/ui, apps/cloud, apps/server, apps/dashboard and apps/web.
-
-Copyright 2026 Upwan Singh
-
----
-
                                  Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/

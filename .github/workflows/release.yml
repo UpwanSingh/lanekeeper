@@ -254,21 +254,32 @@ jobs:
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ needs.plan.outputs.version }}
-      ACTION_REPO_TOKEN: ${{ secrets.ACTION_REPO_TOKEN }}
-      HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+      # Write deploy keys, each valid for one repository only (SETUP.md, "Releases"); no personal token is involved.
+      ACTION_REPO_DEPLOY_KEY: ${{ secrets.ACTION_REPO_DEPLOY_KEY }}
+      HOMEBREW_TAP_DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release
           path: dist-release
+      # GitHub's SSH host keys from its API over HTTPS, so the push can't go to an impostor (no trust on first use).
+      - name: SSH known hosts
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          curl -fsSL https://api.github.com/meta | jq -r '.ssh_keys[] | "github.com " + .' > ~/.ssh/known_hosts
+          test -s ~/.ssh/known_hosts
       # Both repositories sit under this repository's owner (UpwanSingh/lanekeeper-action, UpwanSingh/homebrew-tap):
       # `lk init --ci` and the docs send users there, so they must never be in a namespace someone else can claim.
       - name: Action repository (<owner>/lanekeeper-action, moving v1 tag)
-        if: env.ACTION_REPO_TOKEN != ''
+        if: env.ACTION_REPO_DEPLOY_KEY != ''
         run: |
-          git clone -q "https://x-access-token:$ACTION_REPO_TOKEN@github.com/$GITHUB_REPOSITORY_OWNER/lanekeeper-action.git" action
-          tar -xzf "dist-release/action/lanekeeper-action-$VERSION.tgz" -C action
+          key="$RUNNER_TEMP/action_key"; printf '%s\n' "$ACTION_REPO_DEPLOY_KEY" > "$key"; chmod 600 "$key"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes"
+          git clone -q "git@github.com:$GITHUB_REPOSITORY_OWNER/lanekeeper-action.git" action
           cd action
+          # The first release finds an empty repository: start its main branch.
+          git rev-parse -q --verify HEAD >/dev/null || git checkout -q -b main
+          tar -xzf "../dist-release/action/lanekeeper-action-$VERSION.tgz" -C .
           git config user.name "$GITHUB_REPOSITORY_OWNER"
           git config user.email "$GITHUB_REPOSITORY_OWNER@users.noreply.github.com"
           git add -A
@@ -276,14 +287,19 @@ jobs:
           git tag -f "v$VERSION"
           git tag -f v1
           git push -q origin HEAD "refs/tags/v$VERSION" && git push -q -f origin refs/tags/v1
+          rm -f "$key"
       - name: Homebrew tap (<owner>/homebrew-tap)
-        if: env.HOMEBREW_TAP_TOKEN != ''
+        if: env.HOMEBREW_TAP_DEPLOY_KEY != ''
         run: |
-          git clone -q "https://x-access-token:$HOMEBREW_TAP_TOKEN@github.com/$GITHUB_REPOSITORY_OWNER/homebrew-tap.git" tap
-          mkdir -p tap/Formula
-          cp dist-release/lanekeeper.rb tap/Formula/lanekeeper.rb
+          key="$RUNNER_TEMP/tap_key"; printf '%s\n' "$HOMEBREW_TAP_DEPLOY_KEY" > "$key"; chmod 600 "$key"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes"
+          git clone -q "git@github.com:$GITHUB_REPOSITORY_OWNER/homebrew-tap.git" tap
           cd tap
+          git rev-parse -q --verify HEAD >/dev/null || git checkout -q -b main
+          mkdir -p Formula
+          cp ../dist-release/lanekeeper.rb Formula/lanekeeper.rb
           git config user.name "$GITHUB_REPOSITORY_OWNER"
           git config user.email "$GITHUB_REPOSITORY_OWNER@users.noreply.github.com"
           git add -A
           git commit -qm "lanekeeper $VERSION" && git push -q origin HEAD
+          rm -f "$key"

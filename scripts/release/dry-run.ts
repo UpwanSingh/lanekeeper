@@ -78,12 +78,12 @@ if (dry) {
 }
 
 step("GitHub Action bundle");
-// The Action is open (Apache-2.0): its bundle carries the license text from the root LICENSE.
+// The Action is open (Apache-2.0): its bundle carries the LICENSE and a NOTICE.
 const licenseDir = mkdtempSync(join(tmpdir(), "lk-action-license-"));
-const rootLicense = readFileSync(join(root, "LICENSE"), "utf8");
+writeFileSync(join(licenseDir, "LICENSE"), readFileSync(join(root, "LICENSE"), "utf8"));
 writeFileSync(
-  join(licenseDir, "LICENSE"),
-  rootLicense.slice(rootLicense.indexOf("\n---\n") + 5).replace(/^\n+/, ""),
+  join(licenseDir, "NOTICE"),
+  "Lanekeeper\nCopyright 2026 Upwan Singh\n\nLicensed under the Apache License, Version 2.0 (see LICENSE).\n",
 );
 run("tar", [
   "-czf",
@@ -95,6 +95,7 @@ run("tar", [
   "-C",
   licenseDir,
   "LICENSE",
+  "NOTICE",
 ]);
 rmSync(licenseDir, { recursive: true, force: true });
 

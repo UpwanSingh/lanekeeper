@@ -17,10 +17,10 @@ not everything is open source.
 - **Proprietary, all rights reserved, source available:** packages/room (the team-sync room, the paid feature),
   packages/ui, apps/cloud, apps/server (self-hosting is an Enterprise feature, PLAN §27), apps/dashboard and
   apps/web. Only these apps depend on room and ui.
-- **Mechanics** (the GitLab `ee/` model): the root LICENSE is the Apache-2.0 text under a short note naming the
+- **Mechanics** (the GitLab `ee/` model): the root LICENSE is the unmodified Apache-2.0 text (so GitHub and other
+  tooling detect it), and the root NOTICE (the Apache §4(d) convention) carries the copyright and names the
   proprietary directories; each of those carries its own commercial LICENSE and `"license": "UNLICENSED"` in its
-  package.json. The CLI build writes the plain Apache text into the npm package (`packages/cli/LICENSE`,
-  generated), and the release puts it in the Action bundle.
+  package.json. The npm package and the Action bundle ship LICENSE plus a NOTICE for the open code.
 
 ## Consequences
 

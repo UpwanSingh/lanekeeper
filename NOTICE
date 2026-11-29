@@ -1,0 +1,6 @@
+Lanekeeper
+Copyright 2026 Upwan Singh
+
+Lanekeeper is open core. Everything in this repository is licensed under the Apache License, Version 2.0 (see
+LICENSE), except packages/room, packages/ui, apps/cloud, apps/server, apps/dashboard and apps/web, which carry
+their own LICENSE and are proprietary.
