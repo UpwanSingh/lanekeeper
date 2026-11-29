@@ -2,6 +2,19 @@
   "name": "lanekeeper",
   "version": "0.2.0",
   "description": "Keeps every AI coding agent in its lane: detects clashes between parallel agents before they merge",
+  "keywords": [
+    "ai-agents",
+    "claude-code",
+    "cursor",
+    "codex",
+    "mcp",
+    "git-worktree",
+    "merge-conflicts",
+    "parallel-agents",
+    "developer-tools",
+    "code-review",
+    "cli"
+  ],
   "license": "Apache-2.0",
   "repository": {
     "type": "git",

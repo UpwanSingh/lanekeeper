@@ -27,4 +27,7 @@ for (const spec of Object.values(LANGS)) {
     join(dist, "grammars", spec.grammar.file),
   );
 }
+// npm shows the package's README: the repository's own, copied at build so the two never drift (packages/cli/README.md
+// is generated and ignored by git).
+if (!process.argv[2]) copyFileSync(join(pkg, "..", "..", "README.md"), join(pkg, "README.md"));
 console.log(`assets copied to ${dist}`);
