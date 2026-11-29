@@ -16,7 +16,7 @@ This gets you three times the output — until two of them merge and something b
 - Git worktrees give each agent its own directory and branch, preventing disk-level file conflicts but not semantic ones.
 - Git's merge is line-based: a renamed function in one branch and a call to it in another merge silently and break at runtime.
 - Three strategies work: assign non-overlapping areas, run combined checks in CI, or detect conflicts while agents work.
-- Lanekeeper detects conflicts in real time (under 100 ms) using deterministic rules, without sending code anywhere.
+- Lanekeeper detects conflicts while agents work, using deterministic rules, without sending code anywhere.
 - Properties to look for: deterministic, fast, local, fail-open, and agent-neutral.
 
 ## The worktree pattern
@@ -92,8 +92,8 @@ agent hears about it immediately through a hook or an MCP tool call, and can ada
 
 This is what [Lanekeeper](/docs/quick-start) does. It runs ten deterministic rules across every lane, covering
 renamed-but-used symbols, signature changes, lockfile conflicts, overlapping migrations, environment variable
-collisions, and more. The analysis runs locally, finishes in under 100 milliseconds, and never sends source code
-anywhere.
+collisions, and more. The analysis runs locally and never sends source code anywhere. Each hook call has a 100 ms
+budget; on a developer's Mac it measured about 60 ms at the 95th percentile.
 
 ## What to look for in a solution
 
