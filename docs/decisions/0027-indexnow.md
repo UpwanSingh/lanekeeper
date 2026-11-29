@@ -29,6 +29,9 @@ take part; Search Console and the sitemap stay the way to reach it.
   has. (The live HTML matches the build exactly when nothing changed: the site is static and `no-transform`.) After a
   successful deploy, `indexnow.ts submit` sends that list in one request for SITE_URL's host only.
 - Fail open: 10 s timeouts; any error is logged and the deploy goes on; the shell lines can't stop the deploy.
+- Each live-page fetch gets one retry on a network error, and Node's per-address connect attempt is raised from
+  250 ms to 2 s: on a network without IPv6, a cold IPv4 connect to the dual-stack host sometimes took longer than
+  250 ms and every attempt was dropped (the first deploy's snapshot failed that way while the host was up).
 - Markdown mirrors and `llms*.txt` aren't in the sitemap and aren't submitted (the mirrors are `noindex`).
 
 ## Consequences

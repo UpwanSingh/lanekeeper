@@ -99,6 +99,7 @@ Lanekeeper is open core. Everything you run on your own machine and in your CI i
 benchmark. The team service is proprietary and source-available: `packages/room`, `packages/ui`, `apps/cloud`,
 `apps/server`, `apps/dashboard` and `apps/web` each carry their own [LICENSE](apps/cloud/LICENSE). Running them,
 including self-hosting, needs a separate agreement ([sales@lanekeeper.dev](mailto:sales@lanekeeper.dev)).
+[NOTICE](NOTICE) lists which directories are open source and which are proprietary.
 
 ## Security
 
