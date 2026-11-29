@@ -7,6 +7,7 @@ import { readLink, writeLink } from "@lanekeeper/daemon";
 import { afterEach, describe, expect, it } from "vitest";
 import { mockServer } from "../../../apps/cloud/test/mock-server.ts";
 import { type FixtureRepo, makeRepo } from "../../../e2e/fixtures/make-repo.ts";
+import pkg from "../package.json" with { type: "json" };
 import { sendTelemetry, telemetryEvent, telemetryUrl } from "../src/telemetry.ts";
 
 const BIN = fileURLToPath(new URL("../src/bin.ts", import.meta.url));
@@ -129,7 +130,7 @@ describe("lk on a three-worktree repository", () => {
     expect(doctor.out).toMatch(/git ≥ 2\.38/);
     expect(doctor.out).toMatch(/daemon/);
     expect(lk(berlin.dir, "--help").out).toMatch(/lk status/);
-    expect(lk(berlin.dir, "--version").out).toMatch(/^\d+\.\d+\.\d+/);
+    expect(lk(berlin.dir, "--version").out.trim()).toBe(pkg.version);
     const whoami = lk(berlin.dir, "whoami", "--server", "http://127.0.0.1:9");
     expect(whoami.code).toBe(2);
     expect(whoami.err).toMatch(/Not signed in to http:\/\/127\.0\.0\.1:9/);
