@@ -1,6 +1,6 @@
 {
   "name": "@lanekeeper/store",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": true,
   "description": "Local SQLite state for Lanekeeper (lanes, sessions, claims, clashes, caches, audit chain)",
   "license": "Apache-2.0",

@@ -1,6 +1,6 @@
 {
   "name": "@lanekeeper/room",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": true,
   "description": "Pure room logic for Lanekeeper team sync: lanes across machines, claims, clash fan-out (pure TypeScript)",
   "license": "UNLICENSED",
