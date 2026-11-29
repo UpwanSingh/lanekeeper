@@ -78,6 +78,13 @@ if (dry) {
 }
 
 step("GitHub Action bundle");
+// The Action is open (Apache-2.0): its bundle carries the license text from the root LICENSE.
+const licenseDir = mkdtempSync(join(tmpdir(), "lk-action-license-"));
+const rootLicense = readFileSync(join(root, "LICENSE"), "utf8");
+writeFileSync(
+  join(licenseDir, "LICENSE"),
+  rootLicense.slice(rootLicense.indexOf("\n---\n") + 5).replace(/^\n+/, ""),
+);
 run("tar", [
   "-czf",
   join(out, "action", `lanekeeper-action-${version}.tgz`),
@@ -85,7 +92,11 @@ run("tar", [
   join(root, "packages/action"),
   "action.yml",
   "dist",
+  "-C",
+  licenseDir,
+  "LICENSE",
 ]);
+rmSync(licenseDir, { recursive: true, force: true });
 
 if (!args.has("--skip-binaries")) {
   step("binaries");

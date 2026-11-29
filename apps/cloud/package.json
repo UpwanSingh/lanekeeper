@@ -1,5 +1,6 @@
 {
   "name": "@lanekeeper/cloud",
+  "license": "UNLICENSED",
   "private": true,
   "type": "module",
   "scripts": {

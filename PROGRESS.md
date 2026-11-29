@@ -166,6 +166,13 @@ race itself is tested on the shared core with a fake host). Outside this pass: `
 prints a clash's `summary` and `detail` as they are, and agents are told to run `lk` commands; the MCP merge plan's
 reasons quote clash summaries, but only between this machine's own lanes.
 
+## Open core licensing (2026-11-29)
+
+ADR 0026. Root LICENSE: Apache-2.0 for everything except packages/room, packages/ui and apps/{cloud,server,
+dashboard,web}, which carry a commercial LICENSE and `"license": "UNLICENSED"`. The npm package and the Action
+bundle ship the plain Apache text. npm `lanekeeper` 0.2.0 was published by hand on 2026-11-29 (0.1.0–0.1.9 were
+used by an earlier, removed package of the same name).
+
 ## Environment (build machine)
 
 - macOS 26.7 arm64, Node 26.12.1, pnpm 12.23 (installed globally via npm; no corepack in Node 26), git 2.56.
@@ -201,6 +208,12 @@ reasons quote clash summaries, but only between this machine's own lanes.
   See `docs/decisions/0002-sqlite-driver.md`.
 
 ## Open questions
+
+- Windows CI (known failure, decided by the working sessions to merge with it documented, 2026-11-29): on the
+  GitHub Windows runner, where `node -e 0` alone takes ~80 ms, three e2e checks fail on time: the hook's 100 ms
+  p95 gate (386 ms), the 50 ms projection gate, and the daemon-restart recovery check. Unit tests pass there. The
+  gates are not relaxed (CLAUDE.md rule 3); the fix is a cheaper Windows hook path (for example the compiled
+  binary) or measuring on a real Windows machine.
 
 - Windows hook latency (needs the owner): the hook misses the 100 ms p95 budget on the GitHub Windows runner
   because starting Node there takes several hundred ms. The test is not relaxed (CLAUDE.md rule 3). Options: make

@@ -1,5 +1,6 @@
 {
   "name": "@lanekeeper/server",
+  "license": "UNLICENSED",
   "private": true,
   "type": "module",
   "description": "Self-hosted Lanekeeper API server (Node), reusing the Cloudflare routes behind the Db interface",
