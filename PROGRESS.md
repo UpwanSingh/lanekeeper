@@ -230,6 +230,13 @@ verified: the CI numbers after this change (no push).
   p95 gate (386 ms), the 50 ms projection gate, and the daemon-restart recovery check. Unit tests pass there. The
   gates are not relaxed (CLAUDE.md rule 3); the fix is a cheaper Windows hook path (for example the compiled
   binary) or measuring on a real Windows machine.
+- Shared-runner timing (known, 2026-11-29): the hook p95 gate also fails intermittently on GitHub's macOS runners
+  (p95 102–154 ms in some runs and 78 ms in others; bare `node -e 0` varies from 39 to 72 ms between runs). On
+  Windows, the protocol unit test "collapses a file with more hunks than the cap into spans that still cover every
+  hunk" once took 231 ms against its 200 ms bound. That bound guards against quadratic collapsing; a sturdier form
+  would compare against a smaller input timed in the same run (linear growth), which keeps its intent. Not
+  changed yet. Functional suites pass on all three systems; the release builds and smoke-tests on all five
+  platforms.
 
 - Windows hook latency (needs the owner): the hook misses the 100 ms p95 budget on the GitHub Windows runner
   because starting Node there takes several hundred ms. The test is not relaxed (CLAUDE.md rule 3). Options: make
