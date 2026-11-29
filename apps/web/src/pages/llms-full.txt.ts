@@ -19,7 +19,7 @@ function keyFacts(): string {
     "- Agents supported: Claude Code (hooks and plugin), Cursor (hooks and MCP), Codex (MCP and AGENTS.md), GitHub Actions (CI).",
     "- Price: free for everything on one machine. Team sync (cross-machine) is a paid plan (not yet launched).",
     `- Install: \`npm i -g lanekeeper && lk init\` (requires Node 22.13+, git 2.38+). Version ${cli.version}.`,
-    "- License: Apache-2.0 (CLI, daemon, hooks, Action).",
+    "- License: open core. The CLI, daemon, hooks, MCP server and GitHub Action are Apache-2.0; the team service (hosted service, dashboard, self-hosted server) is proprietary.",
     `- Repository: ${SITE.repo}`,
     `- Website: ${SITE.url}`,
     "",

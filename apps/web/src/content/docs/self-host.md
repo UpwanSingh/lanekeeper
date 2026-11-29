@@ -9,6 +9,10 @@ Sign-in, organizations, members and invites, API tokens, single sign-on, Slack, 
 checks and live team sync (each machine's lanes, clashes and claims) all work. It runs on a single node: rooms and
 rate limits live in that process.
 
+Self-hosting is part of the [Enterprise plan](/pricing). The server's code is proprietary: its source is in the
+repository so you can review it, but running it needs an Enterprise agreement. Write to
+[sales@lanekeeper.dev](mailto:sales@lanekeeper.dev).
+
 ## Run it
 
 From the repository root:

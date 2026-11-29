@@ -92,6 +92,14 @@ machines will be a paid plan; the hosted service isn't open yet. See [pricing](h
 
 Development: `pnpm i`, then `pnpm check` (lint, typecheck and tests) and `pnpm bench`.
 
+## License
+
+Lanekeeper is open core. Everything you run on your own machine and in your CI is open source under the
+[Apache License 2.0](LICENSE): the CLI, daemon, hooks, MCP server, GitHub Action, the analysis and rules, and the
+benchmark. The team service is proprietary and source-available: `packages/room`, `packages/ui`, `apps/cloud`,
+`apps/server`, `apps/dashboard` and `apps/web` each carry their own [LICENSE](apps/cloud/LICENSE). Running them,
+including self-hosting, needs a separate agreement ([sales@lanekeeper.dev](mailto:sales@lanekeeper.dev)).
+
 ## Security
 
 Report vulnerabilities to [security@lanekeeper.dev](mailto:security@lanekeeper.dev) or through
