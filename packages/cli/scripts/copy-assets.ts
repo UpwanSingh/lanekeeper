@@ -1,7 +1,7 @@
 // Puts runtime assets next to a bundle: tree-sitter's own wasm (in wasm/), grammar wasms and tags queries. Every asset
 // sits in a subdirectory: a Bun-compiled binary embeds top-level files under a literal "./" it can't read back.
 // Usage: node copy-assets.ts [distDir] (default: the CLI's dist/).
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,20 +27,16 @@ for (const spec of Object.values(LANGS)) {
     join(dist, "grammars", spec.grammar.file),
   );
 }
+/** The NOTICE for open bundles (the repository's own NOTICE also names its proprietary directories). */
+export const PACKAGE_NOTICE =
+  "Lanekeeper\nCopyright 2026 Upwan Singh\n\nLicensed under the Apache License, Version 2.0 (see LICENSE).\n";
+
 // npm shows the package's README: the repository's own, copied at build so the two never drift. The package also
-// ships the Apache-2.0 text from the root LICENSE (everything it bundles is open). Both files are generated and
-// ignored by git.
+// ships the Apache-2.0 LICENSE (everything it bundles is open) and a NOTICE. All three are generated, ignored by git.
 if (!process.argv[2]) {
   copyFileSync(join(pkg, "..", "..", "README.md"), join(pkg, "README.md"));
-  writeFileSync(join(pkg, "LICENSE"), apacheText());
+  copyFileSync(join(pkg, "..", "..", "LICENSE"), join(pkg, "LICENSE"));
+  writeFileSync(join(pkg, "NOTICE"), PACKAGE_NOTICE);
 }
 
-/** The Apache-2.0 part of the root LICENSE: what follows the `---` line under the note on proprietary directories. */
-export function apacheText(): string {
-  const text = readFileSync(join(pkg, "..", "..", "LICENSE"), "utf8");
-  const cut = text.indexOf("\n---\n");
-  if (cut < 0 || !text.includes("Version 2.0, January 2004"))
-    throw new Error("the root LICENSE has no Apache text");
-  return text.slice(cut + 5).replace(/^\n+/, "");
-}
 console.log(`assets copied to ${dist}`);
