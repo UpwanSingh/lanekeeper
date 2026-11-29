@@ -18,6 +18,7 @@
     "test:e2e": "pnpm --filter lanekeeper --filter @lanekeeper/action build && vitest run --root e2e",
     "changeset": "changeset",
     "release:dry-run": "node scripts/release/dry-run.ts",
+    "release:version": "changeset version && node scripts/release/sync-versions.ts && biome format --write .claude-plugin plugin/.claude-plugin server.json",
     "deploy:web": "sh scripts/deploy-web.sh"
   },
   "devDependencies": {

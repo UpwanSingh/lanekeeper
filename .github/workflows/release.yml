@@ -54,6 +54,8 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'
         uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
         with:
+          # Also writes the version into the plugin manifests and server.json (scripts/release/sync-versions.ts).
+          version: pnpm release:version
           commit-message: Version packages
           pr-title: Version packages
       - name: Decide what this run does
@@ -69,7 +71,7 @@ jobs:
           # What a branch changes compared with master, for the rehearsal below.
           pipeline_changed() {
             git diff --name-only origin/master...HEAD | grep -qE \
-              '^(scripts/release/|\.github/workflows/release\.yml|apps/server/Dockerfile|apps/web/public/install|packages/cli/(package\.json|scripts/|tsup)|packages/analysis/src/parse/lang/registry\.ts|packages/daemon/src/client\.ts)'
+              '^(scripts/release/|server\.json|\.github/workflows/release\.yml|apps/server/Dockerfile|apps/web/public/install|packages/cli/(package\.json|scripts/|tsup)|packages/analysis/src/parse/lang/registry\.ts|packages/daemon/src/client\.ts)'
           }
           if [ "$DISPATCH" = true ] && [ "$DRY_RUN" = true ]; then
             mode=dry-run
@@ -223,6 +225,44 @@ jobs:
           IMAGE: ${{ steps.image.outputs.name }}
           DIGEST: ${{ steps.build.outputs.digest }}
         run: cosign sign --yes "$IMAGE@$DIGEST"
+
+  # The MCP Registry entry (server.json) for the npm package; the registry checks that the published package.json
+  # names it (`mcpName`), so it runs after npm. Login is GitHub OIDC for io.github.<owner>/*: no secret.
+  mcp-registry:
+    needs: [plan, npm]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # MCP Registry login (GitHub OIDC)
+    env:
+      MCP_PUBLISHER_VERSION: v1.8.21
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Download and verify mcp-publisher
+        run: |
+          set -euo pipefail
+          archive=mcp-publisher_linux_amd64.tar.gz
+          base="https://github.com/modelcontextprotocol/registry/releases/download/$MCP_PUBLISHER_VERSION"
+          curl -fsSL -o "$archive" "$base/$archive"
+          curl -fsSL -o "$archive.sigstore.json" "$base/$archive.sigstore.json"
+          cosign verify-blob --bundle "$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/$MCP_PUBLISHER_VERSION" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com "$archive"
+          tar xzf "$archive" mcp-publisher
+      - name: Validate server.json
+        run: |
+          for v in "$(jq -r .version server.json)" "$(jq -r '.packages[0].version' server.json)"; do
+            [ "$v" = "$VERSION" ] || { echo "server.json says $v, the release is $VERSION"; exit 1; }
+          done
+          ./mcp-publisher validate server.json
+      - if: needs.plan.outputs.mode == 'publish'
+        run: ./mcp-publisher login github-oidc
+      - if: needs.plan.outputs.mode == 'publish'
+        run: ./mcp-publisher publish server.json
 
   github-release:
     needs: [plan, npm, docker]

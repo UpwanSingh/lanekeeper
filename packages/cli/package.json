@@ -22,6 +22,7 @@
     "directory": "packages/cli"
   },
   "homepage": "https://lanekeeper.dev",
+  "mcpName": "io.github.UpwanSingh/lanekeeper",
   "type": "module",
   "bin": {
     "lanekeeper": "./src/bin.ts",

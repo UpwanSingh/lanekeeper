@@ -263,20 +263,26 @@ workflow with "dry-run" checked does the same in CI and smoke-tests each binary 
    (secret `HOMEBREW_TAP_DEPLOY_KEY`, set up 2026-11-29; rotate as above); each release writes
    `Formula/lanekeeper.rb`. Users run
    `brew install upwansingh/tap/lanekeeper`.
-7. **Install script.** `apps/web/public/install` is served by the website at `https://lanekeeper.dev/install`;
+7. **MCP Registry and plugin.** `server.json` (repository root) is the MCP Registry entry
+   `io.github.UpwanSingh/lanekeeper`; the release workflow's `mcp-registry` job publishes it after npm, logging in
+   with GitHub OIDC (no secret). The registry accepts it only if the published `packages/cli/package.json` has the
+   same `mcpName`. `pnpm release:version` (what Changesets runs) copies the CLI version into `server.json` and the
+   plugin manifests; a test fails if they drift. Anthropic's plugin directory takes submissions at
+   claude.ai/directory/manage (a paid claude.ai plan); `claude plugin validate ./plugin --strict` passes.
+8. **Install script.** `apps/web/public/install` is served by the website at `https://lanekeeper.dev/install`;
    nothing to do beyond deploying the site. It downloads over HTTPS only, and verifies `SHA256SUMS`' Sigstore
    signature against `release.yml`'s identity when the user has cosign (otherwise it says only the checksum was
    checked), so keep publishing `SHA256SUMS.sigstore.json` with every release.
-8. **Cloud deploy.** Create a Cloudflare API token (Workers Scripts edit, D1 edit, account read).
+9. **Cloud deploy.** Create a Cloudflare API token (Workers Scripts edit, D1 edit, account read).
    - Store it as the `CLOUDFLARE_API_TOKEN` secret, with `CLOUDFLARE_ACCOUNT_ID`, in GitHub environments named
      `staging` and `production`. Add a required reviewer on `production`.
    - Set the repository variable `CLOUD_DEPLOY` = `true`. `.github/workflows/deploy-cloud.yml` then deploys staging
      on master and production only when run by hand.
-9. **Code signing (optional).** Binaries are signed with Sigstore (keyless, through the workflow's identity).
+10. **Code signing (optional).** Binaries are signed with Sigstore (keyless, through the workflow's identity).
    macOS notarization and Windows Authenticode need an Apple Developer ID and a Windows code-signing certificate.
    Neither is wired up; until then macOS Gatekeeper may quarantine a binary downloaded in a browser (the install
    script and Homebrew aren't affected).
-10. **Error reports and product analytics (optional).** Both stay off until configured (ADR 0017):
+11. **Error reports and product analytics (optional).** Both stay off until configured (ADR 0017):
     - Sentry: create projects for the API and the dashboard. Store the API's DSN as a Worker secret
       (`wrangler secret put SENTRY_DSN --env production`, and `SENTRY_ENVIRONMENT` as a var), and set
       `VITE_SENTRY_DSN` (and optionally `VITE_SENTRY_ENVIRONMENT`) in the dashboard's Pages build environment. A
