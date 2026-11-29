@@ -189,6 +189,22 @@ now sets `fileParallelism: false`, as the projection test's move to "the serial 
 budgets unchanged. `pnpm check` (793 unit, 1 skipped as before, + 9 e2e) and `pnpm bench` (gates passed) pass. Not
 verified: the CI numbers after this change (no push).
 
+## Release 0.2.1 through the pipeline (2026-11-30)
+
+npm `lanekeeper` 0.2.0 had no README, LICENSE or NOTICE (published by hand before the build copied them), and npm's
+new trusted publisher (GitHub Actions, `release.yml`, direct `npm publish` allowed; publishing access set to 2FA
+with no bypass tokens) needed one workflow publish before 2026-12-01 18:06 UTC to validate. 0.2.1 (PR #9, version
+PR #10) was released by release.yml run 46297069489. Also fixed on the way: `lk --version` was a literal that
+Changesets never bumps; it now comes from package.json. Verified from scratch: npm 0.2.1 is `latest` with SLSA
+provenance and README, LICENSE and NOTICE; `npm i lanekeeper` and the curl installer (signature and checksum
+verified) and `brew install upwansingh/tap/lanekeeper` all give 0.2.1; the Action's `v1` = `v0.2.1`; the GitHub
+Release has the five binaries, signed SHA256SUMS and the SBOM; the image is on GHCR; the site (deployed from
+ef5529b) shows 0.2.1. The repository doesn't let Actions open pull requests, so Changesets pushes
+`changeset-release/master` and the owner opens the version PR from a copy of that commit (SETUP.md "Releases").
+CI on both PRs: everything green except the hook p95 gate on the shared macOS and Windows runners (macOS 119–142 ms
+with bare node at 65–88 ms; Windows ~370 ms), as recorded under "Open questions"; the same gate fails on master.
+A hooks test that slept 700 ms for the watcher flaked once on macOS; it now waits for the clash (PR #11).
+
 ## Environment (build machine)
 
 - macOS 26.7 arm64, Node 26.12.1, pnpm 12.23 (installed globally via npm; no corepack in Node 26), git 2.56.

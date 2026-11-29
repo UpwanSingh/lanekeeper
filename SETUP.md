@@ -224,11 +224,14 @@ The release pipeline is `.github/workflows/release.yml` (ADR 0016). `pnpm releas
 locally into `dist-release/` (needs Docker, and Bun ≥ 1.4 as `bun` or `BUN=/path/to/bun`); a manual run of the
 workflow with "dry-run" checked does the same in CI and smoke-tests each binary on its own platform.
 
-1. **GitHub settings.** Settings → Actions → General: allow GitHub Actions to create and approve pull requests
-   (Changesets opens the "Version packages" pull request). The repository must be public for npm provenance.
+1. **GitHub settings.** The repository must be public for npm provenance. "Allow GitHub Actions to create and
+   approve pull requests" stays off: commits here are authored by the repo owner only, and a pull request opened
+   by the workflow's token runs no CI. Changesets still pushes the version commit to `changeset-release/master`;
+   the owner copies it to their own branch and opens the PR (step 3).
 2. **npm.**
    - Create the npm account or org that will own `lanekeeper`, with 2FA.
-   - Publish the first version by hand, because trusted publishing is configured on an existing package. Download
+   - Publish the first version by hand, because trusted publishing is configured on an existing package (done:
+     0.2.0 by hand on 2026-11-29; trusted publishing set up and validated by 0.2.1 on 2026-11-30). Download
      the `release` artifact from a dry-run workflow run, or run `pnpm release:dry-run`, then run
      `npm publish --access public dist-release/npm/lanekeeper-0.1.0.tgz`.
    - On npmjs.com → `lanekeeper` → Settings → Trusted publishing, add GitHub Actions with the repository's owner
@@ -239,11 +242,15 @@ workflow with "dry-run" checked does the same in CI and smoke-tests each binary 
      site links) if the public repository lives elsewhere. `release.yml` derives the Action and tap repositories
      and the formula's download URLs from the repository it runs in.
 3. **Turn releases on.** Add the repository variable `RELEASE_ENABLED` = `true`. From then on:
-   - Each `pnpm changeset` entry merged to master updates the "Version packages" pull request.
+   - Each `pnpm changeset` entry merged to master updates the `changeset-release/master` branch (the workflow's
+     "create pull request" step then fails by design). Open the version PR from an owner-authored copy:
+     `git switch -c UpwanSingh/version-X.Y.Z origin/master && git cherry-pick origin/changeset-release/master &&
+     git commit --amend --reset-author -m "Version packages: X.Y.Z"`, push, and open it against master.
    - Merging that pull request publishes the version: npm, a GitHub Release with the binaries, `SHA256SUMS`, its
      Sigstore bundle, SBOMs and the Homebrew formula, and the image on GHCR.
 4. **GHCR.** Nothing to create; the workflow pushes `ghcr.io/<owner>/lanekeeper-server` with its own token. After
-   the first push, set the package's visibility to public (GitHub → Packages → lanekeeper-server → Settings).
+   the first push, set the package's visibility to private (GitHub → Packages → lanekeeper-server → Settings →
+   Change visibility): the self-host server is proprietary (ADR 0026), and the website doesn't advertise the image.
 5. **Action repository.**
    - Create `UpwanSingh/lanekeeper-action` with a README (Marketplace listing text). `lk init --ci` and the docs
      already point at `UpwanSingh/lanekeeper-action@v1`.

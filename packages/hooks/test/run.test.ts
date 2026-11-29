@@ -30,7 +30,14 @@ async function setup(config?: string, policy?: string) {
   const daemon = await startDaemon({ repoRoot: repo.dir });
   daemons.push(daemon);
   await daemon.ready;
-  return { repo, moscow, berlin };
+  return { repo, moscow, berlin, daemon };
+}
+
+/** Waits until the daemon's watcher has seen a lane's edit and found an R2 clash (a fixed sleep flakes on slow CI runners). */
+async function untilR2(daemon: RunningDaemon, ms = 5000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!daemon.engine.clashes({ all: true }).some((c) => c.rule === "R2") && Date.now() < end)
+    await new Promise((r) => setTimeout(r, 50));
 }
 
 async function hook(event: string, payload: Record<string, unknown>, timeoutMs = 2000) {
@@ -180,12 +187,13 @@ describe("lanekeeper hook", () => {
   });
 
   it("records the prompt as the session intent and surfaces new high clashes once", async () => {
-    const { berlin } = await setup();
+    const { berlin, daemon } = await setup();
     await hook("session-start", { ...base(berlin.dir, "SessionStart"), source: "startup" });
+    expect(daemon.engine.clashes({ all: true }).some((c) => c.rule === "R2")).toBe(false);
     berlin.write({
       "src/report.ts": 'import { login } from "./auth";\nexport const r = () => login("a");\n',
     });
-    await new Promise((r) => setTimeout(r, 700)); // the daemon's watcher notices the new file
+    await untilR2(daemon); // the daemon's watcher notices the new file
     const first = await hook("user-prompt-submit", {
       ...base(berlin.dir, "UserPromptSubmit"),
       prompt: "Add a weekly report of logins",
@@ -230,11 +238,12 @@ describe("lanekeeper hook", () => {
 
 describe("review regressions", () => {
   it("reports a clash after the edit even when the watcher refreshed first, and only once per session", async () => {
-    const { berlin } = await setup();
+    const { berlin, daemon } = await setup();
+    expect(daemon.engine.clashes({ all: true }).some((c) => c.rule === "R2")).toBe(false);
     berlin.write({
       "src/report.ts": 'import { login } from "./auth";\nexport const r = () => login("a");\n',
     });
-    await new Promise((r) => setTimeout(r, 600)); // let the daemon's watcher pick the edit up first
+    await untilR2(daemon); // let the daemon's watcher pick the edit up first
     const post = await hook("post-tool-use", {
       ...base(berlin.dir, "PostToolUse"),
       tool_name: "Write",
