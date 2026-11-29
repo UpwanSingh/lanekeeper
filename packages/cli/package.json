@@ -1,6 +1,6 @@
 {
   "name": "lanekeeper",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Keeps every AI coding agent in its lane: detects clashes between parallel agents before they merge",
   "keywords": [
     "ai-agents",

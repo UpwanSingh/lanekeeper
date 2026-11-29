@@ -1,5 +1,12 @@
 # @lanekeeper/analysis
 
+## 0.2.1
+
+### Patch Changes
+
+- @lanekeeper/protocol@0.2.1
+  - @lanekeeper/rules@0.2.1
+
 ## 0.2.0
 
 ### Patch Changes

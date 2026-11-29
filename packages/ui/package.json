@@ -1,6 +1,6 @@
 {
   "name": "@lanekeeper/ui",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "Lanekeeper design tokens (CSS) shared by the website and the dashboard",
   "license": "UNLICENSED",
