@@ -55,7 +55,7 @@ jobs:
         uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
         with:
           # Also writes the version into the plugin manifests and server.json (scripts/release/sync-versions.ts).
-          version: pnpm release:version
+          version-script: pnpm release:version
           commit-message: Version packages
           pr-title: Version packages
       - name: Decide what this run does
