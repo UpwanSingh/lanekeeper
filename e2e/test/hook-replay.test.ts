@@ -90,6 +90,21 @@ describe("recorded Claude Code hook payloads", () => {
     );
   });
 
+  it("loads only the modules a hook needs (dist/hook.js starts on every agent tool call)", () => {
+    const bundle = readFileSync(join(ROOT, "packages/cli/dist/hook.js"), "utf8");
+    const imported = new Set([...bundle.matchAll(/(?:from ?|import\()"([^"]+)"/g)].map((m) => m[1]!));
+    // node:crypto alone adds about 2 ms to every hook's start-up, and full zod, yaml or the engine far more.
+    expect([...imported].map((s) => s.replace(/^node:/, "")).sort()).toEqual([
+      "child_process",
+      "fs",
+      "fs/promises",
+      "module",
+      "net",
+      "os",
+      "path",
+    ]);
+  });
+
   // Decisions, not latency (the next test measures that): on a machine where Node itself starts in ~250 ms the
   // default deadline turns a warning into the designed silence.
   const slow = { deadlineMs: 2000 };
