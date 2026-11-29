@@ -83,8 +83,10 @@ export function makeRepo(files: Files = { "README.md": "# fixture\n" }): Fixture
       return checkout(path);
     },
     cleanup() {
-      // On Windows a daemon that was just told to stop may still hold its database for a moment.
-      rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+      // On Windows a daemon that was just told to stop may still hold its database for a while (several seconds
+      // on the CI runner, where everything is slow), so removal keeps retrying for up to 15 s there.
+      const win = process.platform === "win32";
+      rmSync(root, { recursive: true, force: true, maxRetries: win ? 150 : 20, retryDelay: 100 });
     },
   };
 }

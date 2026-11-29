@@ -8,7 +8,13 @@ set -euo pipefail
 
 lk="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 work="$(mktemp -d)"
-trap '(cd "$work/berlin" 2>/dev/null && "$lk" daemon stop >/dev/null 2>&1) || true; rm -rf "$work"' EXIT
+# The daemon may still be writing its state for a moment after it is told to stop, so removal is retried.
+cleanup() {
+  (cd "$work/berlin" 2>/dev/null && "$lk" daemon stop >/dev/null 2>&1) || true
+  for _ in 1 2 3 4 5 6 7 8 9 10; do rm -rf "$work" 2>/dev/null && return 0; sleep 1; done
+  rm -rf "$work"
+}
+trap cleanup EXIT
 
 echo "lk --version: $("$lk" --version)"
 cd "$work"
