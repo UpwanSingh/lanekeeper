@@ -3,6 +3,14 @@ title: Changelog
 description: "What changed in each Lanekeeper release: the CLI and daemon, agent hooks and the MCP server, the GitHub Action, and the team service."
 ---
 
+## 0.2.1 (2026-11-30)
+
+- The npm package now includes the README, the Apache-2.0 LICENSE and the NOTICE; 0.2.0 on npm was published without
+  them. No change to the CLI, daemon, hooks or Action.
+- The first release published to npm by the release workflow itself, with
+  [npm provenance](https://docs.npmjs.com/generating-provenance-statements) linking the package to the commit and
+  workflow run that built it.
+
 ## 0.2.0 (2026-11-29)
 
 The first public release. It contains everything listed below and ships as:

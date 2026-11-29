@@ -30,13 +30,15 @@ import {
   parseDuration,
 } from "@lanekeeper/protocol";
 import { z } from "zod";
+import pkg from "../package.json" with { type: "json" };
 import { ago, c, clashLine, print, printJson, ruleLabel, severityLabel, table, until } from "./output.ts";
 import { REPO } from "./project.ts";
 import { initRepo, uninstallRepo } from "./setup.ts";
 import { teamCommands } from "./team.ts";
 import { telemetryUrl } from "./telemetry.ts";
 
-export const VERSION = "0.2.0";
+/** From package.json, which Changesets bumps on every release; the bundle and binaries inline it. */
+export const VERSION = pkg.version;
 
 export interface OptionDef {
   name: string;

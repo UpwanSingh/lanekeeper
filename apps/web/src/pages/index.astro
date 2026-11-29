@@ -5,6 +5,7 @@ import { PLANS } from "../data/plans.ts";
 import { RULES } from "../data/rules.ts";
 import { organization, softwareApplication, softwareSourceCode, website } from "../data/site.ts";
 import bench from "../generated/bench.json";
+import cli from "../generated/cli.json";
 import example from "../generated/example.json";
 import Base from "../layouts/Base.astro";
 
@@ -83,7 +84,7 @@ const faq = [
           <Install commands={["npm i -g lanekeeper", "lk init"]} />
           <a class="button button-secondary" href="/docs/quick-start">Read the quick start</a>
         </div>
-        <p class="muted">Version 0.2.0, on npm and Homebrew and as signed single-file binaries for macOS, Linux and Windows.</p>
+        <p class="muted">Version {cli.version}, on npm and Homebrew and as signed single-file binaries for macOS, Linux and Windows.</p>
         {DEMO_VIDEO && (
           <video class="demo" src={DEMO_VIDEO} controls preload="none" width="960" height="540">
             <track kind="captions" />
