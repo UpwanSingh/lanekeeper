@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -58,8 +57,11 @@ export function pipeKey(): string {
     if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
   }
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  // The global Web Crypto, not node:crypto: this module is in the hook bundle, which runs on every agent tool
+  // call, and importing node:crypto adds about 2 ms to every start-up for a key made once per user.
+  const key = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("hex");
   try {
-    writeFileSync(file, `${randomBytes(32).toString("hex")}\n`, { mode: 0o600, flag: "wx" });
+    writeFileSync(file, `${key}\n`, { mode: 0o600, flag: "wx" });
   } catch (err) {
     // Another process created it first: use theirs.
     if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
