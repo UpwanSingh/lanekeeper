@@ -26,4 +26,10 @@ if [ "$domain" != "$host" ]; then
   exit 1
 fi
 pnpm --filter web build
+# IndexNow (ADR 0027): list the pages that differ from the live site before deploying, submit them after a
+# successful deploy. Fails open; it never stops or fails a deploy.
+changed=$(mktemp)
+trap 'rm -f "$changed"' EXIT
+node apps/web/scripts/indexnow.ts snapshot "$changed" || echo "indexnow: snapshot failed; the deploy goes on" >&2
 wrangler deploy
+node apps/web/scripts/indexnow.ts submit "$changed" || echo "indexnow: submit failed; the deploy is done" >&2
