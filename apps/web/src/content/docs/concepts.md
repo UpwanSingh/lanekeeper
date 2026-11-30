@@ -10,6 +10,9 @@ compares each lane with the base branch (`origin/HEAD`, then `origin/main`, unle
 files. It reads your worktrees but never changes your index, stash, refs or config: it takes its own snapshots
 through a private index.
 
+Why lanes need watching at all: two lanes can each pass their own tests and still break main together, because git
+merges lines and CI tests each branch alone ([Your agents are breaking each other's code](/blog/agents-breaking-each-others-code)).
+
 ## Changes as code, not lines
 
 For every lane Lanekeeper works out which **symbols** changed (functions, methods, classes, types, constants,
