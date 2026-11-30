@@ -137,9 +137,8 @@ collapsed if needed, symbol detail dropped first) and warns the sender (`warning
 10 machines can replace their own machine with lanes unseen for an hour. The self-host closes a socket only past
 12 MB waiting and answers `rate_limited` past 256 waiting messages (`selfhost-burst.ts`: 40 pings, 40 pongs, no
 close); its daily job runs at most 200 batches per run. Each fix has a regression test that fails without it.
-`pnpm check` (766 unit, 1 skipped as before, + 8 e2e) and `pnpm bench` (same three known differences) pass. Not
-done here (daemon's area): the daemon doesn't yet handle the `warning` message (it logs it as unparseable) or
-pre-shrink with `shrinkChangeSet`.
+`pnpm check` (766 unit, 1 skipped as before, + 8 e2e) and `pnpm bench` (same three known differences) pass. The daemon's side (handling `warning`, pre-shrinking with
+`shrinkChangeSet`) landed afterwards (packages/daemon/src/sync.ts).
 
 ## Second review fixes: team room, agent text, sync client (2026-11-28)
 
