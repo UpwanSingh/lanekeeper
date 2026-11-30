@@ -259,6 +259,15 @@ jobs:
             [ "$v" = "$VERSION" ] || { echo "server.json says $v, the release is $VERSION"; exit 1; }
           done
           ./mcp-publisher validate server.json
+      # npm takes a few minutes to serve a version it just accepted, and the registry checks the package there.
+      - if: needs.plan.outputs.mode == 'publish'
+        name: Wait for npm to serve the version
+        run: |
+          for _ in $(seq 60); do
+            npm view "lanekeeper@$VERSION" version >/dev/null 2>&1 && exit 0
+            sleep 10
+          done
+          echo "npm still doesn't serve lanekeeper@$VERSION after 10 minutes"; exit 1
       - if: needs.plan.outputs.mode == 'publish'
         run: ./mcp-publisher login github-oidc
       - if: needs.plan.outputs.mode == 'publish'
