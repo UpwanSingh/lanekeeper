@@ -3,6 +3,12 @@ title: Changelog
 description: "What changed in each Lanekeeper release: the CLI and daemon, agent hooks and the MCP server, the GitHub Action, and the team service."
 ---
 
+## Unreleased
+
+- Codex hooks: `lk init` writes `.codex/hooks.json`, and Lanekeeper checks each `apply_patch` edit before Codex
+  writes it (every file in the patch), briefs sessions, and reports new clashes after the edit. Codex runs them once
+  you trust them with `/hooks`.
+
 ## 0.2.2 (2026-11-30)
 
 - The MCP server is listed in the official [MCP Registry](https://registry.modelcontextprotocol.io) as

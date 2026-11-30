@@ -326,6 +326,108 @@ describe("review regressions", () => {
   });
 });
 
+describe("lanekeeper hook --agent codex", () => {
+  async function codexHook(event: string, payload: Record<string, unknown>) {
+    let out = "";
+    await runHook(["--agent", "codex", event], {
+      stdin: async () => JSON.stringify(payload),
+      write: (s) => (out += s),
+      timeoutMs: 2000,
+      spawn: false,
+    });
+    return out ? (JSON.parse(out) as { hookSpecificOutput?: Record<string, string> }) : null;
+  }
+  // Common fields from learn.chatgpt.com/docs/hooks (Codex); file edits are apply_patch with the patch text in
+  // tool_input.command.
+  const common = (cwd: string, event: string) => ({
+    session_id: "codex-1",
+    transcript_path: null,
+    cwd,
+    hook_event_name: event,
+    model: "gpt-5",
+    permission_mode: "default",
+  });
+  const patch = (body: string[]) => ({
+    turn_id: "turn-1",
+    tool_name: "apply_patch",
+    tool_use_id: "call-1",
+    tool_input: { command: ["*** Begin Patch", ...body, "*** End Patch"].join("\n") },
+  });
+  const addsOldFormCall = [
+    "*** Update File: src/app.ts",
+    " export function main() {",
+    '-  return login("x");',
+    '+  return login("x") && login("y");',
+    " }",
+  ];
+
+  it("briefs the session and registers a codex agent", async () => {
+    const { berlin, repo } = await setup();
+    const r = await codexHook("session-start", { ...common(berlin.dir, "SessionStart"), source: "startup" });
+    expect(r?.hookSpecificOutput?.additionalContext).toContain("moscow");
+    const { callDaemon } = await import("@lanekeeper/daemon/client");
+    const s = (await callDaemon(repo.dir, "status", {})) as {
+      lanes: { label: string; agents: { kind: string }[] }[];
+    };
+    expect(s.lanes.find((l) => l.label === "berlin")?.agents).toEqual([
+      expect.objectContaining({ kind: "codex" }),
+    ]);
+  });
+
+  it("warns before an apply_patch that adds an old-form call, and denies it in block mode", async () => {
+    const warn = await setup();
+    const w = await codexHook("pre-tool-use", {
+      ...common(warn.berlin.dir, "PreToolUse"),
+      ...patch(addsOldFormCall),
+    });
+    expect(w?.hookSpecificOutput).toMatchObject({ hookEventName: "PreToolUse" });
+    expect(w?.hookSpecificOutput?.additionalContext).toMatch(/R2/);
+    expect(w?.hookSpecificOutput?.permissionDecision).toBeUndefined();
+    const block = await setup("mode: block\n");
+    const b = await codexHook("pre-tool-use", {
+      ...common(block.berlin.dir, "PreToolUse"),
+      ...patch(addsOldFormCall),
+    });
+    expect(b?.hookSpecificOutput).toMatchObject({ hookEventName: "PreToolUse", permissionDecision: "deny" });
+    expect(b?.hookSpecificOutput?.permissionDecisionReason).toMatch(/R2 SIGNATURE_BREAK/);
+  });
+
+  it("checks every file in a patch: a clash in the second file still blocks", async () => {
+    const { berlin } = await setup("mode: block\n");
+    const r = await codexHook("pre-tool-use", {
+      ...common(berlin.dir, "PreToolUse"),
+      ...patch(["*** Add File: src/notes.ts", "+export const notes = 1;", ...addsOldFormCall]),
+    });
+    expect(r?.hookSpecificOutput?.permissionDecision).toBe("deny");
+  });
+
+  it("reports a new clash after the patch, and says nothing for other tools", async () => {
+    const { berlin } = await setup();
+    berlin.write({
+      "src/report.ts": 'import { login } from "./auth";\nexport const r = () => login("a");\n',
+    });
+    const r = await codexHook("post-tool-use", {
+      ...common(berlin.dir, "PostToolUse"),
+      ...patch([
+        "*** Add File: src/report.ts",
+        '+import { login } from "./auth";',
+        '+export const r = () => login("a");',
+      ]),
+      tool_response: { output: "Success" },
+    });
+    expect(r?.hookSpecificOutput?.additionalContext).toMatch(/created a clash[\s\S]*moscow/);
+    expect(
+      await codexHook("pre-tool-use", {
+        ...common(berlin.dir, "PreToolUse"),
+        turn_id: "turn-2",
+        tool_name: "Bash",
+        tool_use_id: "call-2",
+        tool_input: { command: "ls" },
+      }),
+    ).toBeNull();
+  });
+});
+
 describe("lanekeeper hook --agent cursor", () => {
   async function cursorHook(event: string, payload: Record<string, unknown>) {
     let out = "";

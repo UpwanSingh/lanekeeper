@@ -19,7 +19,7 @@ export const PLANS: Plan[] = [
     summary: "Everything on one machine, and the GitHub Action on public repositories.",
     includes: [
       "CLI, daemon and clash rules",
-      "Claude Code hooks and plugin, MCP server for Cursor and Codex",
+      "Claude Code hooks and plugin, Cursor and Codex hooks, MCP server",
       "Claims and merge plan",
       "GitHub Action on public repositories",
     ],

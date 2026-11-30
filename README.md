@@ -69,7 +69,7 @@ rule, with examples: [lanekeeper.dev/docs/rules](https://lanekeeper.dev/docs/rul
 | --- | --- |
 | Claude Code | Hooks before and after every edit, or the plugin. Session briefs on start. |
 | Cursor | Hooks on writes, the MCP server, and a project rule. |
-| Codex | The MCP server and an `AGENTS.md` section. |
+| Codex | Hooks on its `apply_patch` edits, the MCP server, and an `AGENTS.md` section. |
 | GitHub | An Action that comments, annotates, and fails a pull request that breaks another. |
 
 The Claude Code plugin installs from this repository: `/plugin install lanekeeper --marketplace UpwanSingh/lanekeeper`
