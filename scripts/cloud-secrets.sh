@@ -12,8 +12,9 @@ file=".context/launch/cloud.$env.env"
 [ -f "$file" ] || { echo "cloud-secrets: $file doesn't exist" >&2; exit 1; }
 put() { (cd apps/cloud && printf '%s' "$2" | node_modules/.bin/wrangler secret put "$1" --env "$env" >/dev/null) && echo "  set $1"; }
 existing=$(cd apps/cloud && node_modules/.bin/wrangler secret list --env "$env" 2>/dev/null || echo "[]")
+# `if`, not `[ … ] && put`: an empty value would make the loop's status 1 and stop the script under `set -e`.
 grep -E '^[A-Z][A-Z0-9_]*=' "$file" | while IFS='=' read -r name value; do
-  [ -n "$value" ] && put "$name" "$value"
+  if [ -n "$value" ]; then put "$name" "$value"; fi
 done
 if ! grep -qE '^SECRETS_KEY=.+' "$file" && ! printf '%s' "$existing" | grep -q '"SECRETS_KEY"'; then
   put SECRETS_KEY "$(openssl rand -base64 32)"
