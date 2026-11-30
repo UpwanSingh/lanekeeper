@@ -130,6 +130,22 @@ const CURSOR_HOOKS: Record<string, unknown[]> = {
   sessionEnd: [{ command: "lanekeeper hook --agent cursor session-end" }],
 };
 
+// Codex (learn.chatgpt.com/docs/hooks, ADR 0030): Claude Code's layout in .codex/hooks.json, which Codex runs once
+// the user trusts it (/hooks). Edits are apply_patch calls; SessionEnd hooks may take at most 3 s.
+const codexHook = (event: string, timeout = 5) => ({
+  type: "command",
+  command: `lanekeeper hook --agent codex ${event} 2>/dev/null || true`,
+  timeout,
+});
+const CODEX_HOOKS: Record<string, unknown[]> = {
+  SessionStart: [{ hooks: [codexHook("session-start")] }],
+  UserPromptSubmit: [{ hooks: [codexHook("user-prompt-submit")] }],
+  PreToolUse: [{ matcher: "^apply_patch$", hooks: [codexHook("pre-tool-use")] }],
+  PostToolUse: [{ matcher: "^apply_patch$", hooks: [codexHook("post-tool-use")] }],
+  Stop: [{ hooks: [codexHook("stop")] }],
+  SessionEnd: [{ hooks: [codexHook("session-end", 3)] }],
+};
+
 const MCP_SERVER = { command: "lanekeeper", args: ["mcp"] };
 // Cursor doesn't document the directory it starts stdio servers in, but interpolates ${workspaceFolder} in args.
 // biome-ignore lint/suspicious/noTemplateCurlyInString: a Cursor variable, not a template
@@ -209,6 +225,12 @@ const JSON_SPECS = (opts: SetupOptions): JsonSpec[] => [
     add: (j: Json) => addHooks(j, CURSOR_HOOKS),
     remove: removeHooks,
     skeleton: { version: 1 },
+  },
+  {
+    path: ".codex/hooks.json",
+    add: (j: Json) => addHooks(j, CODEX_HOOKS),
+    remove: removeHooks,
+    skeleton: {},
   },
 ];
 

@@ -39,7 +39,13 @@ Lanekeeper reads the path and content from the field names Cursor uses and check
 
 ## Codex
 
-Codex reads the section `lk init` adds to `AGENTS.md`. Register the MCP server once per machine:
+`lk init` writes Codex hooks to `.codex/hooks.json`. Codex runs project hooks only after you trust them: open Codex
+in the repository and run `/hooks` once. From then on, Lanekeeper briefs each session, and checks every
+`apply_patch` edit before Codex writes it. Each file in the patch is checked; in block mode, a patch that would break
+another lane is refused with the reason, and in warn mode Codex gets the clash as context. After the patch, any new
+clash is reported. Codex also reads the section `lk init` adds to `AGENTS.md`.
+
+Register the MCP server once per machine:
 
 ```sh
 codex mcp add lanekeeper -- lanekeeper mcp --agent codex

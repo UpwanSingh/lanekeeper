@@ -1,4 +1,4 @@
-// `lanekeeper hook [--agent cursor] <event>`: called by Claude Code (or Cursor) on every session start, prompt
+// `lanekeeper hook [--agent cursor|codex] <event>`: called by Claude Code (or Cursor, or Codex) on every session start, prompt
 // and file edit. It must be fast and must never get in the agent's way: a hard deadline, at most one JSON object
 // on stdout, exit 0 always. Anything unexpected is logged to ~/.lanekeeper/logs/hooks.log and the hook says
 // nothing (Cursor's pre-tool-use gets an explicit allow, since it may treat a non-JSON reply as a block).
@@ -11,6 +11,7 @@ import { rotatingLog } from "@lanekeeper/daemon/log";
 import type { AgentKind, Clash, IpcMethod, IpcParamsOf } from "@lanekeeper/protocol";
 import * as z from "zod/mini";
 import { checkEditReply, clashMessages, sessionBrief } from "./messages.ts";
+import { patchEdits } from "./patch.ts";
 
 /** Total time a hook may spend talking to the daemon (PLAN.md §14: hard 250 ms). */
 export const HOOK_DEADLINE_MS = 250;
@@ -138,6 +139,8 @@ function clashContext(heading: string, clashes: Clash[], labels: LaneLabels): Re
 interface Agent {
   kind: AgentKind;
   payload(raw: unknown): Payload;
+  /** The file changes a tool call makes, when the agent describes them its own way (default: Claude Code's tools). */
+  edits?(p: Payload): Edit[];
   /** False when the agent can't be shown text on prompt submission (its clashes then wait for a later hook). */
   promptContext: boolean;
   /** False when warn-mode text can't reach the agent before an edit (it then arrives after the edit). */
@@ -205,7 +208,33 @@ const cursor: Agent = {
   },
 };
 
-const AGENTS: Record<string, Agent> = { "claude-code": claudeCode, cursor };
+// Codex (learn.chatgpt.com/docs/hooks, ADR 0030): Claude Code's payload and replies, except that file edits are
+// one apply_patch call whose patch text is tool_input.command, and transcript_path may be null.
+const CodexPayloadSchema = z.looseObject({
+  session_id: z._default(z.string(), ""),
+  cwd: z.string(),
+  prompt: z.optional(z.string()),
+  tool_name: z.optional(z.string()),
+  tool_input: z.optional(z.record(z.string(), z.unknown())),
+  transcript_path: z.optional(z.nullable(z.string())),
+});
+
+const codex: Agent = {
+  kind: "codex",
+  payload(raw) {
+    const c = CodexPayloadSchema.parse(raw);
+    return { ...c, transcript_path: c.transcript_path ?? undefined };
+  },
+  edits(p) {
+    const command = p.tool_input?.command;
+    return p.tool_name === "apply_patch" && typeof command === "string" ? patchEdits(command, p.cwd) : [];
+  },
+  promptContext: true,
+  preEditContext: true,
+  output: claudeCode.output,
+};
+
+const AGENTS: Record<string, Agent> = { "claude-code": claudeCode, cursor, codex };
 
 const toEdit = (e: {
   old_string: string;
@@ -237,15 +266,15 @@ export function pendingEdit(
   return null;
 }
 
-/** The tool call's file: the pending edit's, or just the path when the edit itself couldn't be read. */
-interface ToolFile {
-  edit: Edit | null;
-  file: string | null;
+/** The tool call's files: the pending edits, or just the path when an edit itself couldn't be read. */
+interface ToolFiles {
+  edits: Edit[];
+  files: string[];
 }
 
-async function handle(event: string, p: Payload, tool: ToolFile, call: Call, agent: Agent): Promise<Reply> {
+async function handle(event: string, p: Payload, tool: ToolFiles, call: Call, agent: Agent): Promise<Reply> {
   const session = p.session_id ? { sessionId: p.session_id } : {};
-  const { edit, file } = tool;
+  const { edits, files } = tool;
   switch (event) {
     case "session-start": {
       const { status: s } = await call("sessionStart", {
@@ -270,21 +299,32 @@ async function handle(event: string, p: Payload, tool: ToolFile, call: Call, age
       return clashContext("New since your last message:", r.clashes, r.labels);
     }
     case "pre-tool-use": {
-      if (!edit) return null;
-      // An agent that can't be shown warn-mode text before the edit gets it after: the check then mustn't mark
-      // the clashes as heard, or the post-edit hook would drop them.
-      const r = await call("checkEdit", {
-        cwd: dirname(edit.file),
-        ...session,
-        edit,
-        ...(agent.preEditContext ? {} : { quiet: true }),
-      });
-      return checkEditReply(r);
+      // One tool call can change several files (a Codex patch): each is checked, and the first block wins.
+      const contexts: string[] = [];
+      for (const edit of edits) {
+        // An agent that can't be shown warn-mode text before the edit gets it after: the check then mustn't mark
+        // the clashes as heard, or the post-edit hook would drop them.
+        const r = await call("checkEdit", {
+          cwd: dirname(edit.file),
+          ...session,
+          edit,
+          ...(agent.preEditContext ? {} : { quiet: true }),
+        });
+        const reply = checkEditReply(r);
+        if (reply && "deny" in reply) return reply;
+        if (reply && "context" in reply) contexts.push(reply.context);
+      }
+      return contexts.length ? { context: contexts.join("\n\n") } : null;
     }
     case "post-tool-use": {
-      if (!file) return null;
-      const r = await call("recordEdit", { cwd: dirname(file), ...session, file });
-      return clashContext("Your last edit created a clash with another lane:", r.clashes, r.labels);
+      const clashes = new Map<string, Clash>();
+      let labels: LaneLabels = {};
+      for (const file of files) {
+        const r = await call("recordEdit", { cwd: dirname(file), ...session, file });
+        for (const c of r.clashes) clashes.set(c.id, c);
+        labels = { ...labels, ...r.labels };
+      }
+      return clashContext("Your last edit created a clash with another lane:", [...clashes.values()], labels);
     }
     case "session-end": {
       if (p.session_id)
@@ -352,16 +392,17 @@ export async function runHook(args: string[], io: HookIO = processIO): Promise<n
     const payload = agent.payload(JSON.parse(await beforeDeadline(io.stdin(), deadline)));
     // Edits are routed to the daemon of the repository that contains the edited file, which need not be the
     // session's working directory.
-    const edit = pendingEdit(payload.tool_name, payload.tool_input);
+    const one = agent.edits ? null : pendingEdit(payload.tool_name, payload.tool_input);
+    const edits = agent.edits ? agent.edits(payload) : one ? [one] : [];
     const path = payload.tool_input?.file_path;
-    const file = edit?.file ?? (typeof path === "string" ? path : null);
-    const where = file ? dirname(file) : payload.cwd;
+    const files = edits.length ? edits.map((e) => e.file) : typeof path === "string" ? [path] : [];
+    const where = files[0] ? dirname(files[0]) : payload.cwd;
     const call = <M extends IpcMethod>(method: M, params: IpcParamsOf<M>) =>
       callDaemon(where, method, params, {
         timeoutMs: Math.max(1, deadline - Date.now()),
         ...(io.spawn === false ? {} : { spawn: spawnDaemonProcess }),
       });
-    const reply = await beforeDeadline(handle(event, payload, { edit, file }, call, agent), deadline + 50);
+    const reply = await beforeDeadline(handle(event, payload, { edits, files }, call, agent), deadline + 50);
     const out = agent.output(event, reply);
     if (out) io.write(`${JSON.stringify(out)}\n`);
   } catch (err) {

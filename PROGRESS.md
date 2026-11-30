@@ -251,6 +251,18 @@ constructor); merged declarations get none and stay conservative. A plain new fi
 98.1% → 100%; `real-hono-httpexception-headers-neg-001` now passes. Store migration v3 drops cached parse results and
 change sets so they are recomputed with the new fields. Perf budgets met.
 
+## Codex hooks (2026-11-30)
+
+ADR 0030. `lanekeeper hook --agent codex` reads Codex's hook payloads (the same fields and replies as Claude Code,
+`transcript_path` nullable) and turns an `apply_patch` call's patch text into the edits the daemon checks: added
+files as whole content, update chunks as string replacements; unanchored chunks, moves and deletes are left out
+(fail open). A tool call can now carry several edits: each file is checked before the edit (first block wins) and
+recorded after. `lk init` writes `.codex/hooks.json` (removed by `lk uninstall`) and tells the user to trust it with
+`/hooks`. Contract read from learn.chatgpt.com/docs/hooks and codex-rs/apply-patch/src/parser.rs. Tests: the patch
+parser, and the Codex adapter end to end against a live daemon (brief and agent kind, warn and block, a clash in
+the second file of a patch, post-edit report, other tools ignored); init writes the hooks. Not verified: a real
+Codex session (no Codex install here).
+
 ## Environment (build machine)
 
 - macOS 26.7 arm64, Node 26.12.1, pnpm 12.23 (installed globally via npm; no corepack in Node 26), git 2.56.
@@ -342,7 +354,6 @@ change sets so they are recomputed with the new fields. Perf budgets met.
 - Parser cleanup (simplify findings left for later, behaviour-neutral): share one `makeSymbol`, one cursor walk with enclosing/shadow stacks, and one `refFrom` helper across typescript.ts / python.ts / tags.ts.
 - Tier 2: no arity for callables; Ruby paren-less calls not detected; Kotlin one-line nested classes lost; overload additions in Java/C# show as signature changes (capped at warn).
 
-- Codex hook adapter (M7 follow-up): Codex documents PreToolUse/PostToolUse hooks; needs the generated payload schema and an `apply_patch` parser. ADR 0008.
 - Action (M8 simplify, skipped): memoize merge-tree per pair across pull requests on push events; needs a check that swapped sides report the same conflicted paths.
 - M13, deferred: mapping IdP groups to roles; plan-gating SSO (PLAN.md lists it under Enterprise); the `users.github_id` NOT NULL schema debt; a cross-node rate limiter (v2.2). (SAML via WorkOS, SCIM, domain verification and role changes shipped; ADR 0018. Hashed-metadata sync shipped; ADR 0019.)
 - Hashed sync, not done: the dashboard decoding hashes in the browser (needs a name dictionary only a checkout has); arbitrating claims on globs with a wildcard inside a segment (they stay local in hashed mode).

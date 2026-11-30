@@ -56,6 +56,7 @@ describe("lk init / lk uninstall", () => {
       ".cursor/rules/lanekeeper.mdc",
       ".cursor/mcp.json",
       ".cursor/hooks.json",
+      ".codex/hooks.json",
       ".github/copilot-instructions.md",
       ".github/workflows/lanekeeper.yml",
     ]) {
@@ -74,6 +75,22 @@ describe("lk init / lk uninstall", () => {
     expect(readFileSync(join(repo.dir, ".cursor/rules/lanekeeper.mdc"), "utf8")).toMatch(
       /^---\ndescription: .+\nalwaysApply: true\n---\n/,
     );
+    // Codex (ADR 0030): file edits are apply_patch calls; Codex runs project hooks once the user trusts them.
+    const codex = JSON.parse(readFileSync(join(repo.dir, ".codex/hooks.json"), "utf8"));
+    expect(codex.hooks.PreToolUse[0]).toMatchObject({ matcher: "^apply_patch$" });
+    expect(JSON.stringify(codex.hooks.PreToolUse)).toContain("lanekeeper hook --agent codex pre-tool-use");
+    expect(Object.keys(codex.hooks)).toEqual(
+      expect.arrayContaining([
+        "SessionStart",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "PostToolUse",
+        "Stop",
+        "SessionEnd",
+      ]),
+    );
+    // SessionEnd hooks may take at most 3 s in Codex.
+    expect(codex.hooks.SessionEnd[0].hooks[0].timeout).toBeLessThanOrEqual(3);
     // The Action comes from the owner's account; nobody owns a `lanekeeper` organization, and whoever registered
     // it would run code in every CI that `lk init --ci` set up.
     const workflow = readFileSync(join(repo.dir, ".github/workflows/lanekeeper.yml"), "utf8");

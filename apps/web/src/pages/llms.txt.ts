@@ -29,7 +29,7 @@ export const GET: APIRoute = async ({ site }) => {
     "- Detection is deterministic: ten rules compare lanes using parsed code structure, not a language model. The same changes always produce the same clashes.",
     "- Source code never leaves the developer's machine. Team sync sends only symbol names, file paths and clash metadata.",
     "- Languages analyzed in depth: TypeScript, JavaScript and Python (imports, arity, re-exports). By name: Go, Rust, Java, Kotlin, Swift, Ruby, C#, PHP.",
-    "- Agents supported: Claude Code (hooks and plugin), Cursor (hooks and MCP), Codex (MCP and AGENTS.md), GitHub Actions (CI).",
+    "- Agents supported: Claude Code (hooks and plugin), Cursor (hooks and MCP), Codex (hooks, MCP and AGENTS.md), GitHub Actions (CI).",
     "- Claude Code plugin: `/plugin install lanekeeper --marketplace UpwanSingh/lanekeeper`. MCP server: `lanekeeper mcp`, listed in the MCP Registry as `io.github.UpwanSingh/lanekeeper`.",
     "- Price: free for everything on one machine. Team sync (cross-machine) is a paid plan (not yet launched).",
     `- Install: \`npm i -g lanekeeper && lk init\` (requires Node 22.13+, git 2.38+). Version ${cli.version}.`,

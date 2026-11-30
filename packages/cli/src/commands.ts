@@ -687,7 +687,7 @@ const init: CommandDef = {
         `\nClaude Code: install the plugin in a session:\n  /plugin marketplace add ${REPO}\n  /plugin install lanekeeper@lanekeeper`,
       );
     print(
-      '\nCodex reads AGENTS.md. For its MCP server, add to ~/.codex/config.toml:\n  [mcp_servers.lanekeeper]\n  command = "lanekeeper"\n  args = ["mcp", "--agent", "codex"]',
+      '\nCodex reads AGENTS.md, and runs the hooks in .codex/hooks.json once you trust them: open Codex here and run /hooks. For its MCP server, add to ~/.codex/config.toml:\n  [mcp_servers.lanekeeper]\n  command = "lanekeeper"\n  args = ["mcp", "--agent", "codex"]',
     );
     print("\nNext: lk status");
     return EXIT.ok;
