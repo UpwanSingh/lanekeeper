@@ -1,6 +1,6 @@
 {
   "name": "@lanekeeper/analysis",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "private": true,
   "description": "Git layer, tree-sitter parsing, symbol extraction and change model for Lanekeeper",
   "license": "Apache-2.0",

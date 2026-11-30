@@ -10,7 +10,7 @@
       "source": "./plugin",
       "description": "Warns Claude before its edits clash with other agents' work in parallel worktrees.",
       "category": "development",
-      "version": "0.2.2"
+      "version": "0.3.0"
     }
   ]
 }
