@@ -159,7 +159,7 @@ describe("recorded Claude Code hook payloads", () => {
     expect(r.ms).toBeLessThan(1000);
     if (r.out) expect(JSON.parse(r.out).hookSpecificOutput.hookEventName).toBe("PreToolUse");
     // The fresh daemon answers once its first index is done: about a second here, up to ~20 s on the Windows CI
-    // runner (its first \`lk status\` takes 17 s, see packages/cli/vitest.config.ts). Poll for up to a minute.
+    // runner (its first `lk status` takes 17 s, see packages/cli/vitest.config.ts). Poll for up to a minute.
     let out = "";
     for (const until = Date.now() + 60_000; !out && Date.now() < until; ) {
       out = hook("pre-tool-use-write").out;
