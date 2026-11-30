@@ -59,7 +59,10 @@ export function NewOrgPage() {
           />
         </label>
         <label>
-          Short name, used in links and <code>lk sync on --org</code>
+          {/* One span: the label stacks its children, so bare text and <code> would land on separate lines. */}
+          <span>
+            Short name (used in links and in <code>lk sync on --org &lt;name&gt;</code>)
+          </span>
           <input
             name="slug"
             required
