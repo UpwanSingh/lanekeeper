@@ -297,6 +297,12 @@ workflow with "dry-run" checked does the same in CI and smoke-tests each binary 
      `staging` and `production`. Add a required reviewer on `production`.
    - Set the repository variable `CLOUD_DEPLOY` = `true`. `.github/workflows/deploy-cloud.yml` then deploys staging
      on master and production only when run by hand.
+   - Or from this machine with its wrangler login: enable R2 once in the Cloudflare dashboard, put the secrets in
+     `.context/launch/cloud.<env>.env` (gitignored; `NAME=value` lines) and run `sh scripts/cloud-secrets.sh <env>`,
+     then `sh scripts/deploy-cloud.sh <env>`. That applies the D1 migrations, deploys the API at `api.<env>` and the
+     dashboard (`apps/dashboard/wrangler.jsonc`, a static-assets Worker built with that API) at `app.<env>`; the
+     custom domains get their DNS records and certificates on the first deploy. Staging's D1 database
+     (`lanekeeper-staging`) exists; production's is created with `wrangler d1 create lanekeeper-production`.
 10. **Code signing (optional).** Binaries are signed with Sigstore (keyless, through the workflow's identity).
    macOS notarization and Windows Authenticode need an Apple Developer ID and a Windows code-signing certificate.
    Neither is wired up; until then macOS Gatekeeper may quarantine a binary downloaded in a browser (the install

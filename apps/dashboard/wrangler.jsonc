@@ -1,0 +1,22 @@
+{
+  // The dashboard as a Cloudflare Worker with static assets only, like the website (ADR 0022 amendment): no script
+  // runs, Cloudflare applies dist/_headers (headers.ts writes it at build time with this environment's API in the
+  // CSP), and unknown paths serve index.html for the app's own routes. scripts/deploy-cloud.sh builds it with the
+  // environment's VITE_API_URL and deploys it.
+  "$schema": "../cloud/node_modules/wrangler/config-schema.json",
+  "name": "lanekeeper-dashboard-dev",
+  "compatibility_date": "2026-11-01",
+  "assets": { "directory": "./dist", "not_found_handling": "single-page-application" },
+  "workers_dev": false,
+  "preview_urls": false,
+  "env": {
+    "staging": {
+      "name": "lanekeeper-dashboard-staging",
+      "routes": [{ "pattern": "app.staging.lanekeeper.dev", "custom_domain": true }]
+    },
+    "production": {
+      "name": "lanekeeper-dashboard",
+      "routes": [{ "pattern": "app.lanekeeper.dev", "custom_domain": true }]
+    }
+  }
+}
