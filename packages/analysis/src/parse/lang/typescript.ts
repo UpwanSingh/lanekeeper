@@ -332,6 +332,9 @@ function declareClass(ctx: Ctx, node: Node, prefix: string, exported: boolean, f
     normalizedText(tp),
     normalizedText(heritage),
   ];
+  // The same facts split for additive-change detection: what must not change, and the members one by one.
+  const fixed = [...shape];
+  const members: string[] = [];
   const qualified = `${prefix}${name}.`;
   // Methods are symbols of their own; leaving them out of the class body hash keeps an edit to one method
   // from also marking the whole class as changed.
@@ -361,9 +364,9 @@ function declareClass(ctx: Ctx, node: Node, prefix: string, exported: boolean, f
             .map((c) => c!.type)
             .join(" ");
           const access = member.namedChildren.find((c) => c?.type === "accessibility_modifier")?.text ?? "";
-          shape.push(
-            `field:${access}:${modifiers}:${memberName.text}:${normalizedText(member.childForFieldName("type"))}`,
-          );
+          const field = `field:${access}:${modifiers}:${memberName.text}:${normalizedText(member.childForFieldName("type"))}`;
+          shape.push(field);
+          members.push(memberHash(field, hasChild(member, "?")));
         }
         break;
       }
@@ -377,6 +380,7 @@ function declareClass(ctx: Ctx, node: Node, prefix: string, exported: boolean, f
         if (methodName === "constructor") {
           const ctor = callableParts(ctx, member);
           shape.push("ctor", ...ctor.parts);
+          fixed.push("ctor", ...ctor.parts);
           ctorArities.push(ctor.arity);
         }
         const accessor = member.children.find((c) => c && (c.type === "get" || c.type === "set"))?.type ?? "";
@@ -394,9 +398,11 @@ function declareClass(ctx: Ctx, node: Node, prefix: string, exported: boolean, f
       }
       case "index_signature":
         shape.push(`index:${normalizedText(member)}`);
+        members.push(memberHash(`index:${normalizedText(member)}`, false));
         break;
     }
   }
+  const merged = ctx.symbols.has(`${prefix}${name}`);
   addSymbol(
     ctx,
     node,
@@ -411,7 +417,31 @@ function declareClass(ctx: Ctx, node: Node, prefix: string, exported: boolean, f
     ctorArities.length === 1 ? ctorArities[0] : undefined,
     methodIds,
   );
+  setShape(ctx, `${prefix}${name}`, merged ? undefined : { fixed: hashTokens(fixed), members });
 }
+
+/** A member's hash, `?`-suffixed when it's optional. */
+function memberHash(text: string, optional: boolean): string {
+  return `${hashTokens([text])}${optional ? "?" : ""}`;
+}
+
+/** Records a symbol's shape; a merged declaration (two interfaces of one name, overloads) gets none. */
+function setShape(ctx: Ctx, qualifiedName: string, shape: ParsedSymbol["shape"]): void {
+  const symbol = ctx.symbols.get(qualifiedName);
+  if (!symbol) return;
+  if (shape) symbol.shape = shape;
+  else delete symbol.shape;
+}
+
+/** Members of an interface body or object type literal; null for any other type (unions, aliases, …). */
+const OBJECT_BODIES = new Set(["interface_body", "object_type"]);
+const MEMBER_TYPES = new Set([
+  "property_signature",
+  "method_signature",
+  "call_signature",
+  "construct_signature",
+  "index_signature",
+]);
 
 function addMethod(
   ctx: Ctx,
@@ -456,6 +486,7 @@ function declareTypeLike(ctx: Ctx, node: Node, prefix: string, exported: boolean
     (c) => c?.type === "extends_type_clause" || c?.type === "extends_clause",
   );
   const keyword = kind === "type" ? "type" : kind;
+  const merged = ctx.symbols.has(`${prefix}${name}`);
   addSymbol(
     ctx,
     node,
@@ -466,6 +497,23 @@ function declareTypeLike(ctx: Ctx, node: Node, prefix: string, exported: boolean
     [hasChild(node, "const") ? "const" : "", normalizedText(tp), normalizedText(ext), normalizedText(body)],
     body,
     `${keyword} ${name}${tp ? squash(tp.text) : ""}`,
+  );
+  const objectBody = body && OBJECT_BODIES.has(body.type) && kind !== "enum";
+  setShape(
+    ctx,
+    `${prefix}${name}`,
+    merged || !objectBody
+      ? undefined
+      : {
+          fixed: hashTokens([
+            hasChild(node, "const") ? "const" : "",
+            normalizedText(tp),
+            normalizedText(ext),
+          ]),
+          members: body.namedChildren
+            .filter((m): m is Node => !!m && MEMBER_TYPES.has(m.type))
+            .map((m) => memberHash(normalizedText(m), hasChild(m, "?"))),
+        },
   );
 }
 

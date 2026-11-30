@@ -138,6 +138,20 @@ export function symbolChange(
   return c;
 }
 
+/**
+ * Whether a shape change only adds members: the fixed part (type parameters, heritage, constructor) is the same,
+ * every old member is still there unchanged, and every new one is declared optional (`?`). A plain new field, as
+ * in JavaScript, still counts as a shape change: a subclass in another lane may declare the same name.
+ */
+export function additiveShape(before: ParsedSymbol["shape"], after: ParsedSymbol["shape"]): boolean {
+  if (!before || !after || before.fixed !== after.fixed) return false;
+  const now = new Set(after.members);
+  if (!before.members.every((m) => now.has(m))) return false;
+  const was = new Set(before.members);
+  const added = after.members.filter((m) => !was.has(m));
+  return added.length > 0 && added.every((m) => m.endsWith("?"));
+}
+
 export function specialChanges(
   path: string,
   before: ParsedFile | null,
@@ -237,8 +251,10 @@ export function diffFile(input: FileDiffInput): FileDiff {
     const b = beforeSyms.get(name);
     let change: SymbolChange | null = null;
     if (b && b.id === a.id) {
-      if (b.signatureHash !== a.signatureHash) change = symbolChange(laneId, a, "signature_changed", b);
-      else if (b.bodyHash !== a.bodyHash) change = symbolChange(laneId, a, "body_changed", b);
+      if (b.signatureHash !== a.signatureHash) {
+        change = symbolChange(laneId, a, "signature_changed", b);
+        if (additiveShape(b.shape, a.shape)) change.additive = true;
+      } else if (b.bodyHash !== a.bodyHash) change = symbolChange(laneId, a, "body_changed", b);
     } else if (!partial) {
       result.added.push(a);
       if (silenced) result.suppressedSymbols.set(a.id, silenced);

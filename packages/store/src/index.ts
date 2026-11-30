@@ -37,6 +37,9 @@ const MIGRATIONS = [
   // v2: where transcript parsing left off per path, so repeated Stop/SessionEnd hooks (incl. --resume with a
   // new session id writing to the same transcript) never double-count usage.
   "CREATE TABLE transcript_cursor (path TEXT PRIMARY KEY, offset INTEGER NOT NULL);",
+  // v3: parse results and change sets now carry shape members and `additive` (R6 precision); drop the cached ones
+  // so they are computed again rather than read without it.
+  "DELETE FROM parse_cache; DELETE FROM change_sets;",
 ];
 
 export interface LaneRecord {
