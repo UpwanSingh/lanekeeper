@@ -5,7 +5,9 @@ description: The Lanekeeper MCP server for agents without Claude Code hooks, and
 
 `lanekeeper mcp` runs a [Model Context Protocol](https://modelcontextprotocol.io) server over stdio. Any agent that
 speaks MCP can ask Lanekeeper before it changes shared code. `lk init` registers it for Claude Code
-(`.mcp.json`) and Cursor (`.cursor/mcp.json`).
+(`.mcp.json`) and Cursor (`.cursor/mcp.json`). It is listed in the official
+[MCP Registry](https://registry.modelcontextprotocol.io) as `io.github.UpwanSingh/lanekeeper`, backed by the npm
+package `lanekeeper`.
 
 ## Tools
 
