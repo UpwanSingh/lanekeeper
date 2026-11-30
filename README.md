@@ -16,6 +16,8 @@ lk init
 Without Node, `curl -fsSL https://lanekeeper.dev/install | sh` installs the signed single-file binary for macOS,
 Linux or Windows from the [latest release](https://github.com/UpwanSingh/lanekeeper/releases/latest).
 
+![Lanekeeper in a terminal: lk status shows a high R2 SIGNATURE_BREAK clash between lanes moscow and berlin over login(), and lk explain gives the new signature and what to do](https://lanekeeper.dev/demo.svg)
+
 ## The problem
 
 Claude works in one git worktree and adds an option to `login()`. Cursor works in another and writes a report that

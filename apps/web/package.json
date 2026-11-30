@@ -11,6 +11,7 @@
     "audit": "node scripts/audit.ts",
     "contrast": "node scripts/contrast.ts",
     "typecheck": "node scripts/generate.ts && astro check",
+    "demo-svg": "node scripts/demo-svg.ts",
     "lighthouse": "node scripts/lighthouse.ts"
   },
   "dependencies": {
