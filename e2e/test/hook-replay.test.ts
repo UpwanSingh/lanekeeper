@@ -149,7 +149,7 @@ describe("recorded Claude Code hook payloads", () => {
     expectWithinBudget("pre-tool-use hook p95 with a warm daemon", p95, 100);
   });
 
-  it("fails open when the daemon is killed, then recovers", () => {
+  it("fails open when the daemon is killed, then recovers", async () => {
     const pid = Number(readFileSync(join(repo.dir, ".git/lanekeeper/daemon.pid"), "utf8"));
     process.kill(pid, "SIGKILL");
     // The hook restarts the daemon in the background. Whether the fresh daemon answers within the 250 ms
@@ -158,16 +158,22 @@ describe("recorded Claude Code hook payloads", () => {
     expect(r.code).toBe(0);
     expect(r.ms).toBeLessThan(1000);
     if (r.out) expect(JSON.parse(r.out).hookSpecificOutput.hookEventName).toBe("PreToolUse");
+    // The fresh daemon answers once its first index is done: about a second here, up to ~20 s on the Windows CI
+    // runner (its first `lk status` takes 17 s, see packages/cli/vitest.config.ts). Poll for up to a minute.
     let out = "";
-    for (let i = 0; i < 50 && !out; i++) {
+    for (const until = Date.now() + 60_000; !out && Date.now() < until; ) {
       out = hook("pre-tool-use-write").out;
-      if (!out) spawnSync("sleep", ["0.1"]);
+      if (!out) await new Promise((r) => setTimeout(r, 100));
     }
-    // When the fresh daemon never answers, its log says why (a start-up failure is only written there).
-    expect(
-      out,
-      out ? undefined : `no answer after the restart; daemon log:\n${lk("daemon", "logs").stdout}`,
-    ).toMatch(/R2 SIGNATURE_BREAK/);
+    // When the fresh daemon never answers within the hooks' deadline, say whether it answers at all (lk status has
+    // no hook deadline) and how long that takes, and what its log says (a start-up failure is only written there).
+    const why = () => {
+      const t = performance.now();
+      const status = lk("status");
+      const waited = Math.round(performance.now() - t);
+      return `no answer within the hook deadline after the restart; lk status then took ${waited} ms (exit ${status.status}): ${status.stdout.slice(0, 300)}${status.stderr}\ndaemon log:\n${lk("daemon", "logs").stdout}`;
+    };
+    expect(out, out ? undefined : why()).toMatch(/R2 SIGNATURE_BREAK/);
   });
 
   it("says nothing and stays within its deadline when the daemon hangs", async () => {
