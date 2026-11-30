@@ -1,6 +1,7 @@
 // The self-hosted Lanekeeper API (PLAN.md §27). Runs the same Hono routes as the Cloudflare host against a
 // node:sqlite-backed `Db`, and team sync on the same room core as the cloud's Durable Object (room.ts).
 
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import type { IncomingMessage, Server } from "node:http";
 import { dirname, join } from "node:path";
@@ -11,6 +12,7 @@ import type { AppEnv } from "@lanekeeper/cloud/auth";
 import { d1 } from "@lanekeeper/cloud/db";
 import { syncSeats } from "@lanekeeper/cloud/seats";
 import { openServerDb } from "./db.ts";
+import { type License, LicenseError, resolveLicense } from "./license.ts";
 import { NodeRooms } from "./room.ts";
 
 /** The optional settings the routes read; nothing else from the environment reaches `c.env`. */
@@ -56,6 +58,8 @@ export interface ServerOptions {
   seatSyncIntervalMs?: number;
   /** One JSON line per request on stdout (method, path, status, duration; never the query string). */
   logRequests?: boolean;
+  /** Most users the server may hold (the license's seats); unlimited when absent. The CLI entry always sets it. */
+  seatLimit?: number;
 }
 
 export interface RunningServer {
@@ -117,7 +121,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     );
   const port = opts.port ?? Number(process.env.PORT ?? 8080);
   const hostname = opts.hostname ?? process.env.HOST ?? "127.0.0.1";
-  const { db, close: closeDb } = await openServerDb(opts.databasePath);
+  const { db, close: closeDb } = await openServerDb(opts.databasePath, { seatLimit: opts.seatLimit });
 
   // The routes read `c.env`. Only known optional keys are copied in, and the bindings come last, so an
   // environment variable can never replace the database, the room or the URLs.
@@ -191,6 +195,30 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   };
 }
 
+/**
+ * The license text from LANEKEEPER_LICENSE, else the file LANEKEEPER_LICENSE_FILE names, else `license.key` beside
+ * the database (in the Docker image: /data/license.key). Undefined when there is none.
+ */
+export function readLicenseText(env: NodeJS.ProcessEnv, databasePath: string): string | undefined {
+  if (env.LANEKEEPER_LICENSE?.trim()) return env.LANEKEEPER_LICENSE;
+  const file = env.LANEKEEPER_LICENSE_FILE ?? join(dirname(databasePath), "license.key");
+  if (existsSync(file)) return readFileSync(file, "utf8");
+  if (env.LANEKEEPER_LICENSE_FILE)
+    throw new LicenseError(`LANEKEEPER_LICENSE_FILE names ${file}, which doesn't exist`);
+  return undefined;
+}
+
+/** One line for the start-up log saying what the server runs under. */
+export function describeLicense(lic: License): string {
+  if (lic.state === "evaluation")
+    return `license: none, running as an evaluation (at most ${lic.seats} users). Set LANEKEEPER_LICENSE or put license.key beside the database.`;
+  const grace =
+    lic.state === "grace"
+      ? ` EXPIRED on ${lic.expires}; renew within the grace period`
+      : ` until ${lic.expires}`;
+  return `license: ${lic.licensee}, ${lic.seats} users,${grace} (${lic.id})`;
+}
+
 // CLI entry: `node src/main.ts`.
 if (import.meta.url === `file://${process.argv[1]}`) {
   const required = (name: string) => {
@@ -198,8 +226,19 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     if (!v) throw new Error(`${name} is required (see SETUP.md, "Self-hosted server").`);
     return v;
   };
+  const databasePath = process.env.DATABASE_PATH ?? "./lanekeeper.sqlite";
+  // A license that doesn't verify stops the server: running unlicensed by accident would hide the problem.
+  let license: License;
+  try {
+    license = resolveLicense(readLicenseText(process.env, databasePath));
+  } catch (err) {
+    console.error(`Lanekeeper server: ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  }
+  console.log(describeLicense(license));
   const server = await startServer({
-    databasePath: process.env.DATABASE_PATH ?? "./lanekeeper.sqlite",
+    seatLimit: license.seats,
+    databasePath,
     apiUrl: required("API_URL"),
     appUrl: required("APP_URL"),
     env: process.env,

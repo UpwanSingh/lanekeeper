@@ -225,6 +225,20 @@ test's daemon exited during start-up (code 2) once (PR #12) and passed in the ot
 matches the start-up race described in `stopDaemon` (a daemon started while the previous one still holds its files
 exits).
 
+## Self-host license keys (2026-11-30)
+
+ADR 0029. The self-hosted server verifies an Ed25519-signed license (`LK1.<payload>.<signature>`: licensee, seats,
+issue and expiry dates) offline at start-up against the public key in `apps/server/src/license.ts`. A license that
+doesn't verify stops the server; past its expiry date it keeps starting for 14 days, then refuses; without one the
+server runs as a 3-user evaluation. Seats count the distinct people in at least one organization: a TEMP trigger on the
+server's own SQLite connection refuses a new `memberships` row for a person not yet in any org once that many are,
+so creating an org, invites, SSO and SCIM are all covered, removing a member frees a seat, and the shared schema
+stays the cloud's; the shared error handler answers it with `403 seat_limit`. The owner issues
+licenses with `scripts/license/issue.ts`; the private key is on the owner's machine only (SETUP.md). Tests: license
+verification (valid, edited payload, wrong key, malformed, grace, evaluation), seats (a third person refused, a member
+can still create another org), license sources and the start-up line; the CLI entry checked by hand with a bad, a
+missing and a valid license; the docker compose self-host E2E runs as an evaluation (two users).
+
 ## Environment (build machine)
 
 - macOS 26.7 arm64, Node 26.12.1, pnpm 12.23 (installed globally via npm; no corepack in Node 26), git 2.56.
@@ -310,10 +324,6 @@ exits).
 - M0: the 3-OS CI matrix has not run — pushing is not authorized in this build. Local macOS arm64 only.
 
 ## Follow-ups
-
-- Self-host license key (ADR 0026, PLAN §27): apps/server is now proprietary and needs a written agreement, but it
-  doesn't check an Ed25519-signed license key yet, so the restriction is legal only. Add the key check (signed by
-  the owner's key, verified offline at start-up, with an expiry and a seat count).
 
 - Fixed in M4: intermittent snapshot misses (git racy-clean protection lost on the copied index) — see ADR 0003. Regression test forces second-granularity stat checks.
 

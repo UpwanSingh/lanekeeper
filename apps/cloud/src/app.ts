@@ -159,6 +159,14 @@ const json = <S extends z.ZodType>(schema: S) => valid("json", schema);
 
 app.onError((err, c) => {
   if (err instanceof HTTPException) return err.getResponse();
+  // The self-hosted server's seat limit (apps/server/src/db.ts): its license has no seat left for a new user.
+  if (err instanceof Error && err.message.includes("lanekeeper_seat_limit"))
+    return apiError(
+      c,
+      403,
+      "seat_limit",
+      "This Lanekeeper server's license has no free seat. Ask your administrator.",
+    );
   const route = routePath(c, -1);
   console.error(
     JSON.stringify({

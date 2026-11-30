@@ -181,6 +181,25 @@ linking with `lk sync on`, and seeing each other's clash.
    `TRUST_PROXY=1` when a proxy really is in front: otherwise clients could write the header themselves.
 4. Nothing else changes for clients: `lk login --server https://lanekeeper.internal`, the Action's
    `cloud-api-url`, and the dashboard's `VITE_API_URL` all point at the self-host.
+5. License (ADR 0029): set `LANEKEEPER_LICENSE` to the license text, or save it as `license.key` beside the
+   database (in Docker: `/data/license.key`, or point `LANEKEEPER_LICENSE_FILE` at it). The server verifies it
+   offline at start-up and logs whose license it runs under and until when; it keeps starting for 14 days after
+   the expiry date, then refuses. A license that doesn't verify stops the server. Without a license it runs as an
+   evaluation with at most 3 users. Seats count the people who belong to at least one organization: once that many
+   do, adding another person (creating an org, accepting an invite, SSO or SCIM) gets `403 seat_limit`. Members
+   keep working, and removing a member frees their seat.
+
+### Self-host licenses (owner)
+
+The license-signing key is an Ed25519 pair made on 2026-11-30. The private half is
+`~/.config/lanekeeper/license-signing.pem` on the owner's machine (mode 600, never committed); keep a copy in a
+password manager, because losing it means re-keying every customer. The public half is `LICENSE_PUBLIC_KEY` in
+`apps/server/src/license.ts`.
+
+- Issue a license: `node scripts/license/issue.ts --licensee "Acme Corp" --seats 50 --expires 2027-12-31`. It
+  prints the license (send it to the customer) and checks it against the key the server ships with.
+- Rotate the key: generate a new pair, replace `LICENSE_PUBLIC_KEY`, release, and re-issue every customer's
+  license; licenses from the old key stop verifying on servers running the new release.
 
 ### Single sign-on, SCIM and verified domains (per org)
 

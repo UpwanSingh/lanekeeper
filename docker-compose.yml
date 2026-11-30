@@ -24,6 +24,9 @@ services:
       # Local testing only: honored only while API_URL is http://localhost or 127.0.0.1, and only for clients on
       # the server's own loopback (`docker compose exec server ...`), never through the published port.
       DEV_LOGIN: ${DEV_LOGIN:-}
+      # The license text (SETUP.md, "Self-hosted server"); or save it as license.key in the data volume. Without one
+      # the server runs as an evaluation with at most 3 users.
+      LANEKEEPER_LICENSE: ${LANEKEEPER_LICENSE:-}
     volumes:
       - lanekeeper-data:/data
     restart: unless-stopped
