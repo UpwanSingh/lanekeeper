@@ -205,6 +205,26 @@ CI on both PRs: everything green except the hook p95 gate on the shared macOS an
 with bare node at 65–88 ms; Windows ~370 ms), as recorded under "Open questions"; the same gate fails on master.
 A hooks test that slept 700 ms for the watcher flaked once on macOS; it now waits for the clash (PR #11).
 
+## Release 0.2.2: MCP Registry, plugin directory readiness, dependency majors (2026-11-30)
+
+0.2.2 (PRs #12, #14, #15, #16; the website's docs #13) lists `lanekeeper mcp` in the official MCP Registry as
+`io.github.UpwanSingh/lanekeeper`: `server.json` at the root, `mcpName` in the CLI's package.json (the registry
+checks it in the published package), and a release.yml `mcp-registry` job (mcp-publisher v1.8.21 verified against
+its Sigstore bundle, GitHub OIDC login, no secret) that waits for npm to serve the version before publishing; the
+first attempt ran seconds after npm accepted 0.2.2 and was refused, a re-run published it. `pnpm release:version`
+(changesets/action v2's `version-script`; the PR first used v1's `version` input, which v2 refuses, fixed in #14)
+copies the version into server.json and the plugin manifests, and a CLI test fails on drift. The plugin has the
+release's version and a 512 px icon; `claude plugin validate ./plugin --strict` passes. Verified from scratch: npm
+0.2.2 (with mcpName), the curl installer (signature verified), the tap formula, the Action's `v1` = `v0.2.2`, the
+GitHub Release, and the registry search returning 0.2.2. Dependabot's #2 (self-host image on Node 26) and #4 (five
+action majors) were re-applied on current master as #17 and #18 and the originals closed; Lanekeeper's own PR
+check flagged #18 against #4 (R4 on two workflows), as it should. #17 was verified with `scripts/selfhost-e2e.ts`
+on the Node 26 image (not in CI); #18 with a full release dry run on the new actions (run 46360758855).
+CI on these PRs: only the known timing failures under "Open questions", plus one new one-off on Windows: the MCP
+test's daemon exited during start-up (code 2) once (PR #12) and passed in the other run on the same commit, which
+matches the start-up race described in `stopDaemon` (a daemon started while the previous one still holds its files
+exits).
+
 ## Environment (build machine)
 
 - macOS 26.7 arm64, Node 26.12.1, pnpm 12.23 (installed globally via npm; no corepack in Node 26), git 2.56.
@@ -252,7 +272,8 @@ A hooks test that slept 700 ms for the watcher flaked once on macOS; it now wait
   hunk" once took 231 ms against its 200 ms bound. That bound guards against quadratic collapsing; a sturdier form
   would compare against a smaller input timed in the same run (linear growth), which keeps its intent. Not
   changed yet. Functional suites pass on all three systems; the release builds and smoke-tests on all five
-  platforms.
+  platforms. Also seen once on Windows (2026-11-30): the MCP claim test's daemon exited during start-up (code 2),
+  the restart race `stopDaemon` describes; it passed in the other run on the same commit.
 
 - Windows hook latency (needs the owner): the hook misses the 100 ms p95 budget on the GitHub Windows runner
   because starting Node there takes several hundred ms. The test is not relaxed (CLAUDE.md rule 3). Options: make
