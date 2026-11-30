@@ -109,6 +109,11 @@ export const SymbolChangeSchema = z.object({
   /** Arity before/after for callables, so rules can tell compatible signature changes from breaking ones. */
   arityBefore: AritySchema.optional(),
   arityAfter: AritySchema.optional(),
+  /**
+   * A shape change (class, interface, object type) that keeps every member and only adds members declared
+   * optional: code that builds or reads the old shape still compiles, so R6 doesn't warn.
+   */
+  additive: z.boolean().optional(),
   /** Local only: the new signature text, used in agent-facing messages. Stripped before sync. */
   signatureText: z.string().optional(),
   /** Local only: line range of the symbol in the lane's current version. */

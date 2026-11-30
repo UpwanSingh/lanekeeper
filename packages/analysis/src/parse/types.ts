@@ -48,6 +48,12 @@ export interface RouteDecl {
 
 export interface ParsedSymbol extends SymbolDef {
   arity?: Arity;
+  /**
+   * Classes, interfaces and object-shaped types: a hash of what must stay the same (type parameters, heritage, the
+   * constructor) and one hash per member, `?`-suffixed when the member is optional, so a change that only adds
+   * members can be told from one that alters them (R6).
+   */
+  shape?: { fixed: string; members: string[] };
 }
 
 /**

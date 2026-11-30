@@ -72,6 +72,54 @@ describe("symbol changes", () => {
     expect(cs.files).toEqual([expect.objectContaining({ path: "src/auth.ts", status: "M" })]);
   });
 
+  it("marks a shape change that only adds optional members as additive (R6 precision)", async () => {
+    const TYPES = `export interface Options { res?: Response; message?: string }
+
+export type Point = { x: number; y: number };
+
+export class HttpError extends Error {
+  readonly status: number;
+  constructor(status: number, options: Options = {}) {
+    super(options.message);
+    this.status = status;
+  }
+}
+`;
+    const { repo, ctx } = await setup({ "src/types.ts": TYPES });
+    const { cs } = await laneSet(ctx, repo, "a", {
+      "src/types.ts": TYPES.replace("message?: string }", "message?: string; headers?: HeadersInit }")
+        .replace("y: number };", "y: number; label?: string };")
+        .replace("readonly status: number;", "readonly status: number;\n  readonly headers?: HeadersInit;"),
+    });
+    for (const id of ["ts:src/types.ts#Options", "ts:src/types.ts#Point", "ts:src/types.ts#HttpError"])
+      expect(change(cs, id), id).toMatchObject({ changeType: "signature_changed", additive: true });
+  });
+
+  it("doesn't mark a shape change as additive when it adds a required member or changes an existing one", async () => {
+    const TYPES = `export interface Options { res?: Response; message?: string }
+
+export type Point = { x: number; y: number };
+
+export class HttpError extends Error {
+  constructor(status: number) {
+    super(String(status));
+  }
+}
+`;
+    const { repo, ctx } = await setup({ "src/types.ts": TYPES });
+    const { cs } = await laneSet(ctx, repo, "a", {
+      "src/types.ts": TYPES.replace("message?: string }", "message?: string; headers: HeadersInit }")
+        .replace("y: number };", "y: string };")
+        .replace("constructor(status: number)", "constructor(status: number, cause: unknown)")
+        .replace(
+          "export class HttpError extends Error {",
+          "export class HttpError extends Error {\n  retryable = false;",
+        ),
+    });
+    for (const id of ["ts:src/types.ts#Options", "ts:src/types.ts#Point", "ts:src/types.ts#HttpError"])
+      expect(change(cs, id)?.additive, id).not.toBe(true);
+  });
+
   it("detects body changes, additions and removals, including uncommitted and untracked work", async () => {
     const { repo, ctx } = await setup({ "src/auth.ts": AUTH });
     const { cs } = await laneSet(ctx, repo, "a", {

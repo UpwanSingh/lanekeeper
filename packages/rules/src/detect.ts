@@ -219,6 +219,8 @@ function laneIndex(set: LaneChangeSet): LaneIndex {
       const isSig = change.changeType === "signature_changed";
       if (!isSig && !GONE.has(change.changeType)) continue;
       const rule: RuleId = !isSig ? "R3" : CALLABLE.has(change.kind) ? "R2" : "R6";
+      // A shape that only gained members still accepts every use of the old one.
+      if (rule === "R6" && change.additive) continue;
       if (silenced(change, rule)) continue;
       const short = shortName(change.symbolId);
       push(index.apiBySymbol, change.symbolId, index.api.length);

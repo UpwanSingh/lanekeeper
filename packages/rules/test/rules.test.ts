@@ -450,6 +450,14 @@ describe("R6 TYPE_SHAPE_CHANGE", () => {
     expect(c).toMatchObject({ severity: "warn", confidence: 0.8 });
   });
 
+  it("stays quiet when the shape change only adds members (additive), and warns again when it isn't", () => {
+    const use = cs("B", { referencesAdded: [ref("B", iface, { targetName: "Session" })] });
+    const additive = change("A", iface, "signature_changed", { kind: "interface", additive: true });
+    expect(detect([cs("A", { symbolChanges: [additive] }), use])).toEqual([]);
+    const breaking = change("A", iface, "signature_changed", { kind: "interface", additive: false });
+    expect(only(detect([cs("A", { symbolChanges: [breaking] }), use]), "R6").severity).toBe("warn");
+  });
+
   it("ignores body-only changes to types", () => {
     expect(
       detect([

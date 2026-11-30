@@ -46,7 +46,8 @@ export const RULES: RuleDoc[] = [
     where: "local only",
   }),
   rule("R6", {
-    catches: "One lane changes the shape of a type or class another lane starts using.",
+    catches:
+      "One lane changes the shape of a type or class another lane starts using. Adding only optional members doesn't count.",
     severity: "warn",
     example: { a: "adds a required field to User", b: "builds a User object in seed.ts" },
     where: "local and CI",

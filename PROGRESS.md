@@ -239,6 +239,18 @@ verification (valid, edited payload, wrong key, malformed, grace, evaluation), s
 can still create another org), license sources and the start-up line; the CLI entry checked by hand with a bad, a
 missing and a valid license; the docker compose self-host E2E runs as an evaluation (two users).
 
+## R6 precision: additive shape changes (2026-11-30)
+
+A shape change (class, interface, object type) that keeps every member unchanged and only adds members declared
+optional is marked `additive` on the symbol change, and R6 skips it: code built against the old shape still
+compiles. The TypeScript parser records each class field, index signature and interface/object-type member as its
+own hash (`?`-suffixed when optional) next to a hash of what must stay fixed (type parameters, heritage,
+constructor); merged declarations get none and stay conservative. A plain new field, as in JavaScript, still warns
+(a subclass in another lane may declare the same name), which keeps `r6-js-class-field-001` and
+`r6-js-extends-001`. Bench: R6/warn precision 91.7% → 100% with recall unchanged at 91.7%; warn precision overall
+98.1% → 100%; `real-hono-httpexception-headers-neg-001` now passes. Store migration v3 drops cached parse results and
+change sets so they are recomputed with the new fields. Perf budgets met.
+
 ## Environment (build machine)
 
 - macOS 26.7 arm64, Node 26.12.1, pnpm 12.23 (installed globally via npm; no corepack in Node 26), git 2.56.
@@ -340,7 +352,6 @@ missing and a valid license; the docker compose self-host E2E runs as an evaluat
 - Turbo `typecheck` now depends on upstream typechecks (a cached bench typecheck hid an engine API change).
 - Claims aren't tied to agent sessions yet (CLI and MCP send no session id), so session renewal/release never applies; docs now say claims last for their TTL.
 - `languages` config field is reserved (not read); described as such.
-- R6 precision: mark additive shape changes (new optional fields only) so they don't warn (hono-httpexception-headers-neg).
 
 - `catFileBatch` could fold into `runGit` once `runGit` supports stdin input and Buffer output (simplify finding, deferred).
 
