@@ -163,11 +163,15 @@ describe("recorded Claude Code hook payloads", () => {
       out = hook("pre-tool-use-write").out;
       if (!out) spawnSync("sleep", ["0.1"]);
     }
-    // When the fresh daemon never answers, its log says why (a start-up failure is only written there).
-    expect(
-      out,
-      out ? undefined : `no answer after the restart; daemon log:\n${lk("daemon", "logs").stdout}`,
-    ).toMatch(/R2 SIGNATURE_BREAK/);
+    // When the fresh daemon never answers within the hooks' deadline, say whether it answers at all (lk status has
+    // no hook deadline) and how long that takes, and what its log says (a start-up failure is only written there).
+    const why = () => {
+      const t = performance.now();
+      const status = lk("status");
+      const waited = Math.round(performance.now() - t);
+      return `no answer within the hook deadline after the restart; lk status then took ${waited} ms (exit ${status.status}): ${status.stdout.slice(0, 300)}${status.stderr}\ndaemon log:\n${lk("daemon", "logs").stdout}`;
+    };
+    expect(out, out ? undefined : why()).toMatch(/R2 SIGNATURE_BREAK/);
   });
 
   it("says nothing and stays within its deadline when the daemon hangs", async () => {
