@@ -15,7 +15,8 @@ const MOVE = "*** Move to: ";
 
 /** The file edits in an apply_patch text, paths resolved against `cwd`; [] for anything that isn't a patch. */
 export function patchEdits(text: string, cwd: string): PatchEdit[] {
-  const lines = text.trim().split("\n");
+  // A patch written on Windows may use CRLF line endings.
+  const lines = text.trim().split(/\r?\n/);
   if (lines[0]?.trim() !== "*** Begin Patch") return [];
   const out: PatchEdit[] = [];
   const at = (path: string) => (isAbsolute(path) ? path : resolve(cwd, path));

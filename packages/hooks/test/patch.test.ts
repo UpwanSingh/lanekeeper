@@ -1,7 +1,10 @@
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { patchEdits } from "../src/patch.ts";
 
-// The apply_patch format, as codex-rs/apply-patch/src/parser.rs defines it (ADR 0030).
+// The apply_patch format, as codex-rs/apply-patch/src/parser.rs defines it (ADR 0030). Relative paths resolve
+// against the session cwd the platform's way (C:\\… on Windows).
+const at = (cwd: string, path: string) => resolve(cwd, path);
 describe("patchEdits", () => {
   it("turns an update hunk's chunks into string replacements on the absolute path", () => {
     const patch = [
@@ -16,7 +19,7 @@ describe("patchEdits", () => {
     ].join("\n");
     expect(patchEdits(patch, "/repo")).toEqual([
       {
-        file: "/repo/src/app.ts",
+        file: at("/repo", "src/app.ts"),
         edits: [
           {
             oldString: 'export function main() {\n  return login("x");\n}',
@@ -66,13 +69,16 @@ describe("patchEdits", () => {
       "*** End Patch",
     ].join("\n");
     expect(patchEdits(patch, "/repo")).toEqual([
-      { file: "/repo/src/a.ts", edits: [{ oldString: "one", newString: "uno", replaceAll: false }] },
+      { file: at("/repo", "src/a.ts"), edits: [{ oldString: "one", newString: "uno", replaceAll: false }] },
     ]);
   });
 
   it("tolerates surrounding whitespace and returns nothing for text that isn't a patch", () => {
     expect(patchEdits("  *** Begin Patch\n*** Add File: x.ts\n+a\n*** End Patch  \n", "/r")).toEqual([
-      { file: "/r/x.ts", content: "a\n" },
+      { file: at("/r", "x.ts"), content: "a\n" },
+    ]);
+    expect(patchEdits("*** Begin Patch\r\n*** Add File: y.ts\r\n+b\r\n*** End Patch\r\n", "/r")).toEqual([
+      { file: at("/r", "y.ts"), content: "b\n" },
     ]);
     expect(patchEdits("echo hello", "/r")).toEqual([]);
     expect(patchEdits("", "/r")).toEqual([]);
