@@ -31,5 +31,6 @@ wrangler apps/cloud d1 migrations apply "lanekeeper-$env" --remote --env "$env"
 wrangler apps/cloud deploy --env "$env"
 VITE_API_URL="$api" pnpm --filter dashboard build
 wrangler apps/dashboard deploy --env "$env"
-code=$(curl -s -o /dev/null -w '%{http_code}' "$api/health" || true)
-echo "deploy-cloud: $env deployed; $api/health answered $code"
+# A new custom domain can take a few minutes to resolve everywhere; 000 then means "not yet", not "down".
+code=$(curl -s -o /dev/null -w '%{http_code}' "$api/v1/health" || true)
+echo "deploy-cloud: $env deployed; $api/v1/health answered $code"
