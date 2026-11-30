@@ -31,7 +31,7 @@ export const PLANS: Plan[] = [
     price: "$24",
     per: "per active developer / month",
     annual: "$20 billed annually",
-    summary: "Lanes on different machines see each other, live. The hosted service isn't open yet.",
+    summary: "Lanes on different machines see each other, live. 14 days free, no card needed.",
     includes: [
       "Everything in Free",
       "Cross-machine lane sync",
@@ -39,14 +39,14 @@ export const PLANS: Plan[] = [
       "GitHub Action on private repositories",
       "90 days of history",
     ],
-    cta: { label: "Read about Team sync", href: "/docs/team-sync" },
+    cta: { label: "Start the free trial", href: "https://app.lanekeeper.dev" },
   },
   {
     id: "enterprise",
     name: "Enterprise",
     price: "Custom",
     per: "annual contract",
-    summary: "Control over what agents may touch, and proof of what they did. Parts are still being built.",
+    summary: "Control over what agents may touch, and proof of what they did.",
     includes: [
       "Everything in Team",
       "Org-level policies",
