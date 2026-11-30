@@ -3,11 +3,15 @@ title: Changelog
 description: "What changed in each Lanekeeper release: the CLI and daemon, agent hooks and the MCP server, the GitHub Action, and the team service."
 ---
 
-## Unreleased
+## 0.3.0 (2026-11-30)
 
 - Codex hooks: `lk init` writes `.codex/hooks.json`, and Lanekeeper checks each `apply_patch` edit before Codex
   writes it (every file in the patch), briefs sessions, and reports new clashes after the edit. Codex runs them once
   you trust them with `/hooks`.
+- Fewer false warnings: R6 no longer warns when a type, interface or class only gains members declared optional
+  (code built against the old shape still compiles). A plain new field still warns.
+- Self-hosted server: an offline Ed25519 license sets its seats (people in at least one organization); without one
+  it runs as a three-person evaluation. See [Self-hosting](/docs/self-host#license).
 
 ## 0.2.2 (2026-11-30)
 
