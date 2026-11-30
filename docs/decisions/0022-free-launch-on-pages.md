@@ -85,3 +85,11 @@ by Cloudflare); `workers.dev` and preview URLs are off. `pnpm deploy:web` runs w
 never reads the API's config, and refuses to deploy unless the config's custom domain is SITE_URL's host. First
 deployed 2026-11-28 (version e4dbee92); verified live: HTTP→HTTPS 301, security headers, 404 status, trailing-slash
 307, `/docs` 301, `security.txt`, `llms.txt`, Markdown mirrors with `X-Robots-Tag: noindex`, sitemap.
+
+## Amendment (2026-11-30): www redirects to the apex
+
+`www.lanekeeper.dev` had no DNS record, so it didn't resolve. The wrangler login has `zone:read` only (no DNS or
+Redirect Rules), but `workers_routes:write` lets a Worker take a custom domain with its DNS record and certificate,
+as the site does. So a second, tiny Worker, `lanekeeper-www` (`apps/web/www`), owns `www.lanekeeper.dev` and answers
+every request with a 301 to the same path and query on `https://lanekeeper.dev`, the canonical host. Only www
+requests invoke it; the site stays script-free. `pnpm deploy:web` deploys it after the site.
