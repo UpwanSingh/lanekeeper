@@ -1,6 +1,6 @@
 {
   "name": "@lanekeeper/mcp",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": true,
   "description": "Lanekeeper MCP server (stdio) for Cursor, Codex and any MCP-capable agent",
   "license": "Apache-2.0",

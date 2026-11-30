@@ -1,5 +1,12 @@
 # @lanekeeper/room
 
+## 0.2.2
+
+### Patch Changes
+
+- @lanekeeper/protocol@0.2.2
+  - @lanekeeper/rules@0.2.2
+
 ## 0.2.1
 
 ### Patch Changes

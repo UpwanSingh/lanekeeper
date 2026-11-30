@@ -1,6 +1,6 @@
 {
   "name": "@lanekeeper/hooks",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": true,
   "description": "Claude Code hook handlers for Lanekeeper (thin: they ask the daemon and fail open)",
   "license": "Apache-2.0",
