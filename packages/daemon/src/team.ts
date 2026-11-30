@@ -11,23 +11,25 @@ import { type Engine, loadConfig } from "./engine.ts";
 import { daemonPaths, lanekeeperHome } from "./paths.ts";
 import { SyncClient, type SyncLink } from "./sync.ts";
 
+/** The hosted team service, on the domain the project owns (ADR 0022). */
+export const HOSTED_API_URL = "https://api.lanekeeper.dev";
+
 export const NO_SERVER_MESSAGE =
-  "No team server configured: pass --server <url> or set LANEKEEPER_API_URL (the hosted Lanekeeper service isn't open yet).";
+  "This machine is signed in to more than one team server: pass --server <url> or set LANEKEEPER_API_URL to choose.";
 
 /**
  * The team server: the override (`--server`), else LANEKEEPER_API_URL, else the one server this machine is signed
- * in to. There is no default: no hosted service runs on a domain Lanekeeper owns yet, and a token or lane data
- * must never go to a server nobody chose.
+ * in to, else the hosted service when it is signed in nowhere. Signed in to several servers, none is picked for
+ * the user (a token or lane data must never go to a server they didn't choose).
  */
 export function apiUrl(override?: string): string {
-  const chosen = override || process.env.LANEKEEPER_API_URL || onlySignedInServer();
+  const servers = Object.keys(readCredentials().servers);
+  const chosen =
+    override ||
+    process.env.LANEKEEPER_API_URL ||
+    (servers.length === 1 ? servers[0] : servers.length === 0 ? HOSTED_API_URL : undefined);
   if (!chosen) throw new Error(NO_SERVER_MESSAGE);
   return trimSlashes(chosen);
-}
-
-function onlySignedInServer(): string | undefined {
-  const servers = Object.keys(readCredentials().servers);
-  return servers.length === 1 ? servers[0] : undefined;
 }
 
 /** `url` without trailing slashes (a loop, not a regex: linear on any input). */

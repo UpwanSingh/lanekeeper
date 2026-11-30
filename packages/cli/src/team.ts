@@ -28,7 +28,7 @@ const SERVER_OPTION: CommandDef["options"] extends (infer O)[] | undefined ? O :
   name: "server",
   type: "string",
   description:
-    "Team server URL (or LANEKEEPER_API_URL; default: the one server you signed in to). There is no hosted server yet.",
+    "Team server URL (or LANEKEEPER_API_URL; default: the one server you signed in to, else https://api.lanekeeper.dev).",
 };
 
 const ApiError = z.object({ error: z.object({ code: z.string(), message: z.string() }) });
@@ -77,9 +77,8 @@ function signedIn(server: string): { token: string; login: string } {
 }
 
 /**
- * The --server option's value, else LANEKEEPER_API_URL, else the one server this machine is signed in to (the
- * daemon's own rule, apiUrl). There is no built-in default: no hosted service exists yet, and a default on a domain
- * the project doesn't own would send sign-ins and lane data to whoever registers it.
+ * The --server option's value, else LANEKEEPER_API_URL, else the one server this machine is signed in to, else the
+ * hosted service (the daemon's own rule, apiUrl). Signed in to several servers, the user has to choose.
  */
 function serverOf(ctx: Ctx): string {
   try {
@@ -88,7 +87,7 @@ function serverOf(ctx: Ctx): string {
     if (!(err instanceof Error) || err.message !== NO_SERVER_MESSAGE) throw err;
     throw new TeamError(
       "no_server",
-      "No team server is configured: there is no hosted Lanekeeper service yet. Pass --server <url> (or set LANEKEEPER_API_URL) for a self-hosted server; after lk login --server <url>, the other team commands use that server.",
+      "This machine is signed in to more than one team server. Pass --server <url> (or set LANEKEEPER_API_URL) to choose; lk logout --server <url> removes one.",
     );
   }
 }
