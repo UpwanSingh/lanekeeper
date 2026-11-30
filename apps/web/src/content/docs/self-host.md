@@ -38,9 +38,25 @@ unprivileged user and has a health check (`/v1/health`).
 | `PORT` | The published port (default 8080). |
 | `LANEKEEPER_BIND` | The host address the port is published on (default `127.0.0.1`, this machine only). |
 | `LOG_REQUESTS=0` | Stop the one-JSON-line-per-request log on stdout. |
+| `LANEKEEPER_LICENSE` | Your license text (or save it as `license.key` on the data volume). |
 
 Point everything at it: `lk login --server https://lanekeeper.internal`, the GitHub Action's `cloud-api-url`, and
 the dashboard's `VITE_API_URL`.
+
+## License
+
+Your Enterprise agreement comes with a license: one line of text that starts with `LK1.`. Set it as
+`LANEKEEPER_LICENSE`, or save it as `license.key` on the data volume (`/data/license.key`). The server checks it
+when it starts, offline, and logs whose license it runs under and until when. Nothing is sent anywhere.
+
+- **Seats.** A seat is a person who belongs to at least one organization on the server. When every seat is taken,
+  adding someone new (creating an org, accepting an invite, single sign-on or SCIM) is refused with
+  `403 seat_limit`. Members already on the server keep working; removing a member frees their seat.
+- **Renewal.** After the expiry date the server keeps starting for 14 days, then stops until the new license is in
+  place.
+- **Evaluation.** Without a license the server runs with every feature and at most three people, so you can try it
+  first.
+- A license that has been edited or doesn't verify stops the server, with the reason in its log.
 
 ## Network
 
