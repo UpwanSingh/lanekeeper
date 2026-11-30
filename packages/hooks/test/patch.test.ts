@@ -44,7 +44,7 @@ describe("patchEdits", () => {
     ].join("\n");
     expect(patchEdits(patch, "/repo")).toEqual([
       {
-        file: "/repo/src/report.ts",
+        file: at("/repo", "src/report.ts"),
         content: 'import { login } from "./auth";\nexport const r = () => login("a");\n',
       },
       { file: "/repo/src/a.ts", edits: [{ oldString: "old", newString: "new", replaceAll: false }] },
