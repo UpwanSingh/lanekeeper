@@ -11,7 +11,18 @@ type Param = string | number | bigint | null | Uint8Array;
 const coerce = (params: unknown[]): Param[] =>
   params.map((p) => (typeof p === "boolean" ? (p ? 1 : 0) : (p as Param)));
 
-export async function openServerDb(path: string): Promise<{ db: Database; close(): void }> {
+/** Marks the error a full seat count raises; the shared routes answer it with 403 `seat_limit`. */
+export const SEAT_LIMIT_MESSAGE = "lanekeeper_seat_limit";
+
+/**
+ * Opens the server's database. With `seatLimit` (the license's seats), a trigger on this connection refuses to add
+ * a person to an organization once that many distinct people belong to one, whichever route adds them (creating an
+ * org, accepting an invite, SSO, SCIM). People already in an org are never refused; removing a member frees a seat.
+ */
+export async function openServerDb(
+  path: string,
+  opts: { seatLimit?: number | undefined } = {},
+): Promise<{ db: Database; close(): void }> {
   const raw = openDb(path);
   // Each migration runs once, recorded like wrangler records D1's: a restart must not re-create the tables.
   raw.exec(
@@ -29,6 +40,18 @@ export async function openServerDb(path: string): Promise<{ db: Database; close(
         new Date().toISOString(),
       ]);
     });
+  }
+
+  if (opts.seatLimit !== undefined) {
+    if (!Number.isInteger(opts.seatLimit) || opts.seatLimit < 1)
+      throw new Error(`invalid seat limit ${opts.seatLimit}`);
+    // TEMP: lives on this connection only, so the shared schema and migrations stay the same as the cloud's.
+    raw.exec(
+      `CREATE TEMP TRIGGER seat_limit BEFORE INSERT ON memberships
+         WHEN NEW.user_id NOT IN (SELECT user_id FROM memberships)
+          AND (SELECT count(DISTINCT user_id) FROM memberships) >= ${opts.seatLimit}
+         BEGIN SELECT RAISE(ABORT, '${SEAT_LIMIT_MESSAGE}'); END`,
+    );
   }
 
   /** A prepared+bound statement; `batch` reads `_exec` to run it inside one transaction. */
