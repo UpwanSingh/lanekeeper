@@ -294,7 +294,7 @@ change sets so they are recomputed with the new fields. Perf budgets met.
   behaviour, no answer after the kill; their failure messages now print the daemon log, to find the cause. On
   Windows, the MCP claim test's daemon once exited during start-up (code 2) and passed on a re-run. The protocol test
   "collapses a file with more hunks than the cap…" (231 and 418 ms against a 200 ms bound there) now checks that
-  collapsing grows linearly (24,000 vs 6,000 hunks, ratio under 10; 3.6–4.9 measured, quadratic would be ~16).
+  collapsing grows linearly (24,000 vs 3,000 hunks, ratio under 24; 9.4–10.7 measured, quadratic would be ~64).
 
 - Team sync's plan (ADR 0025): a hostile member can still make each room message cost ~100 ms within the caps,
   over the free plan's 10 ms CPU, and ordinary traffic at the rate limits can use up the free plan's account-wide
