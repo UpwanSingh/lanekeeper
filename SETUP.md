@@ -302,7 +302,8 @@ workflow with "dry-run" checked does the same in CI and smoke-tests each binary 
      then `sh scripts/deploy-cloud.sh <env>`. That applies the D1 migrations, deploys the API at `api.<env>` and the
      dashboard (`apps/dashboard/wrangler.jsonc`, a static-assets Worker built with that API) at `app.<env>`; the
      custom domains get their DNS records and certificates on the first deploy. Staging's D1 database
-     (`lanekeeper-staging`) exists; production's is created with `wrangler d1 create lanekeeper-production`.
+     (`lanekeeper-staging`) exists; production's (`lanekeeper-production`, in Eastern North America, near most
+     users) exists too.
      `node scripts/smoke-cloud.ts <api-url> <app-url>` then checks, from outside and without an account, what a
      stranger can reach: security headers, CORS for the dashboard only, dev sign-in and unsigned webhooks refused,
      the 1 MiB body limit, signed-out API and room requests refused, the device flow, and the dashboard's headers.

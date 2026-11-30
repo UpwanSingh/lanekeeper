@@ -67,7 +67,7 @@
         {
           "binding": "DB",
           "database_name": "lanekeeper-production",
-          "database_id": "REPLACE_AT_SETUP",
+          "database_id": "213a95a6-4416-46f4-99b5-5650646652f2",
           "migrations_dir": "migrations"
         }
       ],
