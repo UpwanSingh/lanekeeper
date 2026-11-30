@@ -78,10 +78,23 @@ describe("hunk limits", () => {
   });
 
   it("collapses a file with more hunks than the cap into spans that still cover every hunk", () => {
-    const hunks = Array.from({ length: 24_000 }, (_, i) => hunk(2 * i + 1));
-    const t = performance.now();
+    const many = (n: number) => Array.from({ length: n }, (_, i) => hunk(2 * i + 1));
+    const hunks = many(24_000);
     const synced = SyncedChangeSetSchema.parse(changeSet([{ path: "a.ts", hunks }]));
-    expect(performance.now() - t).toBeLessThan(200);
+    // Collapsing must stay linear: four times the hunks may cost about four times as long, where a quadratic
+    // collapse costs sixteen. Comparing two sizes timed in the same run (fastest of three each) holds on a slow or
+    // busy machine, where a fixed millisecond bound didn't (231 and 418 ms against 200 on the Windows CI runner).
+    const fastest = (n: number) => {
+      const input = changeSet([{ path: "a.ts", hunks: many(n) }]);
+      return Math.min(
+        ...[0, 1, 2].map(() => {
+          const t = performance.now();
+          SyncedChangeSetSchema.parse(input);
+          return performance.now() - t;
+        }),
+      );
+    };
+    expect(fastest(24_000) / fastest(6_000)).toBeLessThan(10);
     const out = synced.files[0]!.hunks;
     expect(out.length).toBeLessThanOrEqual(MAX_HUNKS_PER_FILE);
     for (const h of hunks) expect(covered(out, h)).toBe(true);
