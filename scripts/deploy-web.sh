@@ -33,3 +33,5 @@ trap 'rm -f "$changed"' EXIT
 node apps/web/scripts/indexnow.ts snapshot "$changed" || echo "indexnow: snapshot failed; the deploy goes on" >&2
 wrangler deploy
 node apps/web/scripts/indexnow.ts submit "$changed" || echo "indexnow: submit failed; the deploy is done" >&2
+# www.lanekeeper.dev → the apex (apps/web/www; ADR 0022 amendment).
+(cd apps/web/www && ../../cloud/node_modules/.bin/wrangler deploy)
