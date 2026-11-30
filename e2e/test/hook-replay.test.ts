@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type FixtureRepo, makeRepo } from "../fixtures/make-repo.ts";
+import { expectWithinBudget } from "../fixtures/timing.ts";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const BIN = join(ROOT, "packages/cli/dist/bin.js");
@@ -145,7 +146,7 @@ describe("recorded Claude Code hook payloads", () => {
     console.log(
       `pre-tool-use p50 ${times[15]!.toFixed(1)} ms, p95 ${p95.toFixed(1)} ms; bare node p95 ${bare.toFixed(1)} ms`,
     );
-    expect(p95).toBeLessThan(100);
+    expectWithinBudget("pre-tool-use hook p95 with a warm daemon", p95, 100);
   });
 
   it("fails open when the daemon is killed, then recovers", () => {
@@ -162,7 +163,11 @@ describe("recorded Claude Code hook payloads", () => {
       out = hook("pre-tool-use-write").out;
       if (!out) spawnSync("sleep", ["0.1"]);
     }
-    expect(out).toMatch(/R2 SIGNATURE_BREAK/);
+    // When the fresh daemon never answers, its log says why (a start-up failure is only written there).
+    expect(
+      out,
+      out ? undefined : `no answer after the restart; daemon log:\n${lk("daemon", "logs").stdout}`,
+    ).toMatch(/R2 SIGNATURE_BREAK/);
   });
 
   it("says nothing and stays within its deadline when the daemon hangs", async () => {

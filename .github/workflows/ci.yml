@@ -31,6 +31,10 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
+        env:
+          # Wall-clock budgets are enforced on Linux and reported as warnings on the shared macOS and Windows
+          # runners, whose Node start-up alone varies by tens of ms between runs (ADR 0028).
+          LK_TIMING_ADVISORY: ${{ matrix.os != 'ubuntu-latest' && '1' || '' }}
 
   bench:
     name: bench (accuracy gates)

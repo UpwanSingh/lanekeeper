@@ -4,6 +4,7 @@ import { DEFAULT_CONFIG } from "@lanekeeper/protocol";
 import { afterAll, describe, expect, it } from "vitest";
 import { computeChangeSet, createChangeContext, projectEdit } from "../../packages/analysis/src/index.ts";
 import { makeRepo } from "../fixtures/make-repo.ts";
+import { expectWithinBudget } from "../fixtures/timing.ts";
 
 const big = Array.from(
   { length: 400 },
@@ -35,6 +36,6 @@ describe("pre-edit projection", () => {
     expect(projected.symbolChanges.find((c) => c.symbolId === "ts:src/big.ts#f3")?.changeType).toBe(
       "body_changed",
     );
-    expect(times.sort((a, b) => a - b)[2]).toBeLessThan(50);
+    expectWithinBudget("projected edit, median of five", times.sort((a, b) => a - b)[2]!, 50);
   });
 });

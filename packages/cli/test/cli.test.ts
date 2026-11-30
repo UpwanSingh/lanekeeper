@@ -59,7 +59,8 @@ describe("lk on a three-worktree repository", () => {
     const { repo, berlin } = fixture();
     expect(existsSync(join(repo.dir, ".git", "lanekeeper", "daemon.pid"))).toBe(false);
     const status = lk(berlin.dir, "status");
-    expect(status.code).toBe(0);
+    // A daemon that fails to start writes the reason only to its log.
+    expect(status.code, `${status.err}\ndaemon log:\n${lk(berlin.dir, "daemon", "logs").out}`).toBe(0);
     expect(status.out).toMatch(/moscow/);
     expect(status.out).toMatch(/berlin/);
     expect(status.out).toMatch(/HIGH\s+R2 SIGNATURE_BREAK/);

@@ -261,24 +261,14 @@ exits).
 
 ## Open questions
 
-- Windows CI (known failure, decided by the working sessions to merge with it documented, 2026-11-29): on the
-  GitHub Windows runner, where `node -e 0` alone takes ~80 ms, three e2e checks fail on time: the hook's 100 ms
-  p95 gate (386 ms), the 50 ms projection gate, and the daemon-restart recovery check. Unit tests pass there. The
-  gates are not relaxed (CLAUDE.md rule 3); the fix is a cheaper Windows hook path (for example the compiled
-  binary) or measuring on a real Windows machine.
-- Shared-runner timing (known, 2026-11-29): the hook p95 gate also fails intermittently on GitHub's macOS runners
-  (p95 102–154 ms in some runs and 78 ms in others; bare `node -e 0` varies from 39 to 72 ms between runs). On
-  Windows, the protocol unit test "collapses a file with more hunks than the cap into spans that still cover every
-  hunk" once took 231 ms against its 200 ms bound. That bound guards against quadratic collapsing; a sturdier form
-  would compare against a smaller input timed in the same run (linear growth), which keeps its intent. Not
-  changed yet. Functional suites pass on all three systems; the release builds and smoke-tests on all five
-  platforms. Also seen once on Windows (2026-11-30): the MCP claim test's daemon exited during start-up (code 2),
-  the restart race `stopDaemon` describes; it passed in the other run on the same commit.
+- Latency budgets in CI (decided 2026-11-30, ADR 0028): the hook p95 (100 ms) and projection (50 ms) budgets are
+  enforced on Linux CI and developer machines and reported as warnings on GitHub's shared macOS and Windows runners,
+  whose Node start-up alone varies by tens of ms between runs. Still open: the Windows daemon-restart checks (the
+  e2e "fails open when the daemon is killed, then recovers" and the CLI "stops and restarts the daemon") fail on
+  behaviour, no answer after the kill; their failure messages now print the daemon log, to find the cause. On
+  Windows, the protocol unit test "collapses a file with more hunks than the cap…" once took 231 ms against its
+  200 ms bound, and the MCP claim test's daemon once exited during start-up (code 2); both passed on re-runs.
 
-- Windows hook latency (needs the owner): the hook misses the 100 ms p95 budget on the GitHub Windows runner
-  because starting Node there takes several hundred ms. The test is not relaxed (CLAUDE.md rule 3). Options: make
-  the Windows CI job non-blocking for that one test by decision, measure on a real Windows machine, or make the
-  Windows hook path cheaper (for example the compiled Bun binary).
 - Team sync's plan (ADR 0025): a hostile member can still make each room message cost ~100 ms within the caps,
   over the free plan's 10 ms CPU, and ordinary traffic at the rate limits can use up the free plan's account-wide
   D1/DO daily write quotas. Launch team sync on Workers Paid, or measure in workerd and add per-org quotas first.
