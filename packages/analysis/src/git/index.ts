@@ -642,3 +642,56 @@ async function readOdd(
   }
   return into;
 }
+
+/** One file that changed together with another in recent commits, and how often. */
+export interface CoChange {
+  path: string;
+  with: string;
+  times: number;
+}
+
+/**
+ * Files that changed together with each of `paths` in the last `commits` non-merge commits up to `ref` (the lane
+ * planner's history evidence). Commits touching more than `maxFiles` files (mass renames, formatting, lockfile bumps)
+ * say nothing about what belongs together and are skipped. Pairs that happened fewer than `minTimes` times are dropped;
+ * each path keeps its `perPath` most frequent partners, ties by path.
+ */
+export async function coChangedFiles(
+  cwd: string,
+  ref: string,
+  paths: readonly string[],
+  opts: { commits?: number; maxFiles?: number; minTimes?: number; perPath?: number } = {},
+): Promise<CoChange[]> {
+  const { commits = 200, maxFiles = 50, minTimes = 2, perPath = 10 } = opts;
+  const wanted = new Set(paths);
+  if (wanted.size === 0) return [];
+  const out = await runGit(
+    ["log", "--no-merges", "--name-only", "--format=%x00", "-n", String(commits), assertRef(ref), "--"],
+    { cwd, timeoutMs: 60_000 },
+  );
+  const counts = new Map<string, Map<string, number>>();
+  for (const block of out.stdout.split("\0")) {
+    const files = [
+      ...new Set(
+        block
+          .split("\n")
+          .filter((l) => l.trim() !== "")
+          .map((l) => unquoteGitPath(l)),
+      ),
+    ];
+    if (files.length < 2 || files.length > maxFiles) continue;
+    for (const p of files) {
+      if (!wanted.has(p)) continue;
+      const partners = counts.get(p) ?? new Map<string, number>();
+      for (const other of files) if (other !== p) partners.set(other, (partners.get(other) ?? 0) + 1);
+      counts.set(p, partners);
+    }
+  }
+  return paths.flatMap((p) =>
+    [...(counts.get(p) ?? [])]
+      .filter(([, n]) => n >= minTimes)
+      .sort(([a, x], [b, y]) => y - x || (a < b ? -1 : 1))
+      .slice(0, perPath)
+      .map(([other, times]) => ({ path: p, with: other, times })),
+  );
+}

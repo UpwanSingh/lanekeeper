@@ -20,7 +20,7 @@ import {
   revParse,
   runGit,
 } from "@lanekeeper/analysis";
-import { realPath } from "@lanekeeper/analysis/git";
+import { type CoChange, coChangedFiles, realPath } from "@lanekeeper/analysis/git";
 import {
   type AgentKind,
   type Claim,
@@ -946,6 +946,50 @@ export class Engine {
   private changeOf(laneId: string): string {
     const cs = this.changeSets.get(laneId);
     return cs ? canonicalJson({ files: cs.files, symbols: cs.symbolChanges, uses: cs.referencesAdded }) : "";
+  }
+
+  /** Most symbol ids one name resolves to: a name that common doesn't point at one thing. */
+  private static readonly MAX_IDS_PER_NAME = 20;
+
+  /**
+   * Name lookups on the base branch's index for the lane planner (PLAN-V3 F4): the top-level symbols with each name
+   * (a dotted name looks up its first part, then the member in that symbol's file), and which of `paths` exist.
+   */
+  symbols(p: { cwd: string; names?: string[]; paths?: string[] }): {
+    baseCommit: string;
+    byName: Record<string, string[]>;
+    files: string[];
+  } {
+    this.requireLane(p.cwd);
+    const ctx = this.ctx;
+    if (!ctx) return { baseCommit: "", byName: {}, files: [] };
+    const { index } = ctx;
+    const byName: Record<string, string[]> = {};
+    for (const name of p.names ?? []) {
+      const [head, ...rest] = name.split(".");
+      const ids = index.lookupName(head ?? "");
+      const found = rest.length
+        ? ids.flatMap((id) => {
+            const file = parseSymbolId(id)?.file;
+            const member = file ? index.file(file)?.symbols.get(name) : undefined;
+            return member ? [member] : [];
+          })
+        : ids;
+      byName[name] = [...new Set(found)].sort().slice(0, Engine.MAX_IDS_PER_NAME);
+    }
+    return { baseCommit: ctx.baseCommit, byName, files: (p.paths ?? []).filter((f) => index.hasPath(f)) };
+  }
+
+  /** Files that changed together with each of `paths` in the base branch's recent history (the planner's evidence). */
+  async coChanges(p: { cwd: string; paths: string[]; commits?: number }): Promise<{ pairs: CoChange[] }> {
+    this.requireLane(p.cwd);
+    const ctx = this.ctx;
+    if (!ctx) return { pairs: [] };
+    return {
+      pairs: await coChangedFiles(ctx.repoRoot, ctx.baseCommit, p.paths, {
+        ...(p.commits ? { commits: p.commits } : {}),
+      }),
+    };
   }
 
   /**

@@ -108,6 +108,43 @@ describe("Engine repair (PLAN-V3 F3)", () => {
   });
 });
 
+describe("Engine lookups for the lane planner (PLAN-V3 F4)", () => {
+  it("resolves names (members too) and paths on the base branch's index", async () => {
+    const { engine, berlin } = await setup(undefined, {
+      "src/svc.ts": "export class AuthService {\n  login(): number {\n    return 1;\n  }\n}\n",
+    });
+    await engine.refresh();
+    const r = engine.symbols({
+      cwd: berlin.dir,
+      names: ["login", "AuthService.login", "nothing"],
+      paths: ["src/auth.ts", "src/missing.ts"],
+    });
+    expect(r.byName).toEqual({
+      login: ["ts:src/auth.ts#login"],
+      "AuthService.login": ["ts:src/svc.ts#AuthService.login"],
+      nothing: [],
+    });
+    expect(r.files).toEqual(["src/auth.ts"]);
+    expect(r.baseCommit).toMatch(/^[0-9a-f]{40}$/);
+  });
+
+  it("finds the files that change together with a path on main", async () => {
+    const repo = makeRepo({ "src/auth.ts": AUTH, "src/app.ts": APP, "src/session.ts": "s0\n" });
+    repos.push(repo);
+    for (const n of [1, 2]) {
+      repo.write({ "src/auth.ts": `${AUTH}// ${n}\n`, "src/session.ts": `s${n}\n` });
+      repo.commit(`auth and session ${n}`);
+    }
+    const lane = repo.addWorktree("moscow");
+    const engine = await Engine.open({ repoRoot: repo.dir, machineId: "test-machine" });
+    engines.push(engine);
+    await engine.refresh();
+    expect((await engine.coChanges({ cwd: lane.dir, paths: ["src/auth.ts"] })).pairs).toEqual([
+      { path: "src/auth.ts", with: "src/session.ts", times: 3 },
+    ]);
+  });
+});
+
 describe("Engine triage", () => {
   it("triages a lane against main and the other lanes (PLAN-V3 F1)", async () => {
     const { engine, moscow, berlin } = await setup();
