@@ -143,6 +143,12 @@ export class GitHub {
     return "created";
   }
 
+  /** Whether a pull request was merged (after it left the open list). */
+  async merged(pr: number): Promise<boolean> {
+    const res = await this.request("GET", `/repos/${this.repo}/pulls/${pr}`);
+    return z.object({ merged: z.boolean().default(false) }).parse(await res.json()).merged;
+  }
+
   /** The repository's default branch. */
   async defaultBranch(): Promise<string> {
     const res = await this.request("GET", `/repos/${this.repo}`);

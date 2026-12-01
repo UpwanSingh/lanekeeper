@@ -129,6 +129,22 @@ GitHub contract (docs read 2026-12-01; API version 2022-11-28, as ADR 0009):
   [submitted]`, `push` to the base and a `schedule` (at most every 5 minutes, default branch only), with a
   `concurrency` group per base so runs queue rather than overlap.
 
+Policy: a rule with `ci: { requireApproval: true }` (optionally matched on paths or symbols) makes every change it
+matches need a person: `approvalRules` gives the matching rule ids, which become the triage's `policyTags`
+(`policy_requires_review`, so `needs_human`) in both the pull request check and the queue, with the org policy first.
+
+Restart safety: an entry left `testing` by a cancelled run goes back to `queued` and is checked again (attempts keep
+counting); one left `merging` whose pull request GitHub reports merged (`GET /pulls/{n}`, `merged: true`) is
+recorded `landed`, never merged twice. Planner ages are when each pull request was opened (the older pull request's
+migration goes first), falling back to when it joined.
+
+Gate (PLAN-V3 F2), on the M8 fixture harness with real merges on the bare origin: `land-gate.test.ts` lands six pull
+requests (an R2 pair whose user is older, a migration pair, a plain one and a policy-protected one) in the planner's
+order with the project's tests green on every merge commit of main, holds the policy-protected one until a writer
+approves it, and resumes runs cancelled while testing and after GitHub merged; `land.test.ts` removes only the pull
+request that fails on top of what landed. With the planner's clashes ignored, the gate test fails (#1 lands first,
+fails and is removed).
+
 Not built yet: `land: auto` in the repository config, batching several pull requests into one combined run, and
 `rejected` on a refused approval (a `CHANGES_REQUESTED` review leaves the entry waiting).
 

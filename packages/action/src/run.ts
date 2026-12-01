@@ -221,9 +221,14 @@ function land(
     env,
     prepare: (base, pulls) => prepareGit(ctx.workspace, base, pulls, write),
     settings: async (baseCommit) => {
-      const { config } = await baseSettings(ctx, inputs, baseCommit, write);
+      const { config, policy } = await baseSettings(ctx, inputs, baseCommit, write);
+      const orgYaml = cloud
+        ? await orgPolicyYaml({ ...cloud, write, ...(deps.fetch ? { fetch: deps.fetch } : {}) })
+        : null;
+      const orgPolicy = orgYaml ? parseOrgPolicy(orgYaml, write) : null;
       return {
         config,
+        policy: mergePolicies(orgPolicy, policy),
         commands: {
           build: inputs.buildCommand ?? config.ci.buildCommand,
           test: inputs.testCommand ?? config.ci.testCommand,
@@ -294,6 +299,7 @@ async function onPullRequest(
     now,
     log: (m) => write(m),
     env,
+    policy: mergePolicies(orgPolicy, policy),
   });
   await report(ctx, pull, a, others.length, inputs, gh, write, { cloud, notes, fetchImpl });
   return shouldFail(a, inputs.failOn) || triageFails(a, inputs.failOnTriage) ? 1 : 0;

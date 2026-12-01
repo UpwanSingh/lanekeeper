@@ -15,6 +15,8 @@ export interface FakePull {
   /** Head in another repository (a fork). */
   fork?: boolean;
   labels?: string[];
+  /** When it was opened (default: day N of January 2026). */
+  createdAt?: string;
 }
 
 export interface GitHubFixture {
@@ -77,7 +79,7 @@ export async function githubFixture(
     number: p.number,
     title: p.title,
     draft: p.draft ?? false,
-    created_at: `2026-01-0${p.number}T00:00:00Z`,
+    created_at: p.createdAt ?? `2026-01-${String(p.number).padStart(2, "0")}T00:00:00Z`,
     user: { login: `dev${p.number}` },
     head: {
       sha: heads.get(p.number),
@@ -147,6 +149,13 @@ export async function githubFixture(
     const perm = new RegExp(`^${base}/collaborators/([^/]+)/permission$`).exec(url.pathname);
     if (req.method === "GET" && perm)
       return json(200, { permission: state.permissions[decodeURIComponent(perm[1]!)] ?? "read" });
+    const pullOf = id("/pulls/(\\d+)");
+    if (req.method === "GET" && pullOf !== null) {
+      const p = pulls.find((x) => x.number === pullOf);
+      if (!p) return json(404, { message: "Not Found" });
+      const merged = state.merges.some((m) => m.pr === pullOf);
+      return json(200, { ...payload(p), state: closed.has(pullOf) ? "closed" : "open", merged });
+    }
     const mergeOf = id("/pulls/(\\d+)/merge");
     if (req.method === "PUT" && mergeOf !== null) {
       const body = await readBody(req);

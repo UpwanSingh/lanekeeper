@@ -31,6 +31,7 @@ import {
   rulesConfigFrom,
   triage,
 } from "@lanekeeper/rules";
+import { approvalRules, type Policy } from "@lanekeeper/rules/policy";
 import type { Pull } from "./inputs.ts";
 
 export interface AnalyzeOptions {
@@ -50,6 +51,8 @@ export interface AnalyzeOptions {
   context?: ChangeContext;
   /** The Action's environment (default process.env); build/test commands get commandEnv() of it. */
   env?: NodeJS.ProcessEnv;
+  /** The policy in force (org, then repository): its `ci.requireApproval` rules become triage policy tags. */
+  policy?: Policy;
 }
 
 export type CombinedOutcome = "passed" | "failed-together" | "failed-alone" | "conflict" | "error";
@@ -174,6 +177,14 @@ async function triageOf(
         baseUses: (id) => uses.get(id) ?? [],
         migration: isMigrationPath,
         now: o.now,
+        ...(o.policy
+          ? {
+              policyTags: approvalRules(o.policy, {
+                files: mine.files.map((f) => f.path),
+                symbols: mine.symbolChanges.map((c) => c.symbolId),
+              }),
+            }
+          : {}),
       }),
     };
   } catch (err) {
