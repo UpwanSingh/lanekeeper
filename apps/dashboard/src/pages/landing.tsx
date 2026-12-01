@@ -106,18 +106,17 @@ function Row({ e, position, move, canApprove }: { e: LandingEntry; position?: nu
         {e.state === "removed" && e.removedBecause ? LANDING_REMOVED_TEXT[e.removedBecause] : VIA[e.via]}
         {e.failure ? <span className="muted"> ({landingFailureText(e.failure)})</span> : null}
         {e.after?.length && LIVE.has(e.state) ? (
-          <span className="muted">{` · waits for ${e.after.map((n) => `#${n}`).join(", ")}`}</span>
+          <span className="muted sep">{`waits for ${e.after.map((n) => `#${n}`).join(", ")}`}</span>
         ) : null}
-        {e.approvedBy ? <span className="muted">{` · approved by @${e.approvedBy}`}</span> : null}
+        {e.approvedBy ? <span className="muted sep">{`approved by @${e.approvedBy}`}</span> : null}
         {e.runUrl ? (
-          <>
-            {" · "}
+          <span className="sep">
             <a href={e.runUrl} target="_blank" rel="noopener noreferrer">
               workflow run
             </a>
-          </>
+          </span>
         ) : null}
-        {e.attempts ? <span className="muted">{` · ${runs(e.attempts)}`}</span> : null}
+        {e.attempts ? <span className="muted sep">{runs(e.attempts)}</span> : null}
       </td>
       <td className="small">
         <Ago at={e.updatedAt} />
