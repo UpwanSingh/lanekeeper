@@ -133,7 +133,7 @@ export function repairPrompt(b: RepairBrief): string {
     "",
     `Change only your own uses. Don't change ${file ? `${file} or ` : ""}${b.symbol.id}: that change is landing as it is.`,
     `When you're done, run \`lk repair --check ${b.clashId}\`. The fix counts only when Lanekeeper confirms the clash`,
-    "is gone and no new one appeared, and the build and tests pass.",
+    "is gone and no new one appeared.",
   ].join("\n");
 }
 

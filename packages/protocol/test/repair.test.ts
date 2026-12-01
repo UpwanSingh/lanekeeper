@@ -113,6 +113,8 @@ describe("repairPrompt", () => {
     expect(prompt).toContain("#3 Add login options");
     expect(prompt).toContain("Don't change src/auth.ts");
     expect(prompt).toContain("lk repair --check c-1");
+    // The prompt promises only what every check does; the build and tests are the CI job's (and --build's) to add.
+    expect(prompt).not.toMatch(/build|tests? pass/);
   });
 
   it("gives the new signature a line of its own inside the facts, and names only the id when it can't be parsed", () => {
