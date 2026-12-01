@@ -11,7 +11,7 @@ inputs:
     required: false
     default: ${{ github.token }}
   mode:
-    description: "comment, check, or both: a sticky pull request comment, a check run with annotations, or both. land: run the landing queue instead (needs cloud-token and cloud-api-url; see land-label)."
+    description: "comment, check, or both: a sticky pull request comment, a check run with annotations, or both. land: run the landing queue instead (needs cloud-token and cloud-api-url; see land-label). repair: run your agent on the clashes this pull request has to adapt to, and push the fix only when Lanekeeper confirms it (see repair-command)."
     required: false
     default: both
   build-command:
@@ -64,6 +64,20 @@ inputs:
     description: "mode land: most pull requests one run lands."
     required: false
     default: "10"
+  repair-command:
+    description: "mode repair: the command that runs your agent headless on the repair prompt, whose path is in $LANEKEEPER_REPAIR_PROMPT_FILE (for example claude -p \"$(cat $LANEKEEPER_REPAIR_PROMPT_FILE)\"). It runs in a throwaway clone of the pull request's head, never on forks."
+    required: false
+  repair-env:
+    description: "mode repair: comma-separated names of variables the agent needs (its API key, say). Build and test commands never get them, and the agent never gets the job's token."
+    required: false
+  repair-timeout-minutes:
+    description: "mode repair: time limit for the agent. A timed-out agent pushes nothing."
+    required: false
+    default: "15"
+  repair-push:
+    description: "mode repair: push a confirmed fix to the pull request's branch. With false, Lanekeeper only reports whether the agent's fix would pass."
+    required: false
+    default: "true"
 
 outputs:
   verdict:
@@ -72,6 +86,8 @@ outputs:
     description: Number of clashes between this pull request and the others.
   state:
     description: Fingerprint of the result (changes when the clashes, merge order or triage change).
+  repair-outcome:
+    description: "mode repair: resolved, still_clashing, new_clash, build_failed, test_failed, timed_out, agent_failed or no_change."
   triage-tier:
     description: "The pull request's blast radius: contained, coordinated, needs_human, or none when triage didn't run."
 

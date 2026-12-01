@@ -18,7 +18,7 @@ const optional = z
 export const InputsSchema = z.object({
   token: z.string().min(1, "the token input is empty (pass github.token)"),
   /** `land` runs the landing queue (M16, ADR 0032) instead of checking one pull request. */
-  mode: z.enum(["comment", "check", "both", "land"]).default("both"),
+  mode: z.enum(["comment", "check", "both", "land", "repair"]).default("both"),
   testCommand: optional,
   buildCommand: optional,
   /** Defaults to the config file's `ci.maxPairs` (6). */
@@ -47,6 +47,22 @@ export const InputsSchema = z.object({
   landBase: optional,
   /** Most pull requests one run lands. */
   landMax: z.coerce.number().int().min(1).max(50).default(10),
+  /** `mode: repair`: the project's own agent, run headless on the repair prompt (in $LANEKEEPER_REPAIR_PROMPT_FILE). */
+  repairCommand: optional,
+  /** Variables the agent needs that build commands never get (its API key, say), by name, comma-separated. */
+  repairEnv: optional.transform((v) =>
+    (v ?? "")
+      .split(",")
+      .map((n) => n.trim())
+      .filter((n) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(n)),
+  ),
+  /** Fractions allowed (0.5 is 30 s). */
+  repairTimeoutMinutes: z.coerce.number().min(0.05).max(120).default(15),
+  /** Push a verified fix to the pull request's branch; false only reports what the agent would have fixed. */
+  repairPush: z
+    .enum(["true", "false"])
+    .default("true")
+    .transform((v) => v === "true"),
 });
 export type Inputs = z.infer<typeof InputsSchema>;
 
@@ -68,6 +84,10 @@ const NAMES: Record<keyof Inputs, string> = {
   mergeMethod: "merge-method",
   landBase: "land-base",
   landMax: "land-max",
+  repairCommand: "repair-command",
+  repairEnv: "repair-env",
+  repairTimeoutMinutes: "repair-timeout-minutes",
+  repairPush: "repair-push",
 };
 
 /** The runner passes input `x-y` as `INPUT_X-Y` (upper-cased, spaces as underscores, hyphens kept). */

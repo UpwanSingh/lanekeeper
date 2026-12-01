@@ -27,6 +27,7 @@ function parseOrgPolicy(yaml: string, write: (l: string) => void): Policy | null
 import { GitHub, GitHubError } from "./github.ts";
 import { type Context, type Inputs, type Pull, readContext, readInputs } from "./inputs.ts";
 import { onLand } from "./land.ts";
+import { onRepair } from "./repair.ts";
 import {
   checkRun,
   code,
@@ -61,6 +62,11 @@ export async function run(env: NodeJS.ProcessEnv = process.env, deps: RunDeps = 
     });
     const now = deps.now?.() ?? new Date().toISOString();
     if (inputs.mode === "land") return await land(ctx, inputs, gh, write, env, deps);
+    if (inputs.mode === "repair") {
+      if (ctx.pull) return await repair(ctx, ctx.pull, inputs, gh, now, write, env, deps);
+      write(`::notice::Lanekeeper repair runs on pull_request events; nothing to do for "${ctx.eventName}".`);
+      return 0;
+    }
     if (ctx.pull) return await onPullRequest(ctx, ctx.pull, inputs, gh, now, write, env, deps.fetch);
     if (ctx.pushedBranch) return await onPush(ctx, ctx.pushedBranch, inputs, gh, now, write);
     write(`::notice::Lanekeeper runs on pull_request and push events; nothing to do for "${ctx.eventName}".`);
@@ -199,6 +205,47 @@ function cloudLink(
     notes.push(text);
   }
   return null;
+}
+
+/** `mode: repair`: the repair job for this pull request, checked against the other open ones into its base. */
+async function repair(
+  ctx: Context,
+  pull: Pull,
+  inputs: Inputs,
+  gh: GitHub,
+  now: string,
+  write: (l: string) => void,
+  env: NodeJS.ProcessEnv,
+  deps: RunDeps,
+): Promise<number> {
+  const open = (await gh.openPulls(pull.baseRef)).filter(
+    (p) => p.number !== pull.number && (inputs.includeDrafts || !p.draft),
+  );
+  const { baseCommit, present } = await prepareGit(ctx.workspace, pull.baseRef, [pull, ...open], write);
+  if (!present.some((p) => p.number === pull.number)) throw new Error(`head of #${pull.number} is missing`);
+  const { config, policy } = await baseSettings(ctx, inputs, baseCommit, write);
+  const cloud = cloudLink(ctx, pull, inputs, write, []);
+  const orgYaml = cloud
+    ? await orgPolicyYaml({ ...cloud, write, ...(deps.fetch ? { fetch: deps.fetch } : {}) })
+    : null;
+  const orgPolicy = orgYaml ? parseOrgPolicy(orgYaml, write) : null;
+  return onRepair({
+    ctx,
+    inputs,
+    gh,
+    pull,
+    others: present.filter((p) => p.number !== pull.number),
+    baseCommit,
+    config,
+    policy: mergePolicies(orgPolicy, policy),
+    commands: {
+      build: inputs.buildCommand ?? config.ci.buildCommand,
+      test: inputs.testCommand ?? config.ci.testCommand,
+    },
+    now,
+    write,
+    env,
+  });
 }
 
 /** `mode: land`: the landing queue on whatever event started the run (label, review, schedule, push, dispatch). */
