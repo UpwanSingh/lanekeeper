@@ -151,9 +151,12 @@ function mainGreenAfterEachMerge(gh: GitHubFixture, root: string, since: string)
   const git = (...args: string[]) =>
     execFileSync("git", ["--git-dir", gh.origin, ...args], { encoding: "utf8" }).trim();
   const merges = git("rev-list", "--first-parent", "--reverse", `${since}..main`).split("\n").filter(Boolean);
+  // One clone, checked out at each merge in turn (plain git, so it runs the same on Windows).
+  const dir = join(mkdtempSync(join(root, "main-")), "app");
+  execFileSync("git", ["clone", "-q", "--no-checkout", gh.origin, dir]);
   for (const commit of merges) {
-    const dir = mkdtempSync(join(root, "main-"));
-    execFileSync("sh", ["-c", `git --git-dir "${gh.origin}" archive ${commit} | tar -x -C "${dir}"`]);
+    execFileSync("git", ["-C", dir, "checkout", "-q", "--force", commit]);
+    execFileSync("git", ["-C", dir, "clean", "-fdxq"]);
     execFileSync("node", ["check.js"], { cwd: dir, stdio: "pipe" }); // throws when main is red
   }
   return merges.length;
