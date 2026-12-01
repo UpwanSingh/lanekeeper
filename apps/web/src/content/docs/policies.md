@@ -23,6 +23,9 @@ rules:
     limit: { concurrentLanes: 1 }
   - id: combined-tests-before-merge
     ci: { requireCombinedCheck: true }
+  - id: payments-review
+    match: { paths: ["src/payments/**"] }
+    ci: { requireApproval: true }
 ```
 
 ## Rules
@@ -38,6 +41,10 @@ Each rule has an `id` (lowercase, with dashes) and at least one of these clauses
   editing, change the matched area.
 - `ci: { requireCombinedCheck: true }` — the [GitHub Action](/docs/github-action) fails a pull request when no
   `build-command` or `test-command` is configured, because a combined check can't run.
+- `ci: { requireApproval: true }` — a pull request that touches a matching path or symbol needs a human: its
+  [blast radius](/docs/triage) says "Touches paths your policy marks for review" with the rule's id, the Action's
+  `fail-on-triage` can fail on it, and the [landing queue](/docs/github-action#landing-queue-mode-land) holds it
+  until someone with write access approves its current head. A rule can carry both `ci` keys.
 
 `match` takes `paths` (globs) and `symbols` (symbol-id globs such as `ts:src/routes.ts#*`); without `match` a rule
 applies to every edit. `agents.kinds` limits it to some agents (`claude-code`, `cursor`, `codex`, `copilot`,
@@ -47,7 +54,8 @@ applies to every edit. `agents.kinds` limits it to some agents (`claude-code`, `
 
 - **Hooks and MCP:** a `deny` blocks the edit even in warn mode (clashes only block in block mode); the agent
   sees the policy's message. Warnings are shown with the edit.
-- **CI:** `ci.requireCombinedCheck` in the GitHub Action.
+- **CI:** `ci.requireCombinedCheck` and `ci.requireApproval` in the GitHub Action, on pull requests and in the
+  landing queue.
 - **`lk policy test [file]`** lists the rules, reports a broken file, and with a path shows what an edit to it would
   trigger right now (`--agent <kind>` to check as another agent).
 
