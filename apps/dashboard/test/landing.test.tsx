@@ -2,7 +2,7 @@
 import { type LandingQueue, LandingQueueSchema } from "@lanekeeper/protocol";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { LandingList, movePath } from "../src/pages/landing.tsx";
+import { holdUps, LandingList, movePath } from "../src/pages/landing.tsx";
 
 const at = "2026-12-01T10:00:00.000Z";
 const sha = (c: string) => c.repeat(40);
@@ -149,5 +149,42 @@ describe("LandingList", () => {
 describe("movePath", () => {
   it("names the pull request, the move and the base branch", () => {
     expect(movePath("r1", 7, "approve", "release/1.x")).toBe("/repos/r1/queue/7/approve?base=release%2F1.x");
+  });
+});
+
+describe("holdUps", () => {
+  const base = { enqueuedAt: at, updatedAt: at, attempts: 0, via: "label" as const };
+  const q = (entries: LandingQueue["entries"]): LandingQueue => ({ ...queue, entries });
+
+  it("says what each pull request waits for, in the state it's in, and who holds up the most", () => {
+    const lines = holdUps(
+      q([
+        { ...base, pr: 3, headSha: sha("a"), state: "testing", tier: "coordinated" },
+        { ...base, pr: 7, headSha: sha("b"), state: "queued", tier: "contained", after: [3] },
+        { ...base, pr: 8, headSha: sha("c"), state: "queued", tier: "contained", after: [3, 12] },
+        { ...base, pr: 9, headSha: sha("d"), state: "waiting_approval", tier: "needs_human" },
+      ]),
+    );
+    expect(lines).toEqual([
+      "#3 holds up 2 pull requests: #7, #8",
+      "#7 waits for #3, which is being tested on the base branch",
+      "#8 waits for #3, which is being tested on the base branch, and #12, which isn't in the queue: it lands after #12 merges",
+      "#9 waits for an approval: its blast radius needs a human. Anyone with write access can approve its current head on GitHub, or an admin here",
+    ]);
+  });
+
+  it("has nothing to say when nothing waits", () => {
+    expect(holdUps(q([{ ...base, pr: 3, headSha: sha("a"), state: "queued", tier: "contained" }]))).toEqual(
+      [],
+    );
+    expect(holdUps(q([]))).toEqual([]);
+  });
+
+  it("shows the hold-ups above the queue, and only for live pull requests", () => {
+    const html = renderToStaticMarkup(<LandingList queue={queue} />);
+    expect(html).toMatch(/What(&#x27;|')s holding things up/);
+    expect(html).toContain("#7 waits for #3, which is being tested on the base branch");
+    // #5 was removed: whatever it waited for no longer matters.
+    expect(html).not.toContain("#5 waits");
   });
 });
