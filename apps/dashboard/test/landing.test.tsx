@@ -89,7 +89,7 @@ describe("LandingList", () => {
     expect(html).toContain("Landed");
     expect(html).toContain("approved by @octocat");
     expect(html).toContain("Failed when built together with the pull requests ahead of it");
-    expect(html).toContain("build failed together with #3 (exit 1)");
+    expect(html).toContain("build failed with #3 ahead of it (exit 1)");
     expect(html).toContain("2 combined runs");
   });
 

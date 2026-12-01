@@ -2,10 +2,12 @@
 // where each one is, and what landed or left recently. The GitHub Action runs the queue; this page reads it, and owners
 // and admins approve, add or take out pull requests through the session routes (the API checks roles and the plan).
 import {
+  LANDING_REMOVED_TEXT,
   type LandingEntry,
   type LandingQueue,
   LandingQueueSchema,
   type LandingState,
+  landingFailureText,
 } from "@lanekeeper/protocol";
 import { useState } from "react";
 import { ApiError, api, errorText, type Org } from "../api.ts";
@@ -24,14 +26,6 @@ const STATE: Record<LandingState, { text: string; shape: Mark }> = {
   waiting_approval: { text: "Waits for approval", shape: "caution" },
   landed: { text: "Landed", shape: "go" },
   removed: { text: "Removed", shape: "stop" },
-};
-
-const REMOVED: Record<NonNullable<LandingEntry["removedBecause"]>, string> = {
-  failed_together: "Failed when built together with the pull requests ahead of it",
-  conflicts: "Doesn't merge onto the base and the pull requests ahead of it",
-  dequeued: "Taken out of the queue",
-  closed: "Closed or merged outside the queue",
-  rejected: "Can't land through the queue: it comes from a fork, or its approval was refused",
 };
 
 const VIA: Record<LandingEntry["via"], string> = {
@@ -76,13 +70,6 @@ function State({ state }: { state: LandingState }) {
 
 const runs = (n: number) => (n ? `${n} combined run${n === 1 ? "" : "s"}` : "");
 
-/** Lanekeeper's own sentence for a failed combined run (the schema carries no build output, ADR 0032). */
-function failureText(f: NonNullable<LandingEntry["failure"]>): string {
-  const what = f.step === "merge" ? "didn't merge" : `${f.step} failed`;
-  const peers = f.with.length ? ` together with ${f.with.map((n) => `#${n}`).join(", ")}` : "";
-  return `${what}${peers}${f.exitCode !== undefined ? ` (exit ${f.exitCode})` : ""}`;
-}
-
 type Moves = { move?: MoveFn | undefined; canApprove?: boolean | undefined };
 
 function RowMoves({ e, move, canApprove }: { e: LandingEntry } & Moves) {
@@ -116,8 +103,8 @@ function Row({ e, position, move, canApprove }: { e: LandingEntry; position?: nu
       </td>
       <td>{e.tier ? <TierLine tier={e.tier} /> : <span className="muted">—</span>}</td>
       <td className="small">
-        {e.state === "removed" && e.removedBecause ? REMOVED[e.removedBecause] : VIA[e.via]}
-        {e.failure ? <span className="muted"> ({failureText(e.failure)})</span> : null}
+        {e.state === "removed" && e.removedBecause ? LANDING_REMOVED_TEXT[e.removedBecause] : VIA[e.via]}
+        {e.failure ? <span className="muted"> ({landingFailureText(e.failure)})</span> : null}
         {e.after?.length && LIVE.has(e.state) ? (
           <span className="muted">{` · waits for ${e.after.map((n) => `#${n}`).join(", ")}`}</span>
         ) : null}
