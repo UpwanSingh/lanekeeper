@@ -7,7 +7,7 @@ description: "What changed in each Lanekeeper release: the CLI and daemon, agent
 
 - **Blast-radius triage.** Every lane and pull request gets a tier: contained, coordinated or needs a human, from
   what it changes that other code can feel (exported APIs with their uses on main and in other lanes, migrations,
-  dependencies, clashes), and only "contained" when every file was fully analyzed. See [Triage](/docs/triage).
+  dependencies, clashes), and only "contained" when every file was fully analyzed.
   - `lk triage` and the MCP tool `lanekeeper_triage` show it for your lane.
   - The GitHub Action adds it to its pull request comment and to the team dashboard, sets the `triage-tier` output,
     and can fail the job with the new `fail-on-triage` input (off by default).
