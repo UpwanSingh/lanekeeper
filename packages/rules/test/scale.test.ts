@@ -51,23 +51,30 @@ describe("detection cost", () => {
     const big = pair(24_000);
     const [a] = lanes(big);
     expect(detectClashes(lanes(big), [], cfg, { now: NOW })).toEqual([]);
-    // Eight times the hunks may cost about eight times as long; a quadratic sweep costs sixty-four. Timed per run over
-    // batches of at least 60 ms (best of three), so a busy runner can't swing it the way a fixed 100 ms bound did.
-    const perRun = (n: number) => {
+    // Eight times the hunks may cost about eight times as long; a quadratic sweep costs sixty-four. Only detection is
+    // timed (the fresh records are built outside the clock, so their allocation and GC don't count), per run over
+    // batches of at least 60 ms, small and big sizes taking turns, best of five each: a busy stretch of the runner
+    // can't land on one size only, the way it did with untimed setup inside the batches.
+    const batch = (n: number) => {
       const input = pair(n);
-      let best = Number.POSITIVE_INFINITY;
-      for (let batch = 0; batch < 3; batch++) {
-        let runs = 0;
+      let spent = 0;
+      let runs = 0;
+      while (spent < 60) {
+        const fresh = lanes(input);
         const t = performance.now();
-        do {
-          detectClashes(lanes(input), [], cfg, { now: NOW });
-          runs++;
-        } while (performance.now() - t < 60);
-        best = Math.min(best, (performance.now() - t) / runs);
+        detectClashes(fresh, [], cfg, { now: NOW });
+        spent += performance.now() - t;
+        runs++;
       }
-      return best;
+      return spent / runs;
     };
-    expect(perRun(24_000) / perRun(3_000)).toBeLessThan(24);
+    let small = Number.POSITIVE_INFINITY;
+    let large = Number.POSITIVE_INFINITY;
+    for (let round = 0; round < 5; round++) {
+      small = Math.min(small, batch(3_000));
+      large = Math.min(large, batch(24_000));
+    }
+    expect(large / small).toBeLessThan(24);
     // A change to the last line the other lane inserts after is still found.
     const touching = cs("C", { files: [{ path: "a.ts", status: "M", hunks: [hunk(47_998, 1)] }] });
     expect(detectClashes([a!, touching], [], cfg, { now: NOW }).map((c) => c.rule)).toEqual(["R4"]);
