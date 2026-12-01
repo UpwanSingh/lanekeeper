@@ -8,3 +8,4 @@ export * from "./model.ts";
 export * from "./report.ts";
 export * from "./sync.ts";
 export * from "./telemetry.ts";
+export * from "./triage.ts";
