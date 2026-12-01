@@ -76,6 +76,8 @@ export interface Analysis {
    * since without them a breaking change would look unused.
    */
   triage?: TriageReport;
+  /** Every pull request's change set (this one first when it could be read), for repair briefs. */
+  changeSets: LaneChangeSet[];
 }
 
 export const laneOf = (n: number) => `pr-${n}`;
@@ -152,7 +154,14 @@ export async function analyze(o: AnalyzeOptions): Promise<Analysis> {
       }),
     [...all.filter((c) => c.lanes.every((l) => involved.has(l))), ...clashes.filter((c) => c.rule === "R10")],
   );
-  return { clashes, plan, labels, combined, ...(await triageOf(o, ctx, mine, [...sets.values()], clashes)) };
+  return {
+    clashes,
+    plan,
+    labels,
+    combined,
+    changeSets: [mine, ...[...sets.values()].filter((s) => s !== mine)],
+    ...(await triageOf(o, ctx, mine, [...sets.values()], clashes)),
+  };
 }
 
 /** The pull request's triage against main and the other open pull requests; none (logged) when it can't be done. */
@@ -272,7 +281,9 @@ async function merged(o: AnalyzeOptions, commits: readonly string[]): Promise<st
 }
 
 /** A failed run says which command failed (its index) and how it exited (none when it timed out or didn't start). */
-type CommandResult = { ok: true } | { ok: false; failure: string; command?: number; exitCode?: number };
+export type CommandResult =
+  | { ok: true }
+  | { ok: false; failure: string; command?: number; exitCode?: number; timedOut?: true };
 
 /** Variables build tools need, by exact name. */
 const COMMAND_ENV = new Set([
@@ -358,7 +369,7 @@ export function commandEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.Process
 }
 
 /** git for the build checkout: the command environment (no token), no hooks, no prompts. */
-function buildGit(
+export function buildGit(
   args: readonly string[],
   cwd: string,
   timeoutMs: number,
@@ -388,21 +399,19 @@ function buildGit(
 }
 
 /**
- * Checks `commit` out into a throwaway clone outside the workspace and runs the commands there, stopping at the
- * first failure. The clone shares the workspace's objects (`--shared`) but not its config or hooks, and the
- * commands get commandEnv(). That keeps the job's tokens out of their environment and their checkout; it is not
- * a sandbox: they run as the job's OS user, which can read the workspace and its parent process (ADR 0009).
+ * A throwaway clone of the workspace checked out at `commit`, outside the workspace, removed after `fn`. It shares the
+ * workspace's objects (`--shared`) but not its config or hooks, and `fn` gets commandEnv() plus its own temp dir (so
+ * nothing run there learns RUNNER_TEMP). Not a sandbox: what runs there runs as the job's OS user (ADR 0009).
  */
-async function runAt(
+export async function inClone<T>(
   o: Pick<AnalyzeOptions, "repoDir" | "env" | "timeoutMs">,
   commit: string,
-  commands: readonly string[],
-): Promise<CommandResult> {
+  fn: (dir: string, env: NodeJS.ProcessEnv, scratch: string) => Promise<T>,
+): Promise<T> {
   const temp = (o.env ?? process.env).RUNNER_TEMP ?? tmpdir();
   const inWorkspace = !relative(resolve(o.repoDir), resolve(temp)).startsWith("..");
   const base = mkdtempSync(join(inWorkspace ? tmpdir() : temp, "lanekeeper-"));
   const dir = join(base, "checkout");
-  // The commands' own temp dir next to the clone, so they never learn RUNNER_TEMP (see commandEnv).
   const scratch = join(base, "tmp");
   mkdirSync(scratch);
   const env = { ...commandEnv(o.env ?? process.env), TMPDIR: scratch, TEMP: scratch, TMP: scratch };
@@ -415,18 +424,29 @@ async function runAt(
       env,
     );
     await buildGit(["checkout", "--quiet", "--detach", commit], dir, gitTimeout, env);
-    for (const [i, command] of commands.entries()) {
-      const r = await runCommand(command, dir, o.timeoutMs, env);
-      if (!r.ok) return { ...r, command: i };
-    }
-    return { ok: true };
+    return await fn(dir, env, scratch);
   } finally {
     rmSync(base, { recursive: true, force: true });
   }
 }
 
+/** Checks `commit` out into a throwaway clone and runs the commands there, stopping at the first failure. */
+function runAt(
+  o: Pick<AnalyzeOptions, "repoDir" | "env" | "timeoutMs">,
+  commit: string,
+  commands: readonly string[],
+): Promise<CommandResult> {
+  return inClone(o, commit, async (dir, env) => {
+    for (const [i, command] of commands.entries()) {
+      const r = await runCommand(command, dir, o.timeoutMs, env);
+      if (!r.ok) return { ...r, command: i };
+    }
+    return { ok: true };
+  });
+}
+
 /** Runs one command in its own process group, so a timeout stops everything it started. */
-function runCommand(
+export function runCommand(
   command: string,
   cwd: string,
   timeoutMs: number,
@@ -467,6 +487,7 @@ function runCommand(
         ok: false,
         failure: `\`${command}\` failed (${why})${last ? `: ${last.slice(0, 200)}` : ""}`,
         ...(code !== null && !timedOut ? { exitCode: code } : {}),
+        ...(timedOut ? { timedOut: true as const } : {}),
       });
     });
     child.on("error", (err) => {

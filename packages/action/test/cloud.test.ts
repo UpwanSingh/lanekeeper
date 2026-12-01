@@ -37,6 +37,7 @@ const analysis: Analysis = {
     },
   ],
   plan: { order: [], edges: [], cycles: [], notes: [] },
+  changeSets: [],
   labels: { "pr-7": "#7", "pr-8": "#8" },
   combined: [{ other: 8, outcome: "failed-together", failure: "boom" }],
 };

@@ -40,6 +40,7 @@ const clash: Clash = {
 const analysis: Analysis = {
   clashes: [clash],
   plan: { order: [], edges: [], cycles: [], notes: [] },
+  changeSets: [],
   labels: { "pr-7": "#7", "pr-8": "#8" },
   combined: [],
 };
