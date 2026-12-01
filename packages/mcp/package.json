@@ -24,11 +24,12 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@lanekeeper/analysis": "workspace:*",
     "@lanekeeper/daemon": "workspace:*",
     "@lanekeeper/hooks": "workspace:*",
+    "@lanekeeper/planner": "workspace:*",
     "@lanekeeper/protocol": "workspace:*",
     "@modelcontextprotocol/sdk": "1.32.2",
-    "zod": "^4.6.7",
-    "@lanekeeper/analysis": "workspace:*"
+    "zod": "^4.6.7"
   }
 }
