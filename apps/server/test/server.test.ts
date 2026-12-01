@@ -71,7 +71,12 @@ describe("self-hosted Lanekeeper server", () => {
       github: boolean;
       devLogin: boolean;
     };
-    expect(config).toEqual({ github: false, devLogin: true, sso: false });
+    expect(config).toEqual({
+      github: false,
+      devLogin: true,
+      sso: false,
+      appUrl: expect.stringMatching(/^https?:\/\//),
+    });
 
     const owner = await signIn("owner");
     const orgRes = (await (await owner.call("POST", "/v1/orgs", { slug: "acme", name: "Acme" })).json()) as {
