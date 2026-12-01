@@ -113,6 +113,32 @@ describe("planLanes", () => {
     expect(t.claims.map((c) => c.target)).toEqual([{ type: "path", glob: "src/auth.ts" }]);
   });
 
+  it("counts co-changed files for overlaps, and a task that names a file is never unknown", async () => {
+    const plan = await planLanes(
+      [task("auth", "Harden src/auth.ts"), task("session", "Tidy src/session.ts")],
+      {
+        ...resolver(),
+        // src/session.ts exists here too.
+        async symbols({ paths }) {
+          return { baseCommit: "f4436e1", byName: {}, files: paths };
+        },
+      },
+      { now },
+    );
+    // auth predicts src/session.ts from co-change; session names it: a shared file, not a shared symbol.
+    expect(plan.overlaps).toEqual([
+      {
+        tasks: ["auth", "session"],
+        targets: [{ type: "path", glob: "src/session.ts" }],
+        severity: "warn",
+        suggested: false,
+      },
+    ]);
+    // A co-change only comes from a file the task names, which is in its footprint too.
+    expect(plan.unknown).toEqual([]);
+    expect(plan.tasks[0]!.claims.map((c) => c.target)).toEqual([{ type: "path", glob: "src/auth.ts" }]);
+  });
+
   it("treats a symbol and its file as overlapping, but only as the same file, not the same symbol", async () => {
     const plan = await planLanes(
       [task("one", "Change `login`"), task("two", "Tidy src/auth.ts")],
