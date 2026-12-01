@@ -1,0 +1,104 @@
+# Task lists for the lane planner's gate (M18, PLAN-V3 F4, ADR 0034). For each realistic scenario, each lane's work
+# written as the ticket a developer would file before an agent starts: some name a function or a file, some don't.
+# Written from the scenario descriptions before the planner was run on them, and not edited to suit its results.
+# Ground truth is what each lane actually changes (its change set), and what the two lanes actually share.
+
+real-express-health-route-001:
+  a: "Add a GET /health endpoint to the route-separation example that returns 'ok'"
+  b: "Add an ops health check (GET /health with status and uptime) next to the posts routes in examples/route-separation/index.js"
+real-express-normalizetype-fallback-001:
+  a: "normalizeType should take a fallback type instead of guessing; update res.format to pass it"
+  b: "Add res.attachmentType(type) to lib/response.js, using normalizeType to resolve the type"
+real-express-normalizetypes-removed-001:
+  a: "Remove utils.normalizeTypes; res.format can map `normalizeType` over the keys itself"
+  b: "Add a res.acceptsAny helper in lib/response.js that checks a list of types with normalizeTypes"
+real-fastapi-bigapp-query-token-removed-001:
+  a: "Drop the global ?token= query dependency from the bigger-applications app (get_query_token in dependencies.py and its use in main.py)"
+  b: "Add an orders router to the bigger-applications example, protected by the query token dependency"
+real-fastapi-bigapp-separate-routers-neg-001:
+  a: "Add DELETE /items/{item_id} to the items router"
+  b: "Let users update their own profile: PUT /users/me in the users router"
+real-fastapi-bigapp-user-items-route-001:
+  a: "Add GET /users/{username}/items to docs_src/bigger_applications/app/routers/users.py"
+  b: "New user_items router listing a user's items at /users/{user_id}/items, wired into main.py"
+real-fst-alembic-two-heads-001:
+  a: "Add a priority field to Item, with an Alembic migration"
+  b: "Track when users last logged in: User.last_login_at in backend/app/models.py plus a migration"
+real-fst-crud-kwarg-rename-001:
+  a: "Rename the user_create keyword of crud.create_user to user_in, like update_user, and fix its callers"
+  b: "Add a script that seeds demo users through `create_user`"
+real-fst-deps-separate-neg-001:
+  a: "Add redis to the backend dependencies in backend/pyproject.toml"
+  b: "Widen the tenacity version range in the backend"
+real-fst-env-redis-url-001:
+  a: "Configure REDIS_URL in .env for the rate limiter"
+  b: "Add the job broker's Redis connection to the environment file"
+real-fst-items-export-route-001:
+  a: "Add a CSV export of items at GET /items/export in backend/app/api/routes/items.py"
+  b: "Create an exports router that serves items as JSON under /items/export and register it in backend/app/api/main.py"
+real-fst-items-public-field-001:
+  a: "Add skip and limit to the ItemsPublic response and fill them in read_items"
+  b: "Add an item search endpoint that returns ItemsPublic"
+real-fst-migration-vs-route-neg-001:
+  a: "Items get a priority column (model and Alembic revision)"
+  b: "Add a /utils/version/ endpoint that reports the app version"
+real-fst-password-hash-rename-001:
+  a: "Rename get_password_hash to hash_password in backend/app/core/security.py and update crud"
+  b: "Add an update_password helper to backend/app/crud.py"
+real-fst-read-items-both-001:
+  a: "Sort the items list by title in read_items"
+  b: "Support a q search parameter on read_items"
+real-fst-same-name-create-item-neg-001:
+  a: "Let the create item route schedule background tasks"
+  b: "Write a seed script that creates sample items with crud.create_item"
+real-fst-sqlmodel-bump-001:
+  a: "Raise the sqlmodel minimum to 0.0.22 in backend/pyproject.toml"
+  b: "Pin sqlmodel to the 0.0.24 line"
+real-fst-token-body-new-caller-neg-001:
+  a: "Add an iat claim to tokens made by create_access_token"
+  b: "Admin impersonation: a route that issues an access token for another user"
+real-hono-cookie-serialize-rename-001:
+  a: "Rename serialize in src/utils/cookie.ts to serializeCookie and update the cookie helper"
+  b: "Add a session middleware that writes its cookie with the cookie serializer"
+real-hono-getpath-body-neg-001:
+  a: "Speed up getPath by starting the scan after the scheme"
+  b: "Add a request-log helper that logs the method and getPath(request)"
+real-hono-getpath-both-edit-001:
+  a: "getPath should find where the path starts more cheaply"
+  b: "Make getPath stop at ';' so matrix parameters aren't part of the path"
+real-hono-httpexception-ctor-001:
+  a: "Move HTTPException's status into its options object"
+  b: "Add a require-auth middleware that throws a 401 HTTPException"
+real-hono-httpexception-headers-neg-001:
+  a: "Let HTTPException carry response headers (src/http-exception.ts)"
+  b: "Add an IP allow-list middleware that rejects other clients with 403"
+real-requests-backcompat-reexport-neg-001:
+  a: "Move unquote_header_value into _internal_utils.py and keep the old import in src/requests/utils.py working"
+  b: "Add a utils helper that parses quoted header values with unquote_header_value"
+real-requests-builtin-str-removed-001:
+  a: "Drop the builtin_str compat alias and use str in _internal_utils"
+  b: "Add a to_native_header helper to src/requests/_internal_utils.py"
+real-requests-identical-hook-fix-neg-001:
+  a: "Use callable() in dispatch_hook instead of hasattr __call__"
+  b: "Tidy src/requests/hooks.py: callable() in dispatch_hook and a docstring for default_hooks"
+real-requests-structures-neg-001:
+  a: "CaseInsensitiveDict.copy should keep the subclass"
+  b: "Tidy LookupDict.__getitem__"
+real-typer-error-kwarg-rename-001:
+  a: "Rename argument_name to param_name on AnnotatedParamWithDefaultValueError"
+  b: "Add a validation helper in typer/utils.py that raises AnnotatedParamWithDefaultValueError"
+real-typer-error-messages-neg-001:
+  a: "Reword the message of MultipleTyperAnnotationsError"
+  b: "Reword the DefaultFactoryAndDefaultValueError message"
+real-zod-issuebase-field-001:
+  a: "Add a required severity to $ZodIssueBase in packages/zod/src/v4/core/errors.ts"
+  b: "Add a helper that builds custom issues"
+real-zod-separate-devdeps-neg-001:
+  a: "Bump prettier in the root package.json"
+  b: "Bump vite"
+real-zod-todotpath-rename-001:
+  a: "Rename toDotPath to formatIssuePath, including its use in prettifyError"
+  b: "Add an issue-report module that prints issue paths with toDotPath"
+real-zod-typescript-bump-001:
+  a: "Bump typescript to ~5.8.3 in package.json"
+  b: "Upgrade TypeScript to 5.9"
