@@ -918,7 +918,10 @@ export class Engine {
     const baseline = this.repairBaseline.get(lane.id);
     // Still there means it still breaks a use: an R2 whose new calls all fit stays as a warning, but it's fixed.
     const still = open.find((c) => c.id === clashId);
-    if (still && clashUses(still, this.allChangeSets()))
+    // R6 reports any use of a changed shape: only the project's build or tests can confirm a fix of one.
+    const shapeOnly = still?.rule === "R6";
+    const canConfirm = Boolean(p.build && (this.config.ci.buildCommand || this.config.ci.testCommand));
+    if (still && (shapeOnly ? !canConfirm : clashUses(still, this.allChangeSets())))
       return {
         clashId,
         outcome: baseline && baseline.change === this.changeOf(lane.id) ? "no_change" : "still_clashing",

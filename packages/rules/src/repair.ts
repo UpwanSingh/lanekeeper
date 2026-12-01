@@ -60,6 +60,8 @@ export function repairBrief(
   const subject = shown(opts.party(found.user));
   if (uses.length === 0 || subject.kind === "base") return null;
   const { change } = found;
+  // A new signature and arity describe a changed signature; a removed or renamed symbol has neither to show.
+  const signature = change.changeType === "signature_changed";
   const brief = RepairBriefSchema.safeParse({
     version: 1,
     clashId: clash.id,
@@ -71,8 +73,8 @@ export function repairBrief(
       kind: change.kind,
       change: change.changeType,
       ...(change.renamedTo ? { renamedTo: change.renamedTo } : {}),
-      ...(change.signatureText ? { signature: oneLine(change.signatureText, 2000) } : {}),
-      ...(change.arityAfter ? { arityAfter: change.arityAfter } : {}),
+      ...(signature && change.signatureText ? { signature: oneLine(change.signatureText, 2000) } : {}),
+      ...(signature && change.arityAfter ? { arityAfter: change.arityAfter } : {}),
     },
     uses,
     baseCommit: opts.baseCommit,

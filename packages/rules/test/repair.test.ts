@@ -106,7 +106,11 @@ describe("repair briefs (PLAN-V3 F3)", () => {
   });
 
   it("tells a removed or renamed symbol's users where to go, and skips uses already moved to the new name", () => {
-    const renamed = change(LOGIN, "renamed", { renamedTo: "ts:src/auth.ts#signIn" });
+    const renamed = change(LOGIN, "renamed", {
+      renamedTo: "ts:src/auth.ts#signIn",
+      arityAfter: { min: 1, max: 1, keywords: null },
+      signatureText: "export function signIn(user: string): boolean",
+    });
     const sets = [
       cs("A", { symbolChanges: [renamed] }),
       cs("B", {
@@ -120,6 +124,9 @@ describe("repair briefs (PLAN-V3 F3)", () => {
       uses: [{ line: 4 }],
     });
     expect(RepairBriefSchema.safeParse(brief).success).toBe(true);
+    // A rename has no "new signature" to show: the arity and signature of a changed signature only.
+    expect(brief?.symbol).not.toHaveProperty("arityAfter");
+    expect(brief?.symbol).not.toHaveProperty("signature");
   });
 
   it("briefs a shape change (R6) and a constructor change (R2 on a class)", () => {
