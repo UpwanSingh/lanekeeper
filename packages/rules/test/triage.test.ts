@@ -282,3 +282,64 @@ describe("triage reports", () => {
     expect(r).toMatchObject({ subject: { kind: "pr", id: "7" }, baseCommit: BASE, computedAt: NOW });
   });
 });
+
+describe("triage details", () => {
+  const renamed = lane("A", { files: [file("src/auth.ts")], symbolChanges: [change(LOGIN, "renamed")] });
+
+  it("counts an unresolved use only when its name matches with good confidence", () => {
+    const unsure = (name: string, confidence: number): ReferenceAdded => {
+      const { resolved: _r, ...rest } = ref("B", "src/b.ts", 4);
+      return { ...rest, targetName: name, confidence };
+    };
+    const weak = lane("B", { referencesAdded: [unsure("login", 0.5), unsure("logout", 0.9)] });
+    expect(run(renamed, { others: [weak] }).reasons).toEqual([
+      { code: "api_change_unused_elsewhere", symbolId: LOGIN },
+    ]);
+    const sure = lane("B", { referencesAdded: [unsure("login", 0.9)] });
+    expect(run(renamed, { others: [sure] }).apiChanges[0]?.usersElsewhereTotal).toBe(1);
+  });
+
+  it("treats a renamed file's old path as rewritten too: only uses outside the change's lines stay old", () => {
+    const moved = lane("A", {
+      files: [
+        {
+          path: "src/login.ts",
+          oldPath: "src/auth.ts",
+          status: "R",
+          hunks: [{ oldStart: 3, oldLines: 1, newStart: 3, newLines: 1 }],
+        },
+      ],
+      symbolChanges: [change(LOGIN, "renamed")],
+    });
+    const r = run(moved, {
+      baseUses: () => [
+        { file: "src/auth.ts", line: 3 },
+        { file: "src/auth.ts", line: 9 },
+      ],
+    });
+    expect(r.apiChanges[0]?.usersElsewhere).toEqual([{ where: "base", file: "src/auth.ts", line: 9 }]);
+  });
+
+  it("keeps a change to a symbol id it can't parse, with no file", () => {
+    const odd = lane("A", {
+      files: [file("src/auth.ts")],
+      symbolChanges: [change("not-a-symbol-id", "renamed")],
+    });
+    expect(run(odd).apiChanges[0]).toMatchObject({ symbolId: "not-a-symbol-id", file: "" });
+  });
+
+  it("counts several clashes in words", () => {
+    const subject = lane("A", { files: [file("src/a.ts")] });
+    const two = (severity: "high" | "warn") => [
+      clash(severity),
+      { ...clash(severity), id: `c2-${severity}` },
+    ];
+    const r = run(subject, { clashes: [...two("high"), ...two("warn")] });
+    expect(r.reasons).toEqual(
+      expect.arrayContaining([
+        { code: "high_clash", detail: "2 high-severity clashes" },
+        { code: "warn_clash", detail: "2 warnings" },
+      ]),
+    );
+  });
+});

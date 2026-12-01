@@ -9,6 +9,7 @@ import type {
 import { DEFAULT_CONFIG } from "@lanekeeper/protocol";
 import { describe, expect, it } from "vitest";
 import {
+  callersStillFit,
   combinedFailureClash,
   type DetectOptions,
   detectClashes,
@@ -712,5 +713,82 @@ describe("R10 COMBINED_FAILURE", () => {
     expect(c).toMatchObject({ rule: "R10", severity: "high", confidence: 1, lanes: ["12", "15"] });
     expect(c.summary).toContain("#12 + #15 fail together");
     expect(c.summary).toContain("auth.test.ts > logs in");
+  });
+});
+
+describe("per-pair limits and scope", () => {
+  const ADD = "ts:src/auth.ts#add";
+  const two = (laneId: string, changeType: SymbolChange["changeType"]) => [
+    change(
+      laneId,
+      LOGIN,
+      changeType,
+      laneId === "A" ? {} : { after: { signatureHash: "s0", bodyHash: "b2" } },
+    ),
+    change(laneId, ADD, changeType, laneId === "A" ? {} : { after: { signatureHash: "s0", bodyHash: "b2" } }),
+  ];
+
+  it("stops at maxPerPair for API breaks, same-symbol edits and migrations", () => {
+    const apis = [
+      cs("A", { symbolChanges: two("A", "signature_changed") }),
+      cs("B", { referencesAdded: [ref("B", LOGIN), ref("B", ADD, { targetName: "add", line: 13 })] }),
+    ];
+    expect(detect(apis).filter((c) => c.rule === "R2")).toHaveLength(2);
+    expect(detect(apis, [], { maxPerPair: 1 }).filter((c) => c.rule === "R2")).toHaveLength(1);
+
+    const same = [
+      cs("A", { symbolChanges: two("A", "body_changed") }),
+      cs("B", { symbolChanges: two("B", "body_changed") }),
+    ];
+    expect(detect(same).filter((c) => c.rule === "R1")).toHaveLength(2);
+    expect(detect(same, [], { maxPerPair: 1 }).filter((c) => c.rule === "R1")).toHaveLength(1);
+
+    const mig = (file: string, seq: string): SpecialChange => ({
+      kind: "migration",
+      file,
+      seq,
+      seqType: "number",
+      tables: [],
+    });
+    const migrations = [
+      cs("A", {
+        special: [mig("db/migrations/0042_a.sql", "0042"), mig("db/migrations/0043_a.sql", "0043")],
+      }),
+      cs("B", {
+        special: [mig("db/migrations/0042_b.sql", "0042"), mig("db/migrations/0043_b.sql", "0043")],
+      }),
+    ];
+    expect(detect(migrations).filter((c) => c.rule === "R7")).toHaveLength(2);
+    expect(detect(migrations, [], { maxPerPair: 1 }).filter((c) => c.rule === "R7")).toHaveLength(1);
+  });
+
+  it("scopes claims to the listed lanes when no claim or claim lane is named", () => {
+    const claim: Claim = {
+      id: "c1",
+      laneId: "A",
+      target: { type: "path", glob: "src/**" },
+      intent: "refactor",
+      mode: "soft",
+      createdAt: NOW,
+      expiresAt: "2026-11-26T00:00:00.000Z",
+    };
+    const sets = [cs("A"), cs("B", { files: [{ path: "src/x.ts", status: "M", hunks: [] }] })];
+    expect(detect(sets, [claim], { only: { lanes: new Set(["C"]) } })).toEqual([]);
+    expect(detect(sets, [claim], { only: { lanes: new Set(["B"]) } }).map((c) => c.rule)).toEqual(["R5"]);
+  });
+
+  it("doesn't call a signature fitting when the old one took any keyword and the new one names them", () => {
+    expect(
+      callersStillFit({
+        arityBefore: { min: 1, max: 1, keywords: null },
+        arityAfter: { min: 1, max: 2, keywords: ["user", "opts"] },
+      }),
+    ).toBe(false);
+    expect(
+      callersStillFit({
+        arityBefore: { min: 1, max: 1, keywords: ["user"] },
+        arityAfter: { min: 1, max: 2, keywords: ["user", "opts"] },
+      }),
+    ).toBe(true);
   });
 });

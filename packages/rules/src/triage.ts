@@ -69,11 +69,11 @@ function breaks(c: SymbolChange): boolean {
   }
 }
 
-const shortName = (symbolId: string) =>
-  symbolId
-    .slice(symbolId.lastIndexOf("#") + 1)
-    .split(".")
-    .at(-1) ?? "";
+/** A symbol's own name: after the `#`, and after the last `.` of a member path. */
+const shortName = (symbolId: string) => {
+  const local = symbolId.slice(symbolId.lastIndexOf("#") + 1);
+  return local.slice(local.lastIndexOf(".") + 1);
+};
 
 /** Uses of `symbolId` a change set adds: resolved to it, or matched by its name with good confidence. */
 function usesIn(set: LaneChangeSet, symbolId: string) {
