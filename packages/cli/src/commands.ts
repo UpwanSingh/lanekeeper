@@ -23,14 +23,17 @@ import {
   stopDaemon,
 } from "@lanekeeper/daemon";
 import { clashForAgent } from "@lanekeeper/hooks/messages";
+import { PlanInputError, parseTasks, planLanes } from "@lanekeeper/planner";
 import {
   AgentKindSchema,
   claimTargetText,
   type IpcMethod,
   type IpcParamsOf,
+  lanePlanText,
   parseDuration,
   REPAIR_OUTCOME_TEXT,
   repairPrompt,
+  type Task,
   TRIAGE_REASON_TEXT,
   TRIAGE_TIER_MEANS,
   TRIAGE_TIER_TEXT,
@@ -360,11 +363,22 @@ function stateCommand(name: "ack" | "suppress", summary: string): CommandDef {
 
 const plan: CommandDef = {
   name: "plan",
-  usage: "lk plan [--json]",
-  summary: "Suggested merge order for the local lanes, with the reason for each dependency.",
+  usage: "lk plan [<tasks.md> [--claim <taskId>]] [--json]",
+  summary:
+    "Without a file: the suggested merge order for the local lanes. With a task list: what each task will change, which tasks can run in parallel, and what each lane claims, before agents start.",
   group: "Lanes and clashes",
-  options: [JSON_OPTION],
+  options: [
+    {
+      name: "claim",
+      type: "string",
+      description:
+        "With a task list, run inside a task's lane: write that task's planned claims for this lane.",
+    },
+    JSON_OPTION,
+  ],
   async run(ctx) {
+    const file = ctx.positionals[0];
+    if (file) return planTasks(ctx, file);
     const p = await rpc(ctx, "mergePlan", {});
     if (ctx.json) {
       printJson(p);
@@ -426,6 +440,66 @@ const triageCommand: CommandDef = {
     return EXIT.ok;
   },
 };
+
+/**
+ * `lk plan <tasks.md>`: the lane planner (PLAN-V3 F4). Predicts what each task changes from what it names, plans waves,
+ * and with `--claim <taskId>` writes that task's planned claims for the lane the command runs in.
+ */
+async function planTasks(ctx: Ctx, file: string): Promise<number> {
+  {
+    let tasks: Task[];
+    try {
+      tasks = parseTasks(readFileSync(resolve(ctx.cwd, file), "utf8"));
+    } catch (err) {
+      const message =
+        err instanceof PlanInputError
+          ? err.message
+          : `Can't read ${file}: ${err instanceof Error ? err.message : String(err)}`;
+      process.stderr.write(`${message}\n`);
+      return EXIT.error;
+    }
+    // The prediction runs on the daemon's index of the base branch; it plans afresh each time, so the claims written
+    // below always come from the current code.
+    const plan = await planLanes(tasks, {
+      symbols: (q) => rpc(ctx, "symbols", { cwd: ctx.cwd, ...q }),
+      coChanges: (paths) => rpc(ctx, "coChanges", { cwd: ctx.cwd, paths }),
+    });
+    const taskId = typeof ctx.values.claim === "string" ? ctx.values.claim : undefined;
+    if (!taskId) {
+      if (ctx.json) printJson(plan);
+      else print(lanePlanText(plan));
+      return EXIT.ok;
+    }
+    // Claims belong to a lane: this one, the worktree the command runs in.
+    const task = plan.tasks.find((t) => t.id === taskId);
+    if (!task) {
+      process.stderr.write(`No task "${taskId}" in ${file}: ${plan.tasks.map((t) => t.id).join(", ")}.\n`);
+      return EXIT.error;
+    }
+    const results = [];
+    for (const c of task.claims)
+      results.push({
+        target: c.target,
+        mode: c.mode,
+        result: await rpc(ctx, "claim", { cwd: ctx.cwd, target: c.target, intent: task.title, mode: c.mode }),
+      });
+    if (ctx.json) printJson({ task: task.id, claims: results });
+    else if (results.length === 0)
+      print(`${task.id} has nothing to claim: the plan predicts no symbol or file for it from its text.`);
+    else
+      for (const r of results) {
+        const what = r.target.type === "symbol" ? r.target.symbolId : r.target.glob;
+        print(
+          r.result.ok
+            ? `Claimed ${what} (${r.mode}) for ${task.id}.`
+            : "conflict" in r.result
+              ? `Not claimed: ${what} is claimed by lane ${r.result.conflict.laneLabel}.`
+              : `Not claimed: ${what}: ${r.result.reason}`,
+        );
+      }
+    return results.every((r) => r.result.ok) ? EXIT.ok : EXIT.clashes;
+  }
+}
 
 /** `--check --build` runs the project's build and tests, each up to the daemon's 20 minutes. */
 const REPAIR_BUILD_TIMEOUT_MS = 45 * 60_000;

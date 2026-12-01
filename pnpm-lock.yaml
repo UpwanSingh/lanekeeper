@@ -508,6 +508,9 @@ importers:
       '@lanekeeper/mcp':
         specifier: workspace:*
         version: link:../mcp
+      '@lanekeeper/planner':
+        specifier: workspace:*
+        version: link:../planner
       '@lanekeeper/protocol':
         specifier: workspace:*
         version: link:../protocol
