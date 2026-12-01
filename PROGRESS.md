@@ -335,6 +335,44 @@ pull request back in line and it lands; a pull request GitHub merged before a ca
 recorded as landed without merging twice. Culprit-only removal: `land.test.ts`. A mutation check confirmed the
 gate fails when the planner's clashes are ignored.
 
+## M17: the repair loop (2026-12-01)
+
+PLAN-V3 F3, ADR 0031 (AI around the core, never in it) and ADR 0033. Contract first (#69, drafted by the web session,
+reviewed by the release session): `RepairBrief` in protocol for the clashes a use-site edit can fix (R2, R3, R6),
+one-sided (every use is in the lane that adapts; the other side is the cause), with every text field one bounded
+plain line, repository-relative paths and no `<facts>` tags, because the brief becomes an agent's prompt and part of it
+comes from another lane (OWASP LLM01). `repairPrompt` is deterministic: the facts inside `<facts>` marked as data, the
+new signature on a line of its own, "don't change the symbol's own file", and `lk repair --check` (with `--build` for
+R6). `RepairOutcome` and its texts: only `resolved` lets a fix land, and it promises only the checks that ran.
+Engine (#75): `repairBriefs` in rules (selection is detection's), `lk repair [clashId] [--json]` and
+`lk repair --check <clashId> [--build] [--json]` in the CLI and daemon. `repair` records a baseline; the check answers
+`no_change`, then `still_clashing` (judged by broken uses, so a fitting R2 counts as fixed even while detection keeps a
+warning), `new_clash`, `build_failed`/`test_failed` with `--build`, else `resolved`. R6 can't be judged by uses and is
+confirmed only by the build or tests. Commands run through Node's shell (`cmd /c` re-quoted them on Windows, which
+made a failing test command pass). The Action's `mode: repair` (#76): on a same-repository pull request it writes the
+briefs, runs the project's own agent headless in a throwaway clone (prompt in `$LANEKEEPER_REPAIR_PROMPT_FILE`, the
+build environment plus only `repair-env`, never the job token, a time limit), checks the agent's commit itself
+(clashes gone, nothing new, build and tests on the base with the cause pull requests merged in), and pushes only a
+confirmed fix; anything else pushes nothing and a sticky comment tells a person. Comments escape pull request titles
+and symbol ids with `cell()` (the same fix went into land mode's removal comment). Agent side (#71): MCP
+`lanekeeper_repair` and `lanekeeper_repair_check`, and a "Repair:" line in the clash messages of the lane whose uses
+broke, on the pre-edit, post-edit and prompt hooks (`laneId` now comes back from checkEdit, recordEdit and
+sessionIntent; no extra RPC). Docs: /docs/repair and the MCP table (#72), to deploy with 0.5.0.
+
+Gate (PLAN-V3 F3), on the GitHub fixture with a scripted fake agent and real pushes to the bare origin
+(`packages/action/test/repair.test.ts`): an R2 break repaired, checked with the cause merged in and pushed, the prompt
+holding the facts but not the other change's body, the agent getting `repair-env` but not the job token, a hostile
+pull request title not rendered; R3 (a rename) and R6 (a changed type, still clashing until a check command confirms
+it) the same way; a wrong fix rejected with nothing pushed; a timed-out, failing or idle agent failing open (exit 0,
+nothing pushed); `repair-push: false`, forks and a missing command. Engine: `daemon/test/engine.test.ts` "Engine
+repair" (brief, no change, still clashing, resolved; new clash; test failed with `--build`). Rules:
+`rules/test/repair.test.ts` (100% coverage enforced). CLI: `cli.test.ts` "lk repair". MCP: an end-to-end test against
+the real engine (no change, wrong fix, real fix).
+
+Not covered yet: a local `--build` builds the lane as it is, without the cause's change; no real agent (`claude -p`)
+has run in CI, only the scripted one (a real-account run is a launch-day check); the agent isn't isolated from the
+job's OS user and could read the checkout's saved token, as /docs/repair says. Ships in 0.5.0 with the paid launch.
+
 ## Environment (build machine)
 
 - macOS 26.7 arm64, Node 26.12.1, pnpm 12.23 (installed globally via npm; no corepack in Node 26), git 2.56.
