@@ -36,6 +36,8 @@ import {
   type MergePlan,
   parseDuration,
   parseSymbolId,
+  type RepairBrief,
+  type RepairOutcome,
   repoIdFromCommonDir,
   repoIdFromRemote,
   SEVERITY_RANK,
@@ -835,6 +837,16 @@ export class Engine {
    * in the other lanes (team sync included), its special changes, clashes, and files it couldn't fully analyze.
    * Null outside a lane or before the first analysis.
    */
+  /** Repair briefs for the lane containing cwd: its R2/R3/R6 clashes where it is the side that has to change. */
+  async repair(_p: { cwd: string; clashId?: string }): Promise<{ briefs: RepairBrief[] }> {
+    throw new Error("lk repair isn't built yet");
+  }
+
+  /** Re-checks the lane after its agent's fix (and, with `build`, runs the build and tests). */
+  async repairCheck(_p: { cwd: string; clashId: string; build?: boolean }): Promise<RepairOutcome> {
+    throw new Error("lk repair --check isn't built yet");
+  }
+
   async triage(p: { cwd: string }): Promise<TriageReport | null> {
     const lane = this.laneFor(p.cwd);
     const ctx = this.ctx;
@@ -1178,7 +1190,7 @@ export class Engine {
   async recordEdit(p: {
     cwd: string;
     sessionId?: string;
-  }): Promise<{ clashes: Clash[]; labels: LaneLabels }> {
+  }): Promise<{ laneId: string; clashes: Clash[]; labels: LaneLabels }> {
     const lane = this.requireLane(p.cwd);
     this.touch(lane);
     if (p.sessionId) this.renewClaims(lane.id, p.sessionId);
@@ -1187,7 +1199,7 @@ export class Engine {
     const clashes = p.sessionId
       ? this.unheard(p.sessionId, this.selectClashes(lane, {}))
       : this.lastOpened.filter((c) => c.lanes.includes(lane.id) && c.state === "open");
-    return { clashes, labels: this.labels() };
+    return { laneId: lane.id, clashes, labels: this.labels() };
   }
 
   labels(): LaneLabels {
@@ -1236,12 +1248,14 @@ export class Engine {
    */
   /** Records what the session is doing; unless `quiet`, also hands over high clashes it hasn't heard of. */
   sessionIntent(p: { cwd: string; sessionId: string; intent: string; kind?: AgentKind; quiet?: boolean }): {
+    laneId: string;
     clashes: Clash[];
     labels: LaneLabels;
   } {
     const lane = this.requireLane(p.cwd);
     this.store.setSessionIntent(p.sessionId, lane.id, p.intent, this.iso(), p.kind);
     return {
+      laneId: lane.id,
       clashes: p.quiet ? [] : this.unheard(p.sessionId, this.selectClashes(lane, { severity: "high" })),
       labels: this.labels(),
     };

@@ -275,6 +275,12 @@ describe("Engine", () => {
     expect(quiet.clashes).toEqual([]);
     const told = engine.sessionIntent({ cwd: berlin.dir, sessionId: "s", intent: "x" });
     expect(told.clashes.map((c) => c.rule)).toContain("R2");
+    // The reply names the lane, so a hook can tell which side of a clash its agent is on (the user of the API).
+    const berlinId = engine.laneFor(berlin.dir)?.id;
+    expect(told.laneId).toBe(berlinId);
+    expect(told.clashes.find((c) => c.rule === "R2")?.lanes[1]).toBe(berlinId);
+    const recorded = await engine.recordEdit({ cwd: berlin.dir, sessionId: "s" });
+    expect(recorded.laneId).toBe(berlinId);
   });
 
   it("records agent token usage from a transcript incrementally and rolls it up", async () => {
