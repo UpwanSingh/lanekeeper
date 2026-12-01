@@ -180,12 +180,18 @@ describe("lanekeeper hook", () => {
     berlin.write({
       "src/report.ts": 'import { login } from "./auth";\nexport const r = () => login("a");\n',
     });
-    const r = await hook("post-tool-use", {
-      ...base(berlin.dir, "PostToolUse"),
-      tool_name: "Write",
-      tool_input: { file_path: join(berlin.dir, "src/report.ts"), content: "" },
-      tool_response: { filePath: join(berlin.dir, "src/report.ts"), type: "create" },
-    });
+    // This test checks delivery, not speed (the hook budget is the e2e budget tests'): the write starts the daemon's
+    // own refresh, and recordEdit's refresh queues behind it, which a slow Windows runner can't fit in 2 s.
+    const r = await hook(
+      "post-tool-use",
+      {
+        ...base(berlin.dir, "PostToolUse"),
+        tool_name: "Write",
+        tool_input: { file_path: join(berlin.dir, "src/report.ts"), content: "" },
+        tool_response: { filePath: join(berlin.dir, "src/report.ts"), type: "create" },
+      },
+      10_000,
+    );
     expect(r.json?.hookSpecificOutput).toMatchObject({ hookEventName: "PostToolUse" });
     expect(r.json?.hookSpecificOutput?.additionalContext).toMatch(/R2/);
   });
