@@ -31,7 +31,7 @@ const REMOVED: Record<NonNullable<LandingEntry["removedBecause"]>, string> = {
   conflicts: "Doesn't merge onto the base and the pull requests ahead of it",
   dequeued: "Taken out of the queue",
   closed: "Closed or merged outside the queue",
-  rejected: "Its approval was refused",
+  rejected: "Can't land through the queue: it comes from a fork, or its approval was refused",
 };
 
 const VIA: Record<LandingEntry["via"], string> = {
@@ -237,9 +237,9 @@ export function LandingList({ queue, move, canApprove }: { queue: LandingQueue }
       <div style={{ display: "grid", gap: 24 }}>
         <Empty>
           No pull request is waiting to land on <code>{queue.baseRef}</code>. Add the{" "}
-          <code>lanekeeper:land</code> label to a pull request, or set <code>land: auto</code> in{" "}
-          <code>.lanekeeper/config.yml</code> so contained and coordinated pull requests join on green CI.
-          Lanekeeper lands them in a safe order, each built and tested together with everything ahead of it.
+          <code>lanekeeper:land</code> label to a pull request (or add it here) and the Action's{" "}
+          <code>mode: land</code> lands it in a safe order, each one built and tested on the base branch as it
+          is then.
         </Empty>
         {form}
       </div>

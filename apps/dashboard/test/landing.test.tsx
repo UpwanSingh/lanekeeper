@@ -106,7 +106,9 @@ describe("LandingList", () => {
   it("explains how pull requests join an empty queue", () => {
     const html = renderToStaticMarkup(<LandingList queue={{ ...queue, entries: [] }} />);
     expect(html).toContain("lanekeeper:land");
-    expect(html).toContain("land: auto");
+    expect(html).toContain("mode: land");
+    // land: auto isn't built yet (ADR 0032); the page mustn't promise it.
+    expect(html).not.toContain("land: auto");
     expect(html).not.toContain("data-pr=");
   });
 
