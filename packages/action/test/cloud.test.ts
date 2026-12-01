@@ -15,6 +15,7 @@ const pull: Pull = {
   headRef: "weekly-report",
   baseRef: "main",
   sameRepo: true,
+  labels: [],
 };
 
 const analysis: Analysis = {

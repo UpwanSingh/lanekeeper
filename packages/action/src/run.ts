@@ -26,6 +26,7 @@ function parseOrgPolicy(yaml: string, write: (l: string) => void): Policy | null
 
 import { GitHub, GitHubError } from "./github.ts";
 import { type Context, type Inputs, type Pull, readContext, readInputs } from "./inputs.ts";
+import { onLand } from "./land.ts";
 import {
   checkRun,
   code,
@@ -59,6 +60,7 @@ export async function run(env: NodeJS.ProcessEnv = process.env, deps: RunDeps = 
       ...(deps.fetch ? { fetch: deps.fetch } : {}),
     });
     const now = deps.now?.() ?? new Date().toISOString();
+    if (inputs.mode === "land") return await land(ctx, inputs, gh, write, env, deps);
     if (ctx.pull) return await onPullRequest(ctx, ctx.pull, inputs, gh, now, write, env, deps.fetch);
     if (ctx.pushedBranch) return await onPush(ctx, ctx.pushedBranch, inputs, gh, now, write);
     write(`::notice::Lanekeeper runs on pull_request and push events; nothing to do for "${ctx.eventName}".`);
@@ -197,6 +199,38 @@ function cloudLink(
     notes.push(text);
   }
   return null;
+}
+
+/** `mode: land`: the landing queue on whatever event started the run (label, review, schedule, push, dispatch). */
+function land(
+  ctx: Context,
+  inputs: Inputs,
+  gh: GitHub,
+  write: (l: string) => void,
+  env: NodeJS.ProcessEnv,
+  deps: RunDeps,
+): Promise<number> {
+  const cloud = cloudLink(ctx, null, inputs, write, []);
+  return onLand({
+    ctx,
+    inputs,
+    gh,
+    cloud: cloud ? { ...cloud, ...(deps.fetch ? { fetch: deps.fetch } : {}) } : null,
+    now: () => deps.now?.() ?? new Date().toISOString(),
+    write,
+    env,
+    prepare: (base, pulls) => prepareGit(ctx.workspace, base, pulls, write),
+    settings: async (baseCommit) => {
+      const { config } = await baseSettings(ctx, inputs, baseCommit, write);
+      return {
+        config,
+        commands: {
+          build: inputs.buildCommand ?? config.ci.buildCommand,
+          test: inputs.testCommand ?? config.ci.testCommand,
+        },
+      };
+    },
+  });
 }
 
 const TIER_RANK = { contained: 0, coordinated: 1, needs_human: 2 } as const;

@@ -14,6 +14,7 @@ export interface FakePull {
   draft?: boolean;
   /** Head in another repository (a fork). */
   fork?: boolean;
+  labels?: string[];
 }
 
 export interface GitHubFixture {
@@ -29,6 +30,16 @@ export interface GitHubFixture {
   requests: string[];
   /** Make POST /check-runs answer 403, as for a fork's read-only token. */
   denyChecks: boolean;
+  /** Reviews by pull request, oldest first, as GET /pulls/N/reviews lists them. */
+  reviews: Map<number, { user: { login: string }; state: string; commit_id: string }[]>;
+  /** Repository permission by login (GET /collaborators/:login/permission); unknown logins have "read". */
+  permissions: Record<string, string>;
+  /** Merges made with PUT /pulls/N/merge; a merged pull request is closed and the origin's main moves. */
+  merges: { pr: number; sha: string; method: string }[];
+  /** Answer PUT /pulls/N/merge with this status instead of merging. */
+  mergeStatus: number | null;
+  /** Sets a pull request's labels. */
+  label(n: number, labels: string[]): void;
   close(): Promise<void>;
 }
 
@@ -74,7 +85,9 @@ export async function githubFixture(
       repo: { full_name: p.fork ? `someone/app` : REPO },
     },
     base: { ref: "main" },
+    labels: (p.labels ?? []).map((name) => ({ name })),
   });
+  const closed = new Set<number>();
 
   const state: GitHubFixture = {
     repository: REPO,
@@ -86,6 +99,13 @@ export async function githubFixture(
     checkRuns: [],
     requests: [],
     denyChecks: false,
+    reviews: new Map(),
+    permissions: {},
+    merges: [],
+    mergeStatus: null,
+    label: (n, labels) => {
+      pulls.find((p) => p.number === n)!.labels = labels;
+    },
     close: async () => {},
   };
   let nextId = 100;
@@ -107,7 +127,10 @@ export async function githubFixture(
     const checkRunId = id("/check-runs/(\\d+)");
     if (req.method === "GET" && url.pathname === `${base}/pulls`) {
       // Two pages, to exercise Link pagination.
-      const all = url.searchParams.get("base") === "main" ? pulls.map(payload) : [];
+      const all =
+        url.searchParams.get("base") === "main"
+          ? pulls.filter((p) => !closed.has(p.number)).map(payload)
+          : [];
       const page = Number(url.searchParams.get("page") ?? "1");
       const size = Math.ceil(all.length / 2) || 1;
       const link: Record<string, string> =
@@ -117,6 +140,39 @@ export async function githubFixture(
             }
           : {};
       return json(200, all.slice((page - 1) * size, page * size), link);
+    }
+    if (req.method === "GET" && url.pathname === base) return json(200, { default_branch: "main" });
+    const reviewsOf = id("/pulls/(\\d+)/reviews");
+    if (req.method === "GET" && reviewsOf !== null) return json(200, state.reviews.get(reviewsOf) ?? []);
+    const perm = new RegExp(`^${base}/collaborators/([^/]+)/permission$`).exec(url.pathname);
+    if (req.method === "GET" && perm)
+      return json(200, { permission: state.permissions[decodeURIComponent(perm[1]!)] ?? "read" });
+    const mergeOf = id("/pulls/(\\d+)/merge");
+    if (req.method === "PUT" && mergeOf !== null) {
+      const body = await readBody(req);
+      if (state.mergeStatus) return json(state.mergeStatus, { message: "Pull Request is not mergeable" });
+      const head = heads.get(mergeOf);
+      if (body.sha !== head) return json(409, { message: "Head branch was modified." });
+      // A real merge on the origin, as GitHub's merge button makes it.
+      const git = (...args: string[]) =>
+        execFileSync("git", ["-C", origin, ...args], { encoding: "utf8" }).trim();
+      const tree = git("merge-tree", "--write-tree", "main", head!);
+      const env = {
+        ...process.env,
+        GIT_AUTHOR_NAME: "gh",
+        GIT_AUTHOR_EMAIL: "gh@example.com",
+        GIT_COMMITTER_NAME: "gh",
+        GIT_COMMITTER_EMAIL: "gh@example.com",
+      };
+      const commit = execFileSync(
+        "git",
+        ["-C", origin, "commit-tree", tree, "-p", "main", "-p", head!, "-m", `Merge #${mergeOf}`],
+        { encoding: "utf8", env },
+      ).trim();
+      git("update-ref", "refs/heads/main", commit);
+      closed.add(mergeOf);
+      state.merges.push({ pr: mergeOf, sha: String(body.sha), method: String(body.merge_method) });
+      return json(200, { merged: true, sha: commit, message: "Pull Request successfully merged" });
     }
     if (commentsOf !== null) {
       const list = state.comments.get(commentsOf) ?? [];

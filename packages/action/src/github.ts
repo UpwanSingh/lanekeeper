@@ -44,6 +44,13 @@ const CommentSchema = z.object({
 });
 export type Comment = { id: number; body: string; byBot: boolean };
 
+const ReviewSchema = z.object({
+  user: z.object({ login: z.string() }).nullable().default(null),
+  state: z.string(),
+  commit_id: z.string().nullable().default(null),
+});
+export type Review = { login: string; state: string; commitId: string | null };
+
 export class GitHub {
   private readonly api: string;
   private readonly token: string;
@@ -134,6 +141,38 @@ export class GitHub {
     }
     await this.request("POST", `/repos/${this.repo}/issues/${pr}/comments`, { body });
     return "created";
+  }
+
+  /** The repository's default branch. */
+  async defaultBranch(): Promise<string> {
+    const res = await this.request("GET", `/repos/${this.repo}`);
+    return z.object({ default_branch: z.string() }).parse(await res.json()).default_branch;
+  }
+
+  /** Reviews of a pull request, oldest first. */
+  async reviews(pr: number): Promise<Review[]> {
+    const list = await this.list(`/repos/${this.repo}/pulls/${pr}/reviews?per_page=100`, ReviewSchema, 1000);
+    return list.flatMap((r) =>
+      r.user ? [{ login: r.user.login, state: r.state, commitId: r.commit_id }] : [],
+    );
+  }
+
+  /** Whether `login` can push to the repository (write, maintain or admin): whose approving review counts. */
+  async canWrite(login: string): Promise<boolean> {
+    const res = await this.request(
+      "GET",
+      `/repos/${this.repo}/collaborators/${encodeURIComponent(login)}/permission`,
+    );
+    const { permission } = z.object({ permission: z.string() }).parse(await res.json());
+    return permission === "admin" || permission === "write" || permission === "maintain";
+  }
+
+  /**
+   * Merges a pull request at exactly `sha` (GitHub refuses with 409 when the head moved, 405 when it can't merge, for
+   * example a required check or review is missing). GitHub's branch protection still applies.
+   */
+  async merge(pr: number, sha: string, method: "merge" | "squash" | "rebase"): Promise<void> {
+    await this.request("PUT", `/repos/${this.repo}/pulls/${pr}/merge`, { sha, merge_method: method });
   }
 
   /** Creates a completed check run; annotations beyond the first 50 are appended in further requests. */

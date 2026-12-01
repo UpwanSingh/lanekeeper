@@ -17,6 +17,7 @@ const pull: Pull = {
   headRef: "b",
   baseRef: "main",
   sameRepo: false,
+  labels: [],
 };
 
 const clash: Clash = {

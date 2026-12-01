@@ -260,7 +260,8 @@ async function merged(o: AnalyzeOptions, commits: readonly string[]): Promise<st
   return tip;
 }
 
-type CommandResult = { ok: true } | { ok: false; failure: string };
+/** A failed run says which command failed (its index) and how it exited (none when it timed out or didn't start). */
+type CommandResult = { ok: true } | { ok: false; failure: string; command?: number; exitCode?: number };
 
 /** Variables build tools need, by exact name. */
 const COMMAND_ENV = new Set([
@@ -381,7 +382,11 @@ function buildGit(
  * commands get commandEnv(). That keeps the job's tokens out of their environment and their checkout; it is not
  * a sandbox: they run as the job's OS user, which can read the workspace and its parent process (ADR 0009).
  */
-async function runAt(o: AnalyzeOptions, commit: string, commands: readonly string[]): Promise<CommandResult> {
+async function runAt(
+  o: Pick<AnalyzeOptions, "repoDir" | "env" | "timeoutMs">,
+  commit: string,
+  commands: readonly string[],
+): Promise<CommandResult> {
   const temp = (o.env ?? process.env).RUNNER_TEMP ?? tmpdir();
   const inWorkspace = !relative(resolve(o.repoDir), resolve(temp)).startsWith("..");
   const base = mkdtempSync(join(inWorkspace ? tmpdir() : temp, "lanekeeper-"));
@@ -399,9 +404,9 @@ async function runAt(o: AnalyzeOptions, commit: string, commands: readonly strin
       env,
     );
     await buildGit(["checkout", "--quiet", "--detach", commit], dir, gitTimeout, env);
-    for (const command of commands) {
+    for (const [i, command] of commands.entries()) {
       const r = await runCommand(command, dir, o.timeoutMs, env);
-      if (!r.ok) return r;
+      if (!r.ok) return { ...r, command: i };
     }
     return { ok: true };
   } finally {
@@ -450,6 +455,7 @@ function runCommand(
       resolve({
         ok: false,
         failure: `\`${command}\` failed (${why})${last ? `: ${last.slice(0, 200)}` : ""}`,
+        ...(code !== null && !timedOut ? { exitCode: code } : {}),
       });
     });
     child.on("error", (err) => {
@@ -457,4 +463,37 @@ function runCommand(
       resolve({ ok: false, failure: `\`${command}\` could not start: ${err.message}` });
     });
   });
+}
+
+/** How a pull request did on the base as it is now (the landing queue's check before it merges). */
+export type LandCheck =
+  | { ok: true }
+  | { ok: false; step: "build" | "test" | "merge"; exitCode?: number; failure: string };
+
+/**
+ * The landing queue's check: `head` merged onto `baseCommit` (a dangling commit), then the build and test commands
+ * on it, stopping at the first failure. Without commands it only checks that the pull request still merges.
+ */
+export async function landCheck(
+  o: Pick<AnalyzeOptions, "repoDir" | "env" | "timeoutMs">,
+  baseCommit: string,
+  head: string,
+  commands: { build?: string | undefined; test?: string | undefined },
+): Promise<LandCheck> {
+  const commit = await mergeCommit(o.repoDir, baseCommit, head);
+  if (!commit) return { ok: false, step: "merge", failure: "It doesn't merge cleanly onto the base branch." };
+  const steps = (["build", "test"] as const).filter((s) => commands[s]);
+  if (!steps.length) return { ok: true };
+  const r = await runAt(
+    o,
+    commit,
+    steps.map((s) => commands[s]!),
+  );
+  if (r.ok) return r;
+  return {
+    ok: false,
+    step: steps[r.command ?? 0]!,
+    failure: r.failure,
+    ...(r.exitCode !== undefined ? { exitCode: r.exitCode } : {}),
+  };
 }

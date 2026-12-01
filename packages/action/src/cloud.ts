@@ -1,6 +1,7 @@
 // Sends a pull request's verdict to Lanekeeper Team (the dashboard's PR checks page) when a `cloud-token` is set.
 // The token is org-scoped; the repository must already be linked (`lk sync on`, or the dashboard). Fails open:
 // a reporting problem is a notice, never a failed check. No code leaves the runner — names, paths and the verdict.
+import { type LandingQueue, LandingQueueSchema } from "@lanekeeper/protocol";
 import { repoIdFromRemote } from "@lanekeeper/protocol/ids";
 import { z } from "zod";
 import type { Analysis } from "./analyze.ts";
@@ -46,7 +47,10 @@ export function cloudReport(a: Analysis, pull: Pull): Record<string, unknown> {
 }
 
 /** Resolves the linked repository (its id and org) from the token's orgs by matching the remote's key. */
-async function resolveRepo(o: CloudLink, f: typeof fetch): Promise<{ id: string; org: string } | null> {
+export async function resolveRepo(
+  o: CloudLink,
+  f: typeof fetch,
+): Promise<{ id: string; org: string } | null> {
   const key = repoIdFromRemote(o.remote);
   const call = async <T>(path: string, schema: z.ZodType<T>): Promise<T | null> => {
     const res = await f(`${o.apiBase}/v1${path}`, { headers: { Authorization: `Bearer ${o.token}` } });
@@ -124,5 +128,54 @@ export async function orgPolicyYaml(o: CloudLink): Promise<string | null> {
       `::warning::Lanekeeper cloud: could not read the organization policy: ${err instanceof Error ? err.message : String(err)}`,
     );
     return null;
+  }
+}
+
+/** What the team service said to a queue read or write. */
+export type QueueAnswer =
+  | { kind: "ok"; queue: LandingQueue }
+  /** Someone wrote first (stale_version) or a move was refused (bad_move); the stored queue comes with it. */
+  | { kind: "conflict"; code: string; message: string; queue: LandingQueue }
+  /** Not available (no Team plan, not linked, the service down); said in the log. */
+  | { kind: "unavailable" };
+
+const ConflictSchema = z.object({
+  error: z.object({ code: z.string(), message: z.string() }),
+  queue: LandingQueueSchema,
+});
+
+/** Reads (no `write`) or writes the landing queue of `base`; never throws. */
+export async function queueCall(
+  o: CloudLink,
+  repoId: string,
+  base: string,
+  write?: LandingQueue,
+): Promise<QueueAnswer> {
+  const f = o.fetch ?? fetch;
+  const url = `${o.apiBase}/v1/repos/${encodeURIComponent(repoId)}/queue${write ? "" : `?base=${encodeURIComponent(base)}`}`;
+  try {
+    const res = await f(url, {
+      method: write ? "PUT" : "GET",
+      headers: {
+        Authorization: `Bearer ${o.token}`,
+        ...(write ? { "Content-Type": "application/json" } : {}),
+      },
+      ...(write ? { body: JSON.stringify(write) } : {}),
+    });
+    if (res.status === 409) {
+      const c = ConflictSchema.parse(await res.json());
+      return { kind: "conflict", code: c.error.code, message: c.error.message, queue: c.queue };
+    }
+    if (!res.ok) {
+      const why = await res.text().catch(() => "");
+      o.write(`::notice::Lanekeeper cloud: the landing queue returned ${res.status}. ${why.slice(0, 300)}`);
+      return { kind: "unavailable" };
+    }
+    return { kind: "ok", queue: LandingQueueSchema.parse(await res.json()) };
+  } catch (err) {
+    o.write(
+      `::warning::Lanekeeper cloud: could not reach the landing queue: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return { kind: "unavailable" };
   }
 }
