@@ -1,7 +1,17 @@
 // What the Action tells people: one sticky PR comment, a check run with annotations at clash lines, and the
 // job summary. Plain functions of the analysis, so they are snapshot-tested without GitHub.
 
-import { type Clash, SEVERITY_RANK, type Severity } from "@lanekeeper/protocol";
+import {
+  type Clash,
+  SEVERITY_RANK,
+  type Severity,
+  type SpecialChange,
+  TRIAGE_REASON_TEXT,
+  TRIAGE_TIER_MEANS,
+  TRIAGE_TIER_TEXT,
+  type TriageReasonCode,
+  type TriageReport,
+} from "@lanekeeper/protocol";
 import { hex16 } from "@lanekeeper/protocol/hash";
 import { RULE_NAMES } from "@lanekeeper/protocol/names";
 import { type Analysis, laneOf } from "./analyze.ts";
@@ -25,19 +35,20 @@ export function shouldFail(a: Analysis, failOn: "high" | "warn" | "never"): bool
 }
 
 /**
- * Fingerprint of the analysis a push can recompute: the clashes (without R10, which needs builds) and the merge
- * order. A push edits a comment only when this changes.
+ * Fingerprint of the analysis a push can recompute: the clashes (without R10, which needs builds), the merge
+ * order and, when triage ran, its tier and reasons. A push edits a comment only when this changes. Without
+ * triage the fingerprint is the same as before triage existed, so existing comments aren't re-edited.
  */
-export function stateOf(a: Analysis): string {
-  return hex16(
-    JSON.stringify([
-      a.clashes
-        .filter((c) => c.rule !== "R10")
-        .map((c) => [c.id, c.severity])
-        .sort(),
-      a.plan.order,
-    ]),
-  );
+export function stateOf(a: Analysis, triage?: TriageReport): string {
+  const parts: unknown[] = [
+    a.clashes
+      .filter((c) => c.rule !== "R10")
+      .map((c) => [c.id, c.severity])
+      .sort(),
+    a.plan.order,
+  ];
+  if (triage) parts.push([triage.tier, triage.reasons.map((r) => `${r.code} ${r.symbolId ?? ""}`).sort()]);
+  return hex16(JSON.stringify(parts));
 }
 
 const BUILDS_HEADING = "**Built and tested together:**";
@@ -95,7 +106,7 @@ function where(c: Clash, mine: string): string {
   return c.files.length ? c.files.map((f) => code(f, true)).join(", ") : "—";
 }
 
-function headline(a: Analysis, mine: string, checked: number): string {
+function headline(a: Analysis, mine: string, checked: number, triage?: TriageReport): string {
   const verdict = verdictOf(a);
   const withWhom = (sev: Severity) =>
     [...new Set(a.clashes.filter((c) => c.severity === sev).map((c) => others(c, mine, a.labels)))].join(
@@ -106,7 +117,82 @@ function headline(a: Analysis, mine: string, checked: number): string {
     return `❌ **Breaks with ${withWhom("high")}**: ${n} high-severity clash${n === 1 ? "" : "es"}.`;
   }
   if (verdict === "coordinate") return `⚠️ **Coordinate with ${withWhom("warn")}** before merging.`;
-  return `✅ **Safe to merge**: no clashes with the ${checked} other open pull request${checked === 1 ? "" : "s"} into this base.`;
+  const peers = `the ${checked} other open pull request${checked === 1 ? "" : "s"}`;
+  // No clash with other pull requests isn't "safe" when the change itself breaks code on main or needs a look.
+  if (triage?.tier === "needs_human")
+    return `⚠️ **Needs review**: no clashes with ${peers}, but its blast radius needs a human.`;
+  if (triage?.tier === "coordinated")
+    return `✅ **No clashes** with ${peers} into this base; its blast radius is coordinated.`;
+  return `✅ **Safe to merge**: no clashes with ${peers} into this base.`;
+}
+
+const CHANGE_TEXT: Record<string, string> = {
+  added: "added",
+  removed: "removed",
+  body_changed: "body changed",
+  signature_changed: "signature changed",
+  renamed: "renamed",
+  moved: "moved",
+};
+const MAX_USERS_SHOWN = 5;
+
+function specialText(c: SpecialChange): string {
+  switch (c.kind) {
+    case "migration":
+      return `migration ${code(c.file)}`;
+    case "route":
+      return `route ${code(`${c.method} ${c.path}`)} in ${code(c.file)}`;
+    case "env":
+      return `environment variable ${code(c.name)} in ${code(c.file)}`;
+    case "dependency":
+      return `dependency ${code(c.name)}${c.before || c.after ? ` ${code(c.before ?? "none")} → ${code(c.after ?? "removed")}` : ""}`;
+    case "lockfile":
+      return `lockfile ${code(c.file)}`;
+  }
+}
+
+/** The blast radius of this pull request (M15 triage), as markdown lines. Names come from the PR: all escaped. */
+function triageSection(t: TriageReport, labels: Record<string, string>): string[] {
+  const lines = [`**Blast radius: ${TRIAGE_TIER_TEXT[t.tier]}**. ${TRIAGE_TIER_MEANS[t.tier]}`, ""];
+  const byCode = new Map<TriageReasonCode, { symbols: string[]; details: string[] }>();
+  for (const r of t.reasons) {
+    const entry = byCode.get(r.code) ?? { symbols: [], details: [] };
+    if (r.symbolId) entry.symbols.push(r.symbolId);
+    if (r.detail) entry.details.push(r.detail);
+    byCode.set(r.code, entry);
+  }
+  for (const [reason, { symbols, details }] of byCode) {
+    const subjects = [...symbols.map((x) => code(x)), ...details.map((x) => cell(x))];
+    const text = TRIAGE_REASON_TEXT[reason];
+    lines.push(
+      `- ${subjects.length ? `${text.replace(/\.$/, "")}: ${subjects.join(", ")}` : text.endsWith(".") ? text : `${text}.`}`,
+    );
+  }
+  if (t.policyTags.length) lines.push(`- Policy tags: ${t.policyTags.map((x) => cell(x)).join(", ")}`);
+  lines.push("");
+  if (t.apiChanges.length) {
+    lines.push("| Symbol | Change | Updated here | Still used in |", "|---|---|---|---|");
+    for (const c of t.apiChanges) {
+      const shown = c.usersElsewhere.slice(0, MAX_USERS_SHOWN).map((u) => {
+        const where = u.where === "base" ? "base" : cell(labels[u.laneId ?? ""] ?? u.laneId ?? "");
+        return `${code(`${u.file}:${u.line}`, true)} (${where})`;
+      });
+      const more = c.usersElsewhereTotal - shown.length;
+      const users = shown.length
+        ? `${shown.join(", ")}${more > 0 ? ` and ${more} more` : ""}`
+        : more > 0
+          ? `${more} uses`
+          : "—";
+      lines.push(
+        `| ${code(c.symbolId, true)} | ${CHANGE_TEXT[c.changeType] ?? c.changeType} | ${c.usersUpdatedHere} | ${users} |`,
+      );
+    }
+    lines.push("");
+  }
+  if (t.special.length) {
+    lines.push(`**Special changes:** ${t.special.map(specialText).join("; ")}`, "");
+  }
+  return lines;
 }
 
 /** The sticky comment body (markdown). */
@@ -114,11 +200,12 @@ export function commentBody(
   a: Analysis,
   pull: Pull,
   checked: number,
-  opts: { droppedBuilds?: boolean; notes?: readonly string[] } = {},
+  opts: { droppedBuilds?: boolean; notes?: readonly string[]; triage?: TriageReport } = {},
 ): string {
   const mine = laneOf(pull.number);
-  const stateLine = `<!-- lanekeeper:state ${stateOf(a)} -->`;
-  const lines = [MARKER, "### Lanekeeper", "", headline(a, mine, checked), ""];
+  const stateLine = `<!-- lanekeeper:state ${stateOf(a, opts.triage)} -->`;
+  const lines = [MARKER, "### Lanekeeper", "", headline(a, mine, checked, opts.triage), ""];
+  if (opts.triage) lines.push(...triageSection(opts.triage, a.labels));
   if (a.clashes.length) {
     lines.push("| Severity | Clash | With | Where |", "|---|---|---|---|");
     for (const c of a.clashes)

@@ -1,5 +1,6 @@
 // The dashboard's view of the Lanekeeper API (apps/cloud/src/app.ts). Every response is validated with zod before
 // it reaches a page; the session cookie rides along and mutating calls echo the CSRF token from /v1/me.
+import { TriageReportSchema } from "@lanekeeper/protocol";
 import { z } from "zod";
 
 export const API_URL: string =
@@ -136,6 +137,8 @@ export const CiReport = z.object({
   head_sha: z.string(),
   verdict: Verdict,
   created_at: z.string(),
+  /** Blast-radius triage (M15), absent for reports from older Actions; a malformed one is dropped, not fatal. */
+  triage: TriageReportSchema.optional().catch(undefined),
   report: z.looseObject({
     summary: z.string().optional(),
     clashes: z
