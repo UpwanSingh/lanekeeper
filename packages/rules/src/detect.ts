@@ -607,7 +607,8 @@ function specialRules(a: LaneChangeSet, b: LaneChangeSet, ctx: Ctx): Draft[] {
           key: [`${dirA}#${ma.seq}`],
           inputs: JSON.stringify([ma.file, mb.file]),
         });
-      } else if (ma.seqType === "timestamp" && mb.seqType === "timestamp" && shared.length > 0) {
+      } else {
+        // Not the same sequence, so a candidate only because both are timestamps that change a shared table.
         out.push({
           rule: "R7",
           severity: "warn",
@@ -724,13 +725,16 @@ function claimConflicts(
   for (const claim of claims) {
     if (claim.expiresAt <= now) continue;
     const target = claimTargetText(claim.target);
-    const matcher = claim.target.type === "path" ? compileGlob(claim.target.glob) : null;
+    const where =
+      claim.target.type === "symbol"
+        ? ({ kind: "symbol", symbolId: claim.target.symbolId } as const)
+        : ({ kind: "path", matcher: compileGlob(claim.target.glob) } as const);
     for (const set of sets) {
       if (set.laneId === claim.laneId || !inScope(claim, set)) continue;
       let symbols: string[] = [];
       let files: string[] = [];
-      if (claim.target.type === "symbol") {
-        const symbolId = claim.target.symbolId;
+      if (where.kind === "symbol") {
+        const symbolId = where.symbolId;
         if (
           !laneIndex(set)
             .bySymbol.get(symbolId)
@@ -739,7 +743,8 @@ function claimConflicts(
           continue;
         symbols = [symbolId];
         files = [fileOf(symbolId)];
-      } else if (matcher) {
+      } else {
+        const { matcher } = where;
         files = set.files
           .filter((f) => matcher.test(f.path) || (f.oldPath !== undefined && matcher.test(f.oldPath)))
           .map((f) => f.path);

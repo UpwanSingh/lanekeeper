@@ -41,10 +41,10 @@ function parse(glob: string): Piece[] {
         seq.push({ k: "dirs" });
         i += 2;
       } else if (slashBefore && i + 2 === glob.length && i > 0) {
-        // `a/**`: the slash becomes optional along with what follows it.
+        // `a/**`: the slash becomes optional along with what follows it. The piece before is that slash, or `dirs`
+        // for `**/**` (which then needs one more segment: anything, a slash, then the optional tail).
         const last = seq.pop();
         if (last?.k === "dirs") seq.push({ k: "any" }, { k: "char", c: 47 });
-        else if (last && !(last.k === "char" && last.c === 47)) seq.push(last);
         seq.push({ k: "tail" });
         i += 1;
       } else {
