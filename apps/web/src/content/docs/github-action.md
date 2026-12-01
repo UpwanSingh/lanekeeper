@@ -44,7 +44,10 @@ jobs:
    conflicts. Claims (R5) live on developers' machines, so they aren't checked here.
 4. If you set `build-command` or `test-command`, builds and tests the riskiest pairs together on top of the base
    branch. A pair is reported (R10) only when it fails together while each pull request passes on its own.
-5. Posts one comment that it edits in place, adds a check run named "Lanekeeper" with annotations on the lines
+5. Works out the pull request's [blast radius](/docs/triage): which APIs it changes that other code uses, on the
+   base branch and in the other open pull requests, its migrations, routes, environment and dependency changes, and
+   whether it is contained, coordinated or needs a human.
+6. Posts one comment that it edits in place, adds a check run named "Lanekeeper" with annotations on the lines
    involved, and writes the job summary.
 
 On a push to the base branch it re-checks the open pull requests and edits a comment only when the result changed.
@@ -59,11 +62,13 @@ On a push to the base branch it re-checks the open pull requests and edits a com
 | `test-command` | none | Tests the project after the build. |
 | `max-pairs` | `6` | Most pairs to build and test together, riskiest first. |
 | `fail-on` | `high` | Fail the job on `high` clashes, on `warn` too, or `never`. |
+| `fail-on-triage` | `never` | Fail the job, and the check run, when the pull request's blast radius is `needs_human`, or `coordinated` or above, or `never`. Separate from `fail-on`, which only looks at clashes. |
 | `include-drafts` | `false` | Compare against draft pull requests too. |
 | `command-timeout-minutes` | `20` | Time limit for each build or test command. |
 | `config` | `.lanekeeper/config.yml` | Path to the config file. |
 
-Outputs: `verdict` (`safe`, `coordinate`, `breaks`), `clashes` (a count) and `state` (a fingerprint of the result).
+Outputs: `verdict` (`safe`, `coordinate`, `breaks`), `clashes` (a count), `state` (a fingerprint of the result) and
+`triage-tier` (`contained`, `coordinated`, `needs_human`, or `none` when triage couldn't run).
 
 ## Safety
 
@@ -85,4 +90,5 @@ Outputs: `verdict` (`safe`, `coordinate`, `breaks`), `clashes` (a count) and `st
   pull request can't ignore files or switch rules off to pass. A change to them applies once it merges.
 - Pull requests from forks get a read-only token from GitHub. The Action then annotates the job log instead of
   creating a check run.
-- If Lanekeeper itself fails, the job gets a warning and passes; `fail-on` only applies to clashes.
+- If Lanekeeper itself fails, the job gets a warning and passes; `fail-on` only applies to clashes and
+  `fail-on-triage` only to the blast radius. When triage can't run, `triage-tier` is `none` and it fails nothing.
