@@ -28,9 +28,9 @@ The contract lives in `packages/protocol/src/repair.ts`:
   fact), lists the lines to change, says not to change the symbol's own file, and ends with `lk repair --check
   <clashId>`.
 - `RepairOutcomeSchema` and `REPAIR_OUTCOME_TEXT`: `resolved` (the clash is gone, nothing new clashes, and every build
-  and test that ran passed; the CI job always runs them) is the only outcome that lets a fix land. `still_clashing`, `new_clash` (names the new clashes),
-  `build_failed` and `test_failed` (name their step), `timed_out`, `agent_failed` and `no_change` fail open: nothing
-  lands and a human is told. `ms` records how long the agent ran.
+  and test that ran passed; the CI job always runs them) is the only outcome that lets a fix land. `still_clashing`,
+  `new_clash` (names the new clashes), `build_failed` and `test_failed` (name their step), `timed_out`, `agent_failed`
+  and `no_change` fail open: nothing lands and a human is told. `ms` records how long the agent ran.
 
 ## Consequences
 
