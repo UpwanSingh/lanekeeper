@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   canTransition,
+  LANDING_REMOVED_TEXT,
   LANDING_STATES,
   LandingEventSchema,
   type LandingQueue,
   LandingQueueSchema,
+  landingFailureText,
   MAX_QUEUE_ENTRIES,
+  RemovedBecauseSchema,
 } from "../src/landing.ts";
 
 const T = "2026-12-01T00:00:00.000Z";
@@ -123,5 +126,34 @@ describe("landing queue (PLAN-V3 F2)", () => {
     }
     expect(canTransition("queued", "landed")).toBe(false);
     expect(canTransition("queued", "merging")).toBe(false);
+  });
+});
+
+describe("landing wording", () => {
+  it("explains every removal reason as a sentence without a full stop, so details can follow", () => {
+    for (const r of RemovedBecauseSchema.options) {
+      expect(LANDING_REMOVED_TEXT[r].length).toBeGreaterThan(10);
+      expect(LANDING_REMOVED_TEXT[r]).not.toMatch(/\.$/);
+    }
+  });
+
+  it("says which step failed, what landed before it in the run and the exit code, never any output", () => {
+    expect(landingFailureText({ step: "build", exitCode: 1, with: [3] })).toBe(
+      "build failed after #3 landed (exit 1)",
+    );
+    expect(landingFailureText({ step: "test", exitCode: 2, with: [3, 8] })).toBe(
+      "tests failed after #3, #8 landed (exit 2)",
+    );
+    // The first pull request a run checks has nothing ahead of it; no exit code after a timeout or a failed start.
+    expect(landingFailureText({ step: "test", exitCode: 1, with: [] })).toBe(
+      "tests failed on the base branch as it is now (exit 1)",
+    );
+    expect(landingFailureText({ step: "build", with: [] })).toBe(
+      "build failed on the base branch as it is now",
+    );
+    expect(landingFailureText({ step: "merge", with: [] })).toBe("didn't merge cleanly onto the base branch");
+    expect(landingFailureText({ step: "merge", with: [4] })).toBe(
+      "didn't merge cleanly onto the base branch after #4 landed",
+    );
   });
 });

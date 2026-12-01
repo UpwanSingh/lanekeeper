@@ -1,6 +1,12 @@
 // Slack (PLAN.md §21): an org installs the app (OAuth v2, `chat:write` + `channels:read`), picks a channel, and
-// gets Block Kit alerts for new high clashes and pull requests that break. Messages carry names and links, never
-// code. Contract: docs/decisions/0012.
+// gets Block Kit alerts for new high clashes, pull requests that break, and the landing queue's landings and
+// removals. Messages carry names and links, never code. Contract: docs/decisions/0012.
+import {
+  LANDING_REMOVED_TEXT,
+  type LandingEntry,
+  landingFailureText,
+  TRIAGE_TIER_TEXT,
+} from "@lanekeeper/protocol";
 import { z } from "zod";
 import type { AppEnv } from "./auth.ts";
 import { decryptSecret, newId, secretsKey } from "./crypto.ts";
@@ -110,6 +116,75 @@ export function ciBreakMessage(
   };
 }
 
+/**
+ * Which queue moves the channel hears about: every landing, and removals nobody chose (a failed run, a conflict, a
+ * fork). A person taking a pull request out, or closing it, already knows.
+ */
+export function landingNotifies(e: LandingEntry): boolean {
+  if (e.state === "landed") return true;
+  return (
+    e.state === "removed" &&
+    (e.removedBecause === "failed_together" ||
+      e.removedBecause === "conflicts" ||
+      e.removedBecause === "rejected")
+  );
+}
+
+/** A pull request landed or left the landing queue: what happened, why, and links to the queue and its run. */
+export function landingMessage(
+  repo: { displayName: string },
+  baseRef: string,
+  e: LandingEntry,
+  link: string,
+): SlackMessage {
+  const landed = e.state === "landed";
+  const why = e.failure
+    ? landingFailureText(e.failure)
+    : e.removedBecause
+      ? LANDING_REMOVED_TEXT[e.removedBecause]
+      : "";
+  const head = landed
+    ? `#${e.pr} landed on ${baseRef} in ${repo.displayName}`
+    : `#${e.pr} left the landing queue for ${baseRef} in ${repo.displayName}${why ? `: ${why}` : ""}`;
+  const headMd = landed
+    ? `*#${e.pr}* landed on \`${mrkdwn(baseRef)}\` in *${mrkdwn(repo.displayName)}*`
+    : `*#${e.pr}* left the landing queue for \`${mrkdwn(baseRef)}\` in *${mrkdwn(repo.displayName)}*`;
+  const detail = landed
+    ? [
+        e.tier ? `Blast radius: ${TRIAGE_TIER_TEXT[e.tier]}` : "",
+        e.approvedBy ? `approved by @${e.approvedBy}` : "",
+        e.attempts > 1 ? `${e.attempts} combined runs` : "",
+      ]
+    : [
+        e.removedBecause ? LANDING_REMOVED_TEXT[e.removedBecause] : "",
+        e.failure ? landingFailureText(e.failure) : "",
+      ];
+  const context = detail.filter(Boolean).map(mrkdwn).join(" · ");
+  const buttons: unknown[] = [
+    {
+      type: "button",
+      text: { type: "plain_text", text: "Open the landing queue" },
+      url: link,
+      action_id: "open_landing",
+    },
+  ];
+  if (e.runUrl)
+    buttons.push({
+      type: "button",
+      text: { type: "plain_text", text: "See the workflow run" },
+      url: e.runUrl,
+      action_id: "open_run",
+    });
+  return {
+    text: head.slice(0, 3000),
+    blocks: [
+      { type: "section", text: { type: "mrkdwn", text: headMd.slice(0, 3000) } },
+      ...(context ? [{ type: "context", elements: [{ type: "mrkdwn", text: context.slice(0, 3000) }] }] : []),
+      { type: "actions", elements: buttons },
+    ],
+  };
+}
+
 const SlackOk = z.looseObject({ ok: z.boolean(), error: z.string().optional() });
 
 /** Calls a Slack Web API method with the bot token; throws on `ok: false`. */
@@ -141,6 +216,7 @@ const SettingsSchema = z.object({
   highClashes: z.boolean().default(true),
   ciBreaks: z.boolean().default(true),
   budgets: z.boolean().default(true),
+  landing: z.boolean().default(true),
 });
 export type SlackSettings = z.infer<typeof SettingsSchema>;
 

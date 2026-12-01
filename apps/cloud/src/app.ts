@@ -28,6 +28,7 @@ import {
 } from "./audit.ts";
 import {
   type App,
+  type AppEnv,
   apiError,
   identify,
   principal,
@@ -63,13 +64,22 @@ import {
   dashboardMove,
   latestBase,
   listEvents,
+  newlyFinal,
   readQueue,
   refuseWrite,
   writeQueue,
 } from "./landing.ts";
 import { clientKey, edgeRateLimit, isLoopback, rateLimit, tokenBucket } from "./ratelimit.ts";
 import { createScimToken, scim, scimUserByEmail } from "./scim.ts";
-import { ciBreakMessage, notify, parseSettings, SLACK_SCOPES, slackApi } from "./slack.ts";
+import {
+  ciBreakMessage,
+  landingMessage,
+  landingNotifies,
+  notify,
+  parseSettings,
+  SLACK_SCOPES,
+  slackApi,
+} from "./slack.ts";
 import {
   DOMAIN_RE,
   discover,
@@ -1374,6 +1384,34 @@ app.get("/repos/:repoId/ci-reports", requireAuth("read"), async (c) => {
 /** Which base branch's queue: the one named, else the one written last, else `main` until the Action's first run. */
 const BaseQuery = z.object({ base: z.string().min(1).max(255).optional() });
 
+/**
+ * Tells the org's Slack channel what one queue write landed or took out (ADR 0012, amended for M16). Runs after the
+ * response; a failure is logged and changes nothing (notify itself never throws).
+ */
+async function announceLanding(
+  env: AppEnv,
+  repo: { id: string; org_id: string; display_name: string },
+  stored: LandingQueue,
+  saved: LandingQueue,
+): Promise<void> {
+  try {
+    const told = newlyFinal(stored, saved).filter(landingNotifies);
+    if (!told.length) return;
+    const org = await d1(env.DB).first<{ slug: string }>("SELECT slug FROM orgs WHERE id = ?", repo.org_id);
+    const link = `${env.APP_URL}/${org?.slug ?? ""}/repos/${repo.id}/landing`;
+    for (const e of told)
+      await notify(
+        env,
+        repo.org_id,
+        "landing",
+        `land:${repo.id}:${saved.baseRef}:${e.pr}:${e.enqueuedAt}:${e.state}`,
+        landingMessage({ displayName: repo.display_name }, saved.baseRef, e, link),
+      );
+  } catch (err) {
+    console.error(`slack: landing for repo ${repo.id}: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
 /** The repository in the route for a queue route: a member's, on the Team plan; otherwise the refusal. */
 async function queueRepo(c: Context<App>) {
   const repo = await memberRepo(c);
@@ -1426,6 +1464,7 @@ app.put("/repos/:repoId/queue", requireAuth("ci"), json(LandingQueueSchema), asy
       "The queue changed since it was read; read it again.",
       await readQueue(db, repo.id, next.baseRef),
     );
+  inBackground(executionContext(c), announceLanding(c.env, repo, stored, saved));
   return c.json(saved);
 });
 
@@ -1507,6 +1546,7 @@ app.post(
       const next = LandingQueueSchema.parse(moved);
       const saved = await writeQueue(db, repo.org_id, p.userId, stored, next);
       if (!saved) continue;
+      inBackground(executionContext(c), announceLanding(c.env, repo, stored, saved));
       if (action !== "remove")
         await appendAudit(db, repo.org_id, action === "land" ? "queue.joined" : "queue.approved", p.userId, {
           repoId: repo.id,
@@ -1828,7 +1868,12 @@ app.patch(
     z.object({
       channel: z.object({ id: z.string().regex(/^[A-Z0-9]+$/), name: z.string().max(80) }).optional(),
       settings: z
-        .object({ highClashes: z.boolean(), ciBreaks: z.boolean(), budgets: z.boolean().default(true) })
+        .object({
+          highClashes: z.boolean(),
+          ciBreaks: z.boolean(),
+          budgets: z.boolean().default(true),
+          landing: z.boolean().default(true),
+        })
         .optional(),
     }),
   ),
