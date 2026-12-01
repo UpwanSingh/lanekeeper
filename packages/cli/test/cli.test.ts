@@ -100,6 +100,42 @@ describe("lk repair", () => {
   });
 });
 
+describe("lk plan", () => {
+  it("plans tasks into waves from what they name, and claims a task's targets from inside its lane", () => {
+    const { repo, berlin } = fixture();
+    const tasks = join(repo.dir, "tasks.md");
+    writeFileSync(
+      tasks,
+      "- Add remember-me to `login` in `src/auth.ts`\n- A weekly report that calls `login` for each user\n- Fix the typo in the docs\n",
+    );
+    const raw = lk(repo.dir, "plan", tasks, "--json");
+    const plan = JSON.parse(raw.out) as {
+      tasks: { id: string; claims: { target: { type: string } }[] }[];
+      waves: string[][];
+      unknown: string[];
+      overlaps: { severity: string }[];
+    };
+    // Both change login: they never share a wave. The typo task names nothing, so it runs last, on its own.
+    expect(plan.overlaps.map((o) => o.severity)).toContain("high");
+    expect(plan.waves.length).toBeGreaterThanOrEqual(3);
+    expect(plan.unknown).toHaveLength(1);
+    expect(plan.waves.at(-1)).toEqual(plan.unknown);
+    const text = lk(repo.dir, "plan", tasks).out;
+    expect(text).toMatch(/^Wave 1/);
+    expect(text).toMatch(/waits for/);
+    const first = plan.tasks[0]!;
+    const claimed = lk(berlin.dir, "plan", tasks, "--claim", first.id);
+    expect(claimed.code).toBe(0);
+    expect(claimed.out).toContain(`for ${first.id}.`);
+    const status = JSON.parse(lk(berlin.dir, "status", "--json").out) as {
+      claims: { intent: string; target: { type: string; symbolId?: string } }[];
+    };
+    expect(status.claims.map((c) => c.target.symbolId)).toContain("ts:src/auth.ts#login");
+    expect(lk(repo.dir, "plan", tasks, "--claim", "no-such-task").code).toBe(2);
+    expect(lk(repo.dir, "plan", join(repo.dir, "missing.md")).code).toBe(2);
+  });
+});
+
 describe("lk on a three-worktree repository", () => {
   it("shows lanes and the signature-break clash, auto-starting the daemon", async () => {
     const { repo, berlin } = fixture();
