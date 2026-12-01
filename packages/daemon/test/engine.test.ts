@@ -126,10 +126,34 @@ describe("Engine lookups for the lane planner (PLAN-V3 F4)", () => {
     });
     expect(r.files).toEqual(["src/auth.ts"]);
     expect(r.baseCommit).toMatch(/^[0-9a-f]{40}$/);
+    expect(r.special).toEqual({});
     // The bench reads a lane's real change set to score the planner's predictions.
     const lane = engine.laneFor(berlin.dir)!;
     expect(engine.changeSetOf(lane.id)).toMatchObject({ laneId: lane.id, files: [] });
     expect(engine.changeSetOf("no-such-lane")).toBeNull();
+  });
+
+  it("resolves names that aren't code symbols: routes, environment variables, dependencies, module.name", async () => {
+    const { engine, berlin } = await setup(undefined, {
+      "package.json": '{ "name": "app", "dependencies": { "Zod": "^3.0.0" } }\n',
+      ".env.example": "REDIS_URL=redis://localhost\n",
+      "src/cache.ts": "export const url = process.env.REDIS_URL;\n",
+      "src/server.ts":
+        'import express from "express";\nconst app = express();\napp.get("/items/:id", (req, res) => res.send("ok"));\n',
+      "src/crud.ts": "export function create_item(): number {\n  return 1;\n}\n",
+    });
+    await engine.refresh();
+    const r = engine.symbols({
+      cwd: berlin.dir,
+      names: ["/items/{item_id}", "REDIS_URL", "zod", "crud.create_item", "nope"],
+    });
+    expect(r.special).toEqual({
+      "/items/{item_id}": ["src/server.ts"],
+      REDIS_URL: [".env.example", "src/cache.ts"],
+      zod: ["package.json"],
+    });
+    expect(r.byName["crud.create_item"]).toEqual(["ts:src/crud.ts#create_item"]);
+    expect(r.byName.nope).toEqual([]);
   });
 
   it("finds the files that change together with a path on main", async () => {
