@@ -18,6 +18,7 @@ import {
   type TriageTier,
 } from "@lanekeeper/protocol";
 import { planMerge } from "@lanekeeper/rules";
+import type { Policy } from "@lanekeeper/rules/policy";
 import { analyze, landCheck, laneOf } from "./analyze.ts";
 import { type CloudLink, queueCall, resolveRepo } from "./cloud.ts";
 import { type GitHub, GitHubError } from "./github.ts";
@@ -42,12 +43,18 @@ export interface PullView {
  * The queue brought up to date with GitHub. Pull requests that closed leave (`closed`), lose the label (`dequeued`,
  * when they joined by label) or come from a fork (`rejected`: the queue never runs a fork's code with a write token).
  * A new head drops its approval. Anything that needs a human, or has no triage, waits for an approval. Entries left
- * testing or merging by an interrupted run go back to queued. Labeled pull requests that aren't queued join.
+ * testing or merging by an interrupted run go back to queued, unless GitHub merged it (then it landed). Labeled pull
+ * requests that aren't queued join.
  */
 export function syncQueue(
   q: LandingQueue,
   open: ReadonlyMap<number, PullView>,
-  opts: { label: string; now: string },
+  opts: {
+    label: string;
+    now: string;
+    /** Pull requests GitHub merged: one left `merging` by a cancelled run did land. */
+    merged?: ReadonlySet<number>;
+  },
 ): LandingQueue {
   const live: LandingEntry[] = [];
   const left: LandingEntry[] = [];
@@ -57,7 +64,12 @@ export function syncQueue(
   };
   for (const e of q.entries.filter((x) => !isFinal(x))) {
     const view = open.get(e.pr);
-    if (!view) left.push(gone(e, "closed"));
+    if (!view)
+      left.push(
+        e.state === "merging" && opts.merged?.has(e.pr)
+          ? { ...e, state: "landed", updatedAt: opts.now }
+          : gone(e, "closed"),
+      );
     else if (e.via === "label" && !view.pull.labels.includes(opts.label)) left.push(gone(e, "dequeued"));
     else if (!view.pull.sameRepo) left.push(gone(e, "rejected"));
     else live.push(refresh(e, view, opts.now));
@@ -104,14 +116,19 @@ function refresh(e: LandingEntry, view: PullView, now: string): LandingEntry {
 }
 
 /**
- * Live entries in the merge planner's order (API changers before their users, migrations in order; ties by when
- * they joined), each with the pull requests it must wait for. Final entries follow, as they were.
+ * Live entries in the merge planner's order (API changers before their users, the older pull request's migration
+ * first; then by age), each with the pull requests it must wait for. Final entries follow, as they were.
  */
-export function orderQueue(q: LandingQueue, clashes: readonly Clash[]): LandingQueue {
+export function orderQueue(
+  q: LandingQueue,
+  clashes: readonly Clash[],
+  /** When each pull request was opened (its age decides which migration goes first); else when it joined. */
+  openedAt: ReadonlyMap<number, string> = new Map(),
+): LandingQueue {
   const live = q.entries.filter((e) => !isFinal(e));
   const lanes = new Set(live.map((e) => laneOf(e.pr)));
   const plan = planMerge(
-    live.map((e) => ({ id: laneOf(e.pr), size: 0, createdAt: e.enqueuedAt })),
+    live.map((e) => ({ id: laneOf(e.pr), size: 0, createdAt: openedAt.get(e.pr) || e.enqueuedAt })),
     clashes.filter((c) => c.lanes.every((l) => lanes.has(l))),
   );
   const prOf = (lane: string) => Number(lane.slice("pr-".length));
@@ -160,6 +177,8 @@ export interface LandOptions {
   /** The config and the build and test commands, as the base commit has them (never a pull request's own). */
   settings: (baseCommit: string) => Promise<{
     config: LanekeeperConfig;
+    /** The policy in force (org, then repository): `ci.requireApproval` rules make a change wait for a person. */
+    policy: Policy;
     commands: { build?: string | undefined; test?: string | undefined };
   }>;
   /** Fetches the base branch and the pull request heads; the base tip and the pulls whose heads are present. */
@@ -203,7 +222,7 @@ export async function onLand(o: LandOptions): Promise<number> {
   );
   // Triage compares each pull request with every open one, queued or not (a clash with any of them counts).
   let { baseCommit, present } = await o.prepare(base, open);
-  const { config, commands } = await o.settings(baseCommit);
+  const { config, commands, policy } = await o.settings(baseCommit);
   const triage = async (pulls: readonly Pull[]) => {
     const context = await createChangeContext(ctx.workspace, baseCommit, config);
     const views = new Map<number, PullView>();
@@ -223,6 +242,7 @@ export async function onLand(o: LandOptions): Promise<number> {
             now: o.now(),
             log: write,
             context,
+            policy,
           });
           if (a.triage) view.tier = a.triage.tier;
           clashes.push(...a.clashes);
@@ -240,9 +260,21 @@ export async function onLand(o: LandOptions): Promise<number> {
   };
 
   const first = await triage(wanted);
+  // A pull request left merging by a cancelled run may have merged on GitHub before the run could record it.
+  const openNumbers = new Set(open.map((p) => p.number));
+  const merged = new Set<number>();
+  for (const e of q.entries)
+    if (e.state === "merging" && !openNumbers.has(e.pr)) {
+      try {
+        if (await gh.merged(e.pr)) merged.add(e.pr);
+      } catch (err) {
+        write(`Could not tell whether #${e.pr} merged: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
   const synced = orderQueue(
-    syncQueue(q, first.views, { label: inputs.landLabel, now: o.now() }),
+    syncQueue(q, first.views, { label: inputs.landLabel, now: o.now(), merged }),
     first.clashes,
+    new Map(open.map((p) => [p.number, p.createdAt])),
   );
   if (canonicalJson(synced.entries) !== canonicalJson(q.entries) && !(await save(synced))) return 0;
 

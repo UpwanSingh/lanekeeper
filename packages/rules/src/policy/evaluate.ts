@@ -139,3 +139,23 @@ export function evaluateCi(policy: Policy): CiPolicy {
   const rules = policy.rules.filter((r) => r.ci?.requireCombinedCheck).map((r) => r.id);
   return { requireCombinedCheck: rules.length > 0, rules };
 }
+
+/**
+ * The rules that need a person to approve a change before it lands (`ci.requireApproval`), in rule order: those whose
+ * paths match a changed file or whose symbols match a changed symbol, and those without a match for any change. Their
+ * ids become the change's triage policy tags (policy_requires_review), so the Action and the landing queue wait.
+ */
+export function approvalRules(policy: Policy, change: { files: string[]; symbols: string[] }): string[] {
+  if (!change.files.length && !change.symbols.length) return [];
+  return policy.rules
+    .filter((rule) => {
+      if (!rule.ci?.requireApproval) return false;
+      const m = rule.match;
+      if (!m || (!m.paths && !m.symbols)) return true;
+      return (
+        change.files.some((f) => matchesAny(m.paths, f)) ||
+        change.symbols.some((s) => matchesAny(m.symbols, s))
+      );
+    })
+    .map((rule) => rule.id);
+}

@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { evaluateCi, evaluateEdit, type PolicyEditContext, parsePolicy } from "../src/policy/index.ts";
+import {
+  approvalRules,
+  evaluateCi,
+  evaluateEdit,
+  type PolicyEditContext,
+  parsePolicy,
+} from "../src/policy/index.ts";
 
 const policy = (yaml: object) => parsePolicy(yaml).policy;
 
@@ -210,6 +216,40 @@ describe("evaluateCi", () => {
     const p = policy({ rules: [{ id: "combined", ci: { requireCombinedCheck: true } }] });
     expect(evaluateCi(p)).toEqual({ requireCombinedCheck: true, rules: ["combined"] });
     expect(evaluateCi(policy({ rules: [] }))).toEqual({ requireCombinedCheck: false, rules: [] });
+  });
+});
+
+describe("approvalRules", () => {
+  const p = policy({
+    rules: [
+      { id: "payments-review", match: { paths: ["src/payments/**"] }, ci: { requireApproval: true } },
+      { id: "auth-api", match: { symbols: ["ts:src/auth.ts#*"] }, ci: { requireApproval: true } },
+      { id: "combined", ci: { requireCombinedCheck: true } },
+      { id: "no-secrets", match: { paths: ["src/payments/**"] }, effect: "deny" },
+    ],
+  });
+
+  it("names the rules whose paths or symbols a change touches, in rule order", () => {
+    expect(approvalRules(p, { files: ["src/payments/charge.ts", "README.md"], symbols: [] })).toEqual([
+      "payments-review",
+    ]);
+    expect(
+      approvalRules(p, { files: ["src/auth.ts", "src/payments/x.ts"], symbols: ["ts:src/auth.ts#login"] }),
+    ).toEqual(["payments-review", "auth-api"]);
+    expect(approvalRules(p, { files: ["docs/a.md"], symbols: [] })).toEqual([]);
+  });
+
+  it("applies a rule without a match to every change, and never needs approval for an empty one", () => {
+    const all = policy({ rules: [{ id: "always", ci: { requireApproval: true } }] });
+    expect(approvalRules(all, { files: ["x.ts"], symbols: [] })).toEqual(["always"]);
+    expect(approvalRules(all, { files: [], symbols: [] })).toEqual([]);
+  });
+
+  it("is a ci clause: it never decides an edit, and a combined-check rule stays as it was", () => {
+    expect(evaluateEdit(p, { ...base, file: "src/payments/charge.ts" }).map((d) => d.ruleId)).toEqual([
+      "no-secrets",
+    ]);
+    expect(evaluateCi(p)).toEqual({ requireCombinedCheck: true, rules: ["combined"] });
   });
 });
 

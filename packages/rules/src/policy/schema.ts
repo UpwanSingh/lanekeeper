@@ -19,7 +19,13 @@ export const PolicyRuleSchema = z
     limit: z.strictObject({ concurrentLanes: z.number().int().positive() }).optional(),
     effect: z.enum(["deny", "warn"]).optional(),
     message: z.string().max(500).optional(),
-    ci: z.strictObject({ requireCombinedCheck: z.boolean() }).optional(),
+    ci: z
+      .strictObject({
+        requireCombinedCheck: z.boolean().optional(),
+        /** A person must approve a change this rule matches before the landing queue merges it (triage: needs_human). */
+        requireApproval: z.boolean().optional(),
+      })
+      .optional(),
   })
   // A rule has to constrain something; an all-optional rule is almost certainly a mistake.
   .refine((r) => r.effect || r.require || r.limit || r.ci, {
