@@ -20,6 +20,9 @@ import {
   claimTargetText,
   type IpcMethod,
   type IpcParamsOf,
+  TRIAGE_REASON_TEXT,
+  TRIAGE_TIER_MEANS,
+  TRIAGE_TIER_TEXT,
 } from "@lanekeeper/protocol";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -330,6 +333,42 @@ function buildServer(opts: McpOptions): { server: McpServer; endSession(): Promi
           );
         lines.push(...p.notes);
         return ok(lines.join("\n"), p);
+      }),
+  );
+
+  server.registerTool(
+    "lanekeeper_triage",
+    {
+      title: "Blast radius",
+      description:
+        "This lane's blast radius: the APIs it changes that other code uses, its migrations and other special changes, its clashes, and whether it is contained, coordinated or needs a human review.",
+      inputSchema: {},
+    },
+    () =>
+      safe(async () => {
+        const r = await call("triage", { cwd: opts.cwd });
+        if (!r) return ok("This directory isn't in a lane of a repository Lanekeeper watches.");
+        const lines = [`Blast radius: ${TRIAGE_TIER_TEXT[r.tier]}. ${TRIAGE_TIER_MEANS[r.tier]}`];
+        // The lane's own symbols and files; other lanes' paths (teammates', with team sync) stay counts.
+        for (const reason of r.reasons) {
+          const about = reason.symbolId ?? reason.detail;
+          lines.push(`- ${TRIAGE_REASON_TEXT[reason.code]}${about ? `: ${about}` : ""}`);
+        }
+        for (const a of r.apiChanges) {
+          const onMain = a.usersElsewhere.filter((u) => u.where === "base");
+          const inLanes = a.usersElsewhere.filter((u) => u.where === "lane").length;
+          lines.push(
+            `${a.symbolId}: ${a.usersUpdatedHere} use(s) updated here; on main ${onMain.map((u) => `${u.file}:${u.line}`).join(", ") || "none"}; ${inLanes} in other lanes.`,
+          );
+        }
+        const structured = {
+          ...r,
+          apiChanges: r.apiChanges.map((a) => ({
+            ...a,
+            usersElsewhere: a.usersElsewhere.filter((u) => u.where === "base"),
+          })),
+        };
+        return ok(lines.join("\n"), structured);
       }),
   );
 

@@ -84,6 +84,8 @@ export async function reportToCloud(o: CloudOptions): Promise<void> {
         headSha: o.pull.headSha,
         verdict,
         report: cloudReport(o.analysis, o.pull),
+        // The blast radius (PLAN-V3 F1): names and counts the engine computed, no code.
+        ...(o.analysis.triage ? { triage: o.analysis.triage } : {}),
       }),
     });
     if (!res.ok) {

@@ -66,6 +66,7 @@ describe("lanekeeper mcp", () => {
       "lanekeeper_release",
       "lanekeeper_report_usage",
       "lanekeeper_status",
+      "lanekeeper_triage",
     ]);
     const resources = await client.listResources();
     expect(resources.resources.map((r) => r.uri)).toContain("lanekeeper://status");
@@ -212,6 +213,22 @@ describe("lanekeeper mcp", () => {
     expect(text(clashes)).toMatch(/Do this:/);
     const plan = await client.callTool({ name: "lanekeeper_merge_plan", arguments: {} });
     expect(text(plan)).toMatch(/1\. moscow[\s\S]*2\. berlin/);
+  });
+
+  it("triages the lane's blast radius in the shared wording (PLAN-V3 F1)", async () => {
+    const { client, berlin } = await connect();
+    expect(text(await client.callTool({ name: "lanekeeper_triage", arguments: {} }))).toMatch(
+      /^Blast radius: contained\. Safe to land on green CI\./,
+    );
+    // berlin adds an old-form call to login(), which moscow is changing: a high clash.
+    berlin.write({
+      "src/report.ts": 'import { login } from "./auth";\nexport const r = () => login("a");\n',
+    });
+    await client.callTool({ name: "lanekeeper_clashes", arguments: { refresh: true } });
+    const r = await client.callTool({ name: "lanekeeper_triage", arguments: {} });
+    expect(text(r)).toMatch(/^Blast radius: needs a human\. Review this one before it lands\./);
+    expect(text(r)).toContain("Breaks another open pull request.");
+    expect((r as { structuredContent?: { tier?: string } }).structuredContent?.tier).toBe("needs_human");
   });
 
   it("rejects invalid arguments with a validation error instead of crashing", async () => {

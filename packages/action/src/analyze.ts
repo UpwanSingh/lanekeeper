@@ -6,10 +6,12 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import {
+  baseUses,
   type ChangeContext,
   computeCommitChangeSet,
   createChangeContext,
   includedPath,
+  isMigrationPath,
 } from "@lanekeeper/analysis";
 import { mergeCommit, mergeTree } from "@lanekeeper/analysis/git";
 import {
@@ -18,6 +20,7 @@ import {
   type LanekeeperConfig,
   type MergePlan,
   SEVERITY_RANK,
+  type TriageReport,
 } from "@lanekeeper/protocol";
 import {
   combinedFailureClash,
@@ -26,6 +29,7 @@ import {
   planItemSize,
   planMerge,
   rulesConfigFrom,
+  triage,
 } from "@lanekeeper/rules";
 import type { Pull } from "./inputs.ts";
 
@@ -64,6 +68,11 @@ export interface Analysis {
   /** Lane id → "#123". */
   labels: Record<string, string>;
   combined: CombinedRun[];
+  /**
+   * This pull request's blast-radius triage (PLAN-V3 F1); absent when the uses on the base branch couldn't be read,
+   * since without them a breaking change would look unused.
+   */
+  triage?: TriageReport;
 }
 
 export const laneOf = (n: number) => `pr-${n}`;
@@ -140,7 +149,39 @@ export async function analyze(o: AnalyzeOptions): Promise<Analysis> {
       }),
     [...all.filter((c) => c.lanes.every((l) => involved.has(l))), ...clashes.filter((c) => c.rule === "R10")],
   );
-  return { clashes, plan, labels, combined };
+  return { clashes, plan, labels, combined, ...(await triageOf(o, ctx, mine, [...sets.values()], clashes)) };
+}
+
+/** The pull request's triage against main and the other open pull requests; none (logged) when it can't be done. */
+async function triageOf(
+  o: AnalyzeOptions,
+  ctx: ChangeContext,
+  mine: LaneChangeSet,
+  sets: readonly LaneChangeSet[],
+  clashes: readonly Clash[],
+): Promise<{ triage?: TriageReport }> {
+  try {
+    const uses = await baseUses(
+      ctx,
+      mine.symbolChanges.map((c) => c.symbolId),
+    );
+    return {
+      triage: triage({
+        subject: { kind: "pr", id: String(o.pull.number) },
+        lane: mine,
+        others: sets.filter((s) => s.laneId !== mine.laneId),
+        clashes,
+        baseUses: (id) => uses.get(id) ?? [],
+        migration: isMigrationPath,
+        now: o.now,
+      }),
+    };
+  } catch (err) {
+    o.log(
+      `::notice::Lanekeeper: no blast-radius triage this time: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return {};
+  }
 }
 
 /** Pairs worth building together: high clashes or shared files, worst first, same-repository heads only. */

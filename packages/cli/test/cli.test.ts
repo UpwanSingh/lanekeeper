@@ -54,6 +54,24 @@ function pidOf(repo: FixtureRepo): number {
   return Number(readFileSync(join(repo.dir, ".git", "lanekeeper", "daemon.pid"), "utf8").trim());
 }
 
+describe("lk triage", () => {
+  it("shows the lane's blast radius in the shared wording, and the full report as JSON", () => {
+    const { repo, moscow } = fixture();
+    // moscow changes login()'s signature; main's src/app.ts still calls it the old way, and berlin adds a call.
+    const out = lk(moscow.dir, "triage").out;
+    expect(out).toMatch(/^Blast radius: needs a human {2}Review this one before it lands\./);
+    expect(out).toContain("Breaks an API that other code still uses: ts:src/auth.ts#login");
+    expect(out).toMatch(/main: src\/app\.ts:\d+/);
+    expect(out).toMatch(/berlin: src\/report\.ts:3/);
+    const json = JSON.parse(lk(moscow.dir, "triage", "--json").out) as {
+      tier: string;
+      subject: { kind: string };
+    };
+    expect(json).toMatchObject({ tier: "needs_human", subject: { kind: "lane" } });
+    expect(lk(repo.dir, "triage").out).toMatch(/^Blast radius: contained/);
+  });
+});
+
 describe("lk on a three-worktree repository", () => {
   it("shows lanes and the signature-break clash, auto-starting the daemon", async () => {
     const { repo, berlin } = fixture();
