@@ -102,14 +102,9 @@ function runInLane(
   timeoutMs: number,
 ): Promise<{ ok: true } | { ok: false; exitCode?: number }> {
   return new Promise((resolve) => {
-    const child = spawn(
-      process.platform === "win32" ? "cmd" : "sh",
-      process.platform === "win32" ? ["/c", command] : ["-c", command],
-      {
-        cwd,
-        stdio: "ignore",
-      },
-    );
+    // shell: true passes the command to cmd.exe verbatim on Windows (spawning cmd /c ourselves re-quotes it, so
+    // node -e "process.exit(3)" ran a string literal and exited 0) and to /bin/sh elsewhere.
+    const child = spawn(command, { cwd, shell: true, stdio: "ignore" });
     const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
     child.on("error", () => {
       clearTimeout(timer);
