@@ -2,7 +2,13 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { type FixtureRepo, makeRepo } from "../../../e2e/fixtures/make-repo.ts";
-import { callDaemon, DaemonUnavailable, type RunningDaemon, startDaemon } from "../src/index.ts";
+import {
+  callDaemon,
+  DAEMON_ALREADY_RUNNING_EXIT,
+  DaemonUnavailable,
+  type RunningDaemon,
+  startDaemon,
+} from "../src/index.ts";
 import { pidAlive } from "../src/server.ts";
 
 const AUTH = "export function login(user: string): boolean {\n  return user.length > 0;\n}\n";
@@ -165,6 +171,27 @@ describe("review regressions", () => {
     const timeout = new Promise((r) => setTimeout(() => r("hung"), 3000));
     expect(await Promise.race([done, timeout])).toBe("closed");
     idle.destroy();
+  });
+
+  it("keeps waiting when the daemon it started finds another one already starting (two commands at once)", async () => {
+    // Two commands start a daemon at the same moment: the second process exits at once because the first holds the
+    // lock. Its caller must wait for the first to answer, not report a failed start (seen on the Windows runner).
+    const repo = makeRepo({ "a.ts": "export const a = 1;\n" });
+    repos.push(repo);
+    const { spawn } = await import("node:child_process");
+    const result = await callDaemon(
+      repo.dir,
+      "ping",
+      {},
+      {
+        timeoutMs: 10_000,
+        spawn: (root) => {
+          setTimeout(() => void startDaemon({ repoRoot: root }).then((d) => daemons.push(d)), 300);
+          return spawn(process.execPath, ["-e", `process.exit(${DAEMON_ALREADY_RUNNING_EXIT})`]);
+        },
+      },
+    );
+    expect(result).toMatchObject({ pong: true });
   });
 
   it("reports a daemon that dies during start-up instead of waiting for the deadline", async () => {

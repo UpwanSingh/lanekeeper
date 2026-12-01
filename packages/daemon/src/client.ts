@@ -122,6 +122,12 @@ function compiledBinary(entry: string): boolean {
 }
 
 /** Starts a detached daemon for `root` by re-running this program (the lanekeeper CLI) with `daemon run`. */
+/**
+ * `lk daemon run`'s exit code when another daemon already holds the repository (it won a start at the same moment).
+ * Not a failed start: whoever spawned this process keeps waiting for that daemon to answer.
+ */
+export const DAEMON_ALREADY_RUNNING_EXIT = 75;
+
 export function spawnDaemonProcess(root: string): ChildProcess | undefined {
   const entry = process.argv[1];
   if (!entry) return undefined;
@@ -168,6 +174,8 @@ export async function callDaemon<M extends IpcMethod>(
         spawned = true;
         const child = opts.spawn(root);
         child?.once("exit", (code, signal) => {
+          // Another daemon won a start at the same moment: it is the one to wait for.
+          if (code === DAEMON_ALREADY_RUNNING_EXIT) return;
           exited = `the daemon exited during start-up (${signal ?? `code ${code}`})`;
         });
       }
