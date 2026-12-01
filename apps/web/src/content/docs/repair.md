@@ -143,8 +143,8 @@ is gone and no new one appeared.
 
 ## Privacy and safety
 
-- The brief is built and used on your machine. It holds your repository's own paths and the changed symbol's new
-  signature, and it is never sent to the team service. With team sync, a teammate's lane contributes the changed
+- The brief is built and used on your machine, or in your own CI for `mode: repair`. It holds your repository's own
+  paths and the changed symbol's new signature, and it is never sent to the team service. With team sync, a teammate's lane contributes the changed
   symbol's name and how many arguments it takes, never their code or its new signature text.
 - Your agent is your own: Lanekeeper never calls a model, and its servers never see a brief or a prompt.
 - Every fact in a brief is a single plain line, paths stay inside the repository, and the facts are marked as data.
