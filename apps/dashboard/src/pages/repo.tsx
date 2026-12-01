@@ -1,4 +1,4 @@
-// A repository: the live view (the hero screen), merge plan, PR checks and history. The room connection lives
+// A repository: the live view (the hero screen), merge plan, PR checks, landing queue and history. The room connection lives
 // here so switching between the live view and the merge plan keeps it.
 import { z } from "zod";
 import { api, type Org, Repo } from "../api.ts";
@@ -8,6 +8,7 @@ import { useRoom } from "../room.ts";
 import { Load, Skeleton } from "../ui/states.tsx";
 import { ChecksTab } from "./checks.tsx";
 import { HistoryTab } from "./history.tsx";
+import { LandingTab } from "./landing.tsx";
 import { LiveTab } from "./live.tsx";
 import { PlanTab } from "./plan.tsx";
 
@@ -15,6 +16,7 @@ const TABS = [
   ["live", "Live", ""],
   ["plan", "Merge plan", "/plan"],
   ["checks", "PR checks", "/checks"],
+  ["landing", "Landing", "/landing"],
   ["history", "History", "/history"],
 ] as const;
 
@@ -49,6 +51,7 @@ export function RepoPage({ org, repoId, tab }: { org: Org; repoId: string; tab: 
           {tab === "live" ? <LiveTab room={room} orgSlug={org.slug} /> : null}
           {tab === "plan" ? <PlanTab room={room} orgSlug={org.slug} /> : null}
           {tab === "checks" ? <ChecksTab repoId={repoId} /> : null}
+          {tab === "landing" ? <LandingTab repoId={repoId} /> : null}
           {tab === "history" ? <HistoryTab repoId={repoId} orgSlug={org.slug} /> : null}
           {TABS.some(([key]) => key === tab) ? null : <p>This page doesn't exist.</p>}
         </>
