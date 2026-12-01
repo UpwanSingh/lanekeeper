@@ -13,6 +13,7 @@ import { useState } from "react";
 import { ApiError, api, errorText, type Org } from "../api.ts";
 import { A } from "../app.tsx";
 import { useResource } from "../data.ts";
+import { navigate, useLocation } from "../router.ts";
 import { Action } from "../ui/action.tsx";
 import { Ago, SignalShape, TierLine } from "../ui/marks.tsx";
 import { Empty, Load, SkeletonRows } from "../ui/states.tsx";
@@ -72,6 +73,66 @@ const runs = (n: number) => (n ? `${n} combined run${n === 1 ? "" : "s"}` : "");
 
 type Moves = { move?: MoveFn | undefined; canApprove?: boolean | undefined };
 
+/** A move a link asked for (Slack's buttons open `…/landing?pr=9&action=approve`). */
+export type Focus = { pr: number; action: "approve" | "remove" };
+
+/** What to say about a linked move: a question with the move when it still applies, else why not. */
+export function focusNote(
+  queue: LandingQueue,
+  pr: number,
+  action: Focus["action"],
+  canApprove: boolean,
+): { text: string; move?: Move } {
+  const entries = queue.entries.filter((x) => x.pr === pr);
+  const e = entries.find((x) => LIVE.has(x.state)) ?? entries.at(-1);
+  if (!e) return { text: `#${pr} isn't in the landing queue.` };
+  if (!LIVE.has(e.state)) return { text: `#${pr} isn't waiting to land any more: it ${DOING[e.state]}.` };
+  if (action === "approve") {
+    if (e.state !== "waiting_approval")
+      return { text: `#${pr} isn't waiting for an approval: it ${DOING[e.state]}.` };
+    if (!canApprove)
+      return {
+        text: `Only owners and admins approve here; anyone with write access can approve #${pr}'s current head on GitHub.`,
+      };
+    return { text: `Approve #${pr}?`, move: "approve" };
+  }
+  if (!REMOVABLE.has(e.state)) return { text: `#${pr} has started merging, so it can't be taken out now.` };
+  return { text: `Take #${pr} out of the landing queue?`, move: "remove" };
+}
+
+function FocusNote({
+  queue,
+  focus,
+  move,
+  canApprove,
+  onDone,
+}: { queue: LandingQueue; focus: Focus; onDone?: (() => void) | undefined } & Moves) {
+  const note = focusNote(queue, focus.pr, focus.action, canApprove ?? false);
+  const doIt = note.move;
+  return (
+    <section className="focus-note" aria-label="From your link">
+      <p>{note.text}</p>
+      {doIt && move ? (
+        <span style={{ display: "inline-flex", gap: 8, alignItems: "baseline" }}>
+          <Action
+            label={doIt === "approve" ? `Approve #${focus.pr}` : `Take #${focus.pr} out`}
+            className={`btn btn-small ${doIt === "approve" ? "btn-primary" : "btn-danger"}`}
+            run={async () => {
+              await move(focus.pr, doIt);
+              onDone?.();
+            }}
+          />
+          {onDone ? (
+            <button type="button" className="btn btn-small" onClick={onDone}>
+              Not now
+            </button>
+          ) : null}
+        </span>
+      ) : null}
+    </section>
+  );
+}
+
 function RowMoves({ e, move, canApprove }: { e: LandingEntry } & Moves) {
   if (!move) return null;
   return (
@@ -93,9 +154,15 @@ function RowMoves({ e, move, canApprove }: { e: LandingEntry } & Moves) {
   );
 }
 
-function Row({ e, position, move, canApprove }: { e: LandingEntry; position?: number } & Moves) {
+function Row({
+  e,
+  position,
+  move,
+  canApprove,
+  focused,
+}: { e: LandingEntry; position?: number; focused?: boolean } & Moves) {
   return (
-    <tr data-pr={e.pr}>
+    <tr data-pr={e.pr} className={focused ? "row-focus" : undefined}>
       <td className="mono">{position ?? ""}</td>
       <td className="mono">#{e.pr}</td>
       <td>
@@ -132,7 +199,8 @@ function Table({
   label,
   move,
   canApprove,
-}: { entries: LandingEntry[]; numbered: boolean; label: string } & Moves) {
+  focusPr,
+}: { entries: LandingEntry[]; numbered: boolean; label: string; focusPr?: number | undefined } & Moves) {
   return (
     <div className="table-wrap">
       <table aria-label={label}>
@@ -158,6 +226,7 @@ function Table({
               e={e}
               move={move}
               canApprove={canApprove}
+              focused={e.pr === focusPr}
               {...(numbered ? { position: i + 1 } : {})}
             />
           ))}
@@ -262,7 +331,13 @@ export function holdUps(queue: LandingQueue): string[] {
 }
 
 /** The queue itself; a pure function of its state, so it renders the same in tests and in the app. */
-export function LandingList({ queue, move, canApprove }: { queue: LandingQueue } & Moves) {
+export function LandingList({
+  queue,
+  move,
+  canApprove,
+  focus,
+  onFocusDone,
+}: { queue: LandingQueue; focus?: Focus | undefined; onFocusDone?: (() => void) | undefined } & Moves) {
   const live = queue.entries.filter((e) => LIVE.has(e.state));
   const done = queue.entries.filter((e) => !LIVE.has(e.state));
   const form = move ? <LandForm move={move} /> : null;
@@ -281,6 +356,9 @@ export function LandingList({ queue, move, canApprove }: { queue: LandingQueue }
     );
   return (
     <div style={{ display: "grid", gap: 32 }}>
+      {focus ? (
+        <FocusNote queue={queue} focus={focus} move={move} canApprove={canApprove} onDone={onFocusDone} />
+      ) : null}
       {held.length ? (
         <section aria-labelledby="landing-held">
           <h2 id="landing-held" className="h3">
@@ -298,7 +376,14 @@ export function LandingList({ queue, move, canApprove }: { queue: LandingQueue }
           Waiting to land on <code>{queue.baseRef}</code>
         </h2>
         {live.length ? (
-          <Table entries={live} numbered label="Waiting to land" move={move} canApprove={canApprove} />
+          <Table
+            entries={live}
+            numbered
+            label="Waiting to land"
+            move={move}
+            canApprove={canApprove}
+            focusPr={focus?.pr}
+          />
         ) : (
           <p className="muted">Nothing is waiting right now.</p>
         )}
@@ -317,6 +402,13 @@ export function LandingList({ queue, move, canApprove }: { queue: LandingQueue }
 }
 
 export function LandingTab({ repoId, org }: { repoId: string; org: Org }) {
+  const loc = useLocation();
+  const linkedPr = Number(loc.searchParams.get("pr"));
+  const linkedAction = loc.searchParams.get("action");
+  const focus: Focus | undefined =
+    Number.isInteger(linkedPr) && linkedPr > 0 && (linkedAction === "approve" || linkedAction === "remove")
+      ? { pr: linkedPr, action: linkedAction }
+      : undefined;
   const queue = useResource(() => api(LandingQueueSchema, `/repos/${repoId}/queue`), [repoId]);
   // The queue a move saved, shown until the next load; keyed by repository so it never leaks into another one.
   const [saved, setSaved] = useState<{ repoId: string; queue: LandingQueue } | null>(null);
@@ -337,7 +429,13 @@ export function LandingTab({ repoId, org }: { repoId: string; org: Org }) {
             queue: await api(LandingQueueSchema, movePath(repoId, pr, m, q.baseRef), { method: "POST" }),
           });
         return (
-          <LandingList queue={q} move={move} canApprove={org.role === "owner" || org.role === "admin"} />
+          <LandingList
+            queue={q}
+            move={move}
+            canApprove={org.role === "owner" || org.role === "admin"}
+            focus={focus}
+            onFocusDone={() => navigate(loc.pathname, { replace: true })}
+          />
         );
       }}
     </Load>

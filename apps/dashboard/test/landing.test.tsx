@@ -2,7 +2,7 @@
 import { type LandingQueue, LandingQueueSchema } from "@lanekeeper/protocol";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { holdUps, LandingList, movePath } from "../src/pages/landing.tsx";
+import { focusNote, holdUps, LandingList, movePath } from "../src/pages/landing.tsx";
 
 const at = "2026-12-01T10:00:00.000Z";
 const sha = (c: string) => c.repeat(40);
@@ -186,5 +186,39 @@ describe("holdUps", () => {
     expect(html).toContain("#7 waits for #3, which is being tested on the base branch");
     // #5 was removed: whatever it waited for no longer matters.
     expect(html).not.toContain("#5 waits");
+  });
+});
+
+describe("focusNote (a link from Slack: ?pr=&action=)", () => {
+  it("asks to confirm a move that still applies", () => {
+    expect(focusNote(queue, 9, "approve", true)).toEqual({ text: "Approve #9?", move: "approve" });
+    expect(focusNote(queue, 7, "remove", false)).toEqual({
+      text: "Take #7 out of the landing queue?",
+      move: "remove",
+    });
+  });
+
+  it("explains, without a button, a move that no longer applies or isn't yours to make", () => {
+    expect(focusNote(queue, 9, "approve", false)).toEqual({
+      text: "Only owners and admins approve here; anyone with write access can approve #9's current head on GitHub.",
+    });
+    expect(focusNote(queue, 7, "approve", true)).toEqual({
+      text: "#7 isn't waiting for an approval: it is queued.",
+    });
+    expect(focusNote(queue, 2, "remove", true)).toEqual({
+      text: "#2 isn't waiting to land any more: it has landed.",
+    });
+    expect(focusNote(queue, 44, "remove", true)).toEqual({ text: "#44 isn't in the landing queue." });
+  });
+
+  it("shows the question above the queue, marks the row, and offers the move only with moves", () => {
+    const withMoves = renderToStaticMarkup(
+      <LandingList queue={queue} move={async () => {}} canApprove focus={{ pr: 9, action: "approve" }} />,
+    );
+    expect(withMoves).toContain("Approve #9?");
+    expect(withMoves).toContain(">Approve #9</button>");
+    expect(withMoves).toMatch(/<tr data-pr="9" class="row-focus"/);
+    const readOnly = renderToStaticMarkup(<LandingList queue={queue} focus={{ pr: 9, action: "approve" }} />);
+    expect(readOnly).not.toContain(">Approve #9</button>");
   });
 });
