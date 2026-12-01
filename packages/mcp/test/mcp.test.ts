@@ -247,8 +247,9 @@ describe("lanekeeper mcp", () => {
     report('login("a")');
     await client.callTool({ name: "lanekeeper_clashes", arguments: { refresh: true } });
     const r = await client.callTool({ name: "lanekeeper_repair", arguments: {} });
-    const { briefs } = (r as { structuredContent: { briefs: { clashId: string; rule: string }[] } })
-      .structuredContent;
+    const briefs =
+      (r as { structuredContent?: { briefs?: { clashId: string; rule: string }[] } }).structuredContent
+        ?.briefs ?? [];
     expect(briefs.map((b) => b.rule)).toEqual(["R2"]);
     expect(text(r)).toContain("<facts>");
     expect(text(r)).toContain("- src/report.ts:2 (a call with 1 argument");
@@ -260,7 +261,7 @@ describe("lanekeeper mcp", () => {
       });
       return {
         text: text(o),
-        outcome: (o as { structuredContent: { outcome: string } }).structuredContent.outcome,
+        outcome: (o as { structuredContent?: { outcome?: string } }).structuredContent?.outcome,
       };
     };
     // Untouched, then a wrong fix (still one argument): neither counts.
