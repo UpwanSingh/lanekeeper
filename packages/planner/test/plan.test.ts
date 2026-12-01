@@ -49,6 +49,13 @@ describe("mentionsIn", () => {
     expect(m.words).not.toContain("and");
   });
 
+  it("finds route paths", () => {
+    expect(mentionsIn("Add GET /users/{user_id}/items and DELETE /items/:id, not and/or or page /2").routes).toEqual([
+      "/users/{user_id}/items",
+      "/items/:id",
+    ]);
+  });
+
   it("recognises dotfiles, and names paths the way the repository does", () => {
     expect(
       mentionsIn("Set REDIS_URL in .env and ignore it in .gitignore, see ./docs/setup.md").paths,
@@ -206,5 +213,53 @@ describe("planLanes", () => {
     // Code naming four symbols is too vague to claim, and a file that doesn't exist isn't predicted.
     expect(plan.unknown).toEqual(["y"]);
     expect(Date.parse(plan.createdAt)).not.toBeNaN();
+  });
+
+  it("predicts the files that hold a route, an env var or a dependency it names, as their own targets", async () => {
+    const special: Record<string, string[]> = {
+      "/health": ["src/app.ts"],
+      REDIS_URL: [".env", "src/cache.ts"],
+      sqlmodel: ["backend/pyproject.toml"],
+      Redis: ["backend/pyproject.toml", "frontend/package.json"],
+    };
+    const plan = await planLanes(
+      [
+        task("health", "Add GET /health"),
+        task("cache", "Read REDIS_URL for the cache"),
+        task("bump", "Raise the sqlmodel floor"),
+        task("pin", "Pin sqlmodel, and talk to Redis"),
+      ],
+      {
+        ...resolver(),
+        async symbols({ names }) {
+          return {
+            baseCommit: "f4436e1",
+            byName: {},
+            files: [],
+            special: Object.fromEntries(names.filter((n) => special[n]).map((n) => [n, special[n]!])),
+          };
+        },
+      },
+      { now },
+    );
+    const targets = (id: string) => plan.tasks.find((t) => t.id === id)!.footprint.map((f) => f.target);
+    expect(targets("health")).toEqual([{ type: "path", glob: "src/app.ts" }]);
+    expect(targets("cache")).toEqual([
+      { type: "path", glob: ".env" },
+      { type: "path", glob: "src/cache.ts" },
+    ]);
+    // A bare word naming two files counts for nothing; the dependency's manifest is shared.
+    expect(targets("pin")).toEqual([{ type: "path", glob: "backend/pyproject.toml" }]);
+    expect(plan.overlaps).toEqual([
+      {
+        tasks: ["bump", "pin"],
+        targets: [{ type: "path", glob: "backend/pyproject.toml" }],
+        severity: "warn",
+        suggested: false,
+      },
+    ]);
+    expect(plan.tasks.find((t) => t.id === "health")!.claims).toEqual([
+      { target: { type: "path", glob: "src/app.ts" }, mode: "soft" },
+    ]);
   });
 });

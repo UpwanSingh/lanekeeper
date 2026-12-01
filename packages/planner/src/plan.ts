@@ -14,10 +14,13 @@ import { claimTargetsOverlap } from "@lanekeeper/rules";
 
 /** Where the planner looks things up: the daemon's `symbols` and `coChanges` RPCs in `lk plan`, a fake in tests. */
 export interface PlanResolver {
-  symbols(q: {
-    names: string[];
-    paths: string[];
-  }): Promise<{ baseCommit: string; byName: Record<string, string[]>; files: string[] }>;
+  symbols(q: { names: string[]; paths: string[] }): Promise<{
+    baseCommit: string;
+    byName: Record<string, string[]>;
+    files: string[];
+    /** Files holding a route, env var or dependency of that name (names without hits are left out). */
+    special?: Record<string, string[]>;
+  }>;
   coChanges(paths: string[]): Promise<{ pairs: { path: string; with: string; times: number }[] }>;
 }
 
@@ -54,6 +57,8 @@ export interface Mentions {
   /** Backticked code and code-shaped names. */
   code: string[];
   paths: string[];
+  /** Route paths such as /users/{id}/items. */
+  routes: string[];
   /** Other words of four letters or more. */
   words: string[];
 }
@@ -62,6 +67,7 @@ export interface Mentions {
 export function mentionsIn(text: string): Mentions {
   const code: string[] = [];
   const paths: string[] = [];
+  const routes: string[] = [];
   const words: string[] = [];
   const add = (list: string[], s: string) => {
     if (s && !list.includes(s)) list.push(s);
@@ -72,7 +78,12 @@ export function mentionsIn(text: string): Mentions {
     else add(code, s.replace(/\(.*$/, ""));
     return " ";
   });
-  for (const token of rest.split(/[\s,;:!?"'()[\]{}<>]+/)) {
+  // Routes come out before the text is split, since their {params} would split them.
+  const prose = rest.replace(/(^|\s)(\/[\w{}:.\-/]*[\w}])/g, (_, before: string, route: string) => {
+    if (/[A-Za-z]/.test(route)) add(routes, route);
+    return before;
+  });
+  for (const token of prose.split(/[\s,;:!?"'()[\]{}<>]+/)) {
     const t = token.replace(/\.+$/, "");
     if (PATH.test(t)) {
       add(paths, repoPath(t));
@@ -83,7 +94,7 @@ export function mentionsIn(text: string): Mentions {
       else if (m.length >= 4 && !STOPWORDS.has(m.toLowerCase())) add(words, m);
     }
   }
-  return { code, paths, words };
+  return { code, paths, routes, words };
 }
 
 const keyOf = (t: ClaimTarget) => (t.type === "symbol" ? `s:${t.symbolId}` : `p:${t.glob}`);
@@ -106,7 +117,9 @@ export async function planLanes(
   opts: PlanOptions = {},
 ): Promise<LanePlan> {
   const mentions = tasks.map((t) => mentionsIn(t.text));
-  const names = [...new Set(mentions.flatMap((m) => [...m.code, ...m.words].slice(0, MAX_NAMES_PER_TASK)))];
+  const names = [
+    ...new Set(mentions.flatMap((m) => [...m.code, ...m.routes, ...m.words].slice(0, MAX_NAMES_PER_TASK))),
+  ];
   const asked = [...new Set(mentions.flatMap((m) => m.paths))];
   const found = await r.symbols({ names, paths: asked });
   const files = new Set(found.files);
@@ -122,6 +135,17 @@ export async function planLanes(
       const ids = found.byName[w] ?? [];
       if (ids.length === 1) f.add(symbol(ids[0]!), { kind: "mention", quote: w });
     }
+    // Routes, env vars and dependencies live in files, not symbols: their files are the targets (a dependency's is
+    // its manifest), with the same rule as symbols for how many a mention may name.
+    const special = found.special ?? {};
+    for (const [names, most] of [
+      [[...m.code, ...m.routes], MAX_CODE_MATCHES],
+      [m.words, 1],
+    ] as const)
+      for (const n of names) {
+        const at = special[n] ?? [];
+        if (at.length <= most) for (const file of at) f.add(path(file), { kind: "mention", quote: n });
+      }
     return f;
   });
   // Files that often changed together with a path a task names: predicted, never claimed.
