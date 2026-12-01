@@ -6,6 +6,7 @@ import { type FixtureRepo, makeRepo } from "../../../e2e/fixtures/make-repo.ts";
 import {
   catFileBatch,
   changedFiles,
+  coChangedFiles,
   defaultBase,
   diffHunks,
   diffNameStatus,
@@ -405,5 +406,42 @@ describe("snapshot racy-clean protection", () => {
     utimesSync(file, t, t);
     const snap = await snapshotWorktree(wt.dir);
     expect(wt.git("show", `${snap.commit}:a.ts`)).toBe("1\nX\n3");
+  });
+});
+
+describe("coChangedFiles", () => {
+  it("counts the files that change together with a path, skipping mass changes and one-offs", async () => {
+    // Like most repositories, the first commit adds everything at once, more than maxFiles, so it's skipped too.
+    const r = repo({
+      "src/auth.ts": "a0",
+      "src/session.ts": "s0",
+      "src/report.ts": "r0",
+      "README.md": "x",
+      LICENSE: "l",
+      "package.json": "{}",
+    });
+    const step = (files: Record<string, string>) => {
+      r.write(files);
+      r.commit("step");
+    };
+    step({ "src/auth.ts": "a1", "src/session.ts": "s1" });
+    step({ "src/auth.ts": "a2", "src/session.ts": "s2", "src/report.ts": "r1" });
+    step({ "src/auth.ts": "a3", "src/session.ts": "s3" });
+    step({ "src/report.ts": "r2", "README.md": "y" });
+    // A mass change (more files than maxFiles) says nothing about what belongs together.
+    step(Object.fromEntries(Array.from({ length: 6 }, (_, i) => [`gen/${i}.ts`, "g"])));
+    step({
+      "src/auth.ts": "a4",
+      ...Object.fromEntries(Array.from({ length: 5 }, (_, i) => [`gen/${i}.ts`, "h"])),
+    });
+    const head = r.git("rev-parse", "HEAD");
+    const pairs = await coChangedFiles(r.dir, head, ["src/auth.ts", "src/missing.ts"], { maxFiles: 5 });
+    // session changed with auth three times; report only once (below minTimes); the 6-file commit is skipped.
+    expect(pairs).toEqual([{ path: "src/auth.ts", with: "src/session.ts", times: 3 }]);
+    expect(await coChangedFiles(r.dir, head, [])).toEqual([]);
+    // With the default limit (50 files) the first commit counts too.
+    expect(await coChangedFiles(r.dir, head, ["src/auth.ts"], { minTimes: 1, perPath: 1 })).toEqual([
+      { path: "src/auth.ts", with: "src/session.ts", times: 4 },
+    ]);
   });
 });

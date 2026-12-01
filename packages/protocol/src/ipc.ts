@@ -86,6 +86,19 @@ export const IpcParams = {
   ack: z.object({ clashId: z.string().min(1) }),
   explain: z.object({ clashId: z.string().min(1) }),
   touching: Where.extend({ file: z.string().min(1), symbol: z.string().optional() }),
+  /**
+   * The lane planner's name lookups (PLAN-V3 F4): symbol ids for each name (`login`, `AuthService.login`) and which
+   * paths exist, on the base branch's index.
+   */
+  symbols: Where.extend({
+    names: z.array(z.string().min(1).max(200)).max(200).optional(),
+    paths: z.array(z.string().min(1).max(1000)).max(200).optional(),
+  }),
+  /** Files that changed together with each path in recent history on the base branch (the planner's evidence). */
+  coChanges: Where.extend({
+    paths: z.array(z.string().min(1).max(1000)).max(100),
+    commits: z.number().int().min(1).max(2000).optional(),
+  }),
   /** Blast-radius triage of the lane containing cwd (PLAN-V3 F1). */
   triage: Where,
   /** Repair briefs for the lane containing cwd: its R2/R3/R6 clashes where it has to change (PLAN-V3 F3). */

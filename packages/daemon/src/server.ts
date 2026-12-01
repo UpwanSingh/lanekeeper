@@ -149,6 +149,8 @@ const NEEDS_ANALYSIS = new Set<IpcMethod>([
   "explain",
   "touching",
   "triage",
+  "symbols",
+  "coChanges",
   "repair",
   "repairCheck",
   "mergePlan",
@@ -186,6 +188,8 @@ export interface IpcResults {
   ack: { ok: boolean };
   explain: Result<"explain">;
   triage: Result<"triage">;
+  symbols: Result<"symbols">;
+  coChanges: Result<"coChanges">;
   repair: Result<"repair">;
   repairCheck: Result<"repairCheck">;
   touching: Result<"touching">;
@@ -342,6 +346,8 @@ export async function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     explain: (p: { clashId: string }) => engine.explain(p.clashId),
     touching: (p: Parameters<Engine["touching"]>[0]) => engine.touching(p),
     triage: (p: { cwd: string }) => engine.triage(p),
+    symbols: (p: Parameters<Engine["symbols"]>[0]) => engine.symbols(p),
+    coChanges: (p: Parameters<Engine["coChanges"]>[0]) => engine.coChanges(p),
     repair: (p: Parameters<Engine["repair"]>[0]) => engine.repair(p),
     repairCheck: (p: Parameters<Engine["repairCheck"]>[0]) => engine.repairCheck(p),
     suppress: (p: { clashId: string }) => ({ ok: engine.suppress(p.clashId) }),
