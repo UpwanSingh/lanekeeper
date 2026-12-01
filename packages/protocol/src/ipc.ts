@@ -86,6 +86,8 @@ export const IpcParams = {
   ack: z.object({ clashId: z.string().min(1) }),
   explain: z.object({ clashId: z.string().min(1) }),
   touching: Where.extend({ file: z.string().min(1), symbol: z.string().optional() }),
+  /** Blast-radius triage of the lane containing cwd (PLAN-V3 F1). */
+  triage: Where,
   suppress: z.object({ clashId: z.string().min(1) }),
   mergePlan: z.object({}).optional(),
   reindex: z.object({}).optional(),

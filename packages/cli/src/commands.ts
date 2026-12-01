@@ -29,6 +29,9 @@ import {
   type IpcMethod,
   type IpcParamsOf,
   parseDuration,
+  TRIAGE_REASON_TEXT,
+  TRIAGE_TIER_MEANS,
+  TRIAGE_TIER_TEXT,
 } from "@lanekeeper/protocol";
 import { z } from "zod";
 import pkg from "../package.json" with { type: "json" };
@@ -377,6 +380,45 @@ const plan: CommandDef = {
         print(`  ${p.labels[e.before] ?? e.before} before ${p.labels[e.after] ?? e.after}: ${e.reason}`);
     }
     for (const note of p.notes) print(c.yellow(`  ${note}`));
+    return EXIT.ok;
+  },
+};
+
+const triageCommand: CommandDef = {
+  name: "triage",
+  usage: "lk triage [--json]",
+  summary: "This lane's blast radius: what it changes that others can feel, and how much review it needs.",
+  group: "Lanes and clashes",
+  options: [JSON_OPTION],
+  async run(ctx) {
+    const report = await rpc(ctx, "triage", { cwd: ctx.cwd });
+    if (!report) {
+      process.stderr.write("Not inside a lane of a repository Lanekeeper watches.\n");
+      return EXIT.error;
+    }
+    if (ctx.json) {
+      printJson(report);
+      return EXIT.ok;
+    }
+    const { labels } = await rpc(ctx, "clashes", { cwd: ctx.cwd });
+    print(`${c.bold(`Blast radius: ${TRIAGE_TIER_TEXT[report.tier]}`)}  ${TRIAGE_TIER_MEANS[report.tier]}`);
+    for (const r of report.reasons) {
+      const about = r.symbolId ?? r.detail;
+      print(`  - ${TRIAGE_REASON_TEXT[r.code]}${about ? `: ${about}` : ""}`);
+    }
+    if (report.apiChanges.length) print(`\n${c.bold("API changes")}`);
+    for (const a of report.apiChanges) {
+      print(
+        `  ${a.symbolId} (${a.changeType.replace("_", " ")}): ${a.usersUpdatedHere} updated here, ${a.usersElsewhereTotal} elsewhere`,
+      );
+      for (const u of a.usersElsewhere.slice(0, 5))
+        print(
+          c.dim(
+            `    ${u.where === "base" ? "main" : (labels[u.laneId ?? ""] ?? u.laneId)}: ${u.file}:${u.line}`,
+          ),
+        );
+      if (a.usersElsewhereTotal > 5) print(c.dim(`    and ${a.usersElsewhereTotal - 5} more`));
+    }
     return EXIT.ok;
   },
 };
@@ -937,6 +979,7 @@ export const COMMANDS: CommandDef[] = [
   stateCommand("suppress", "Suppress a clash permanently."),
   plan,
   explain,
+  triageCommand,
   doctor,
   telemetry,
   mcp,

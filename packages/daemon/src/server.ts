@@ -148,6 +148,7 @@ const NEEDS_ANALYSIS = new Set<IpcMethod>([
   "clashes",
   "explain",
   "touching",
+  "triage",
   "mergePlan",
 ]);
 
@@ -182,6 +183,7 @@ export interface IpcResults {
   clashes: { clashes: Result<"clashes">; labels: LaneLabels };
   ack: { ok: boolean };
   explain: Result<"explain">;
+  triage: Result<"triage">;
   touching: Result<"touching">;
   suppress: { ok: boolean };
   mergePlan: Result<"mergePlan">;
@@ -335,6 +337,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     ack: (p: { clashId: string }) => ({ ok: engine.ack(p.clashId) }),
     explain: (p: { clashId: string }) => engine.explain(p.clashId),
     touching: (p: Parameters<Engine["touching"]>[0]) => engine.touching(p),
+    triage: (p: { cwd: string }) => engine.triage(p),
     suppress: (p: { clashId: string }) => ({ ok: engine.suppress(p.clashId) }),
     mergePlan: async () => {
       return engine.mergePlan();
