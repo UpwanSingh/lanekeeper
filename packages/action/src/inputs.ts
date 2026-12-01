@@ -17,7 +17,8 @@ const optional = z
 
 export const InputsSchema = z.object({
   token: z.string().min(1, "the token input is empty (pass github.token)"),
-  mode: z.enum(["comment", "check", "both"]).default("both"),
+  /** `land` runs the landing queue (M16, ADR 0032) instead of checking one pull request. */
+  mode: z.enum(["comment", "check", "both", "land"]).default("both"),
   testCommand: optional,
   buildCommand: optional,
   /** Defaults to the config file's `ci.maxPairs` (6). */
@@ -38,6 +39,14 @@ export const InputsSchema = z.object({
     .transform((v) => v === "true"),
   /** Per command run (build or test) in the combined check. */
   commandTimeoutMinutes: z.coerce.number().min(1).max(360).default(20),
+  /** The label that puts a pull request in the landing queue. */
+  landLabel: z.string().trim().min(1).max(50).default("lanekeeper:land"),
+  /** How the landing queue merges: GitHub's merge, squash or rebase. */
+  mergeMethod: z.enum(["merge", "squash", "rebase"]).default("merge"),
+  /** The base branch whose queue to run; defaults to the pushed branch, else the repository's default branch. */
+  landBase: optional,
+  /** Most pull requests one run lands. */
+  landMax: z.coerce.number().int().min(1).max(50).default(10),
 });
 export type Inputs = z.infer<typeof InputsSchema>;
 
@@ -55,6 +64,10 @@ const NAMES: Record<keyof Inputs, string> = {
   config: "config",
   includeDrafts: "include-drafts",
   commandTimeoutMinutes: "command-timeout-minutes",
+  landLabel: "land-label",
+  mergeMethod: "merge-method",
+  landBase: "land-base",
+  landMax: "land-max",
 };
 
 /** The runner passes input `x-y` as `INPUT_X-Y` (upper-cased, spaces as underscores, hyphens kept). */
@@ -79,6 +92,7 @@ const PullSchema = z.object({
     repo: z.object({ full_name: z.string() }).nullable().default(null),
   }),
   base: z.object({ ref: z.string(), sha: z.string().optional() }),
+  labels: z.array(z.object({ name: z.string() })).default([]),
 });
 export type PullPayload = z.infer<typeof PullSchema>;
 export { PullSchema };
@@ -94,6 +108,7 @@ export interface Pull {
   baseRef: string;
   /** False when the head lives in a fork: its code is never run here. */
   sameRepo: boolean;
+  labels: string[];
 }
 
 export function toPull(p: PullPayload, repository: string): Pull {
@@ -107,6 +122,7 @@ export function toPull(p: PullPayload, repository: string): Pull {
     headRef: p.head.ref,
     baseRef: p.base.ref,
     sameRepo: p.head.repo?.full_name === repository,
+    labels: p.labels.map((l) => l.name),
   };
 }
 
@@ -129,6 +145,8 @@ export interface Context {
   pushedBranch: string | null;
   stepSummary: string | null;
   output: string | null;
+  /** This workflow run's page, for the landing queue's entries (github.com only, as the queue accepts). */
+  runUrl: string | null;
 }
 
 export function readContext(env: NodeJS.ProcessEnv): Context {
@@ -148,5 +166,9 @@ export function readContext(env: NodeJS.ProcessEnv): Context {
     pushedBranch: event.ref?.startsWith("refs/heads/") ? event.ref.slice("refs/heads/".length) : null,
     stepSummary: env.GITHUB_STEP_SUMMARY ?? null,
     output: env.GITHUB_OUTPUT ?? null,
+    runUrl:
+      env.GITHUB_RUN_ID && /^\d+$/.test(env.GITHUB_RUN_ID)
+        ? `${trimSlashes(env.GITHUB_SERVER_URL ?? "https://github.com")}/${repository}/actions/runs/${env.GITHUB_RUN_ID}`
+        : null,
   };
 }
