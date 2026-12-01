@@ -44,7 +44,7 @@ const plan: LanePlan = {
       suggested: false,
     },
   ],
-  waves: [["login-options", "docs-typo", "speed-up"], ["weekly-report"]],
+  waves: [["login-options", "docs-typo"], ["weekly-report"], ["speed-up"]],
   unknown: ["speed-up"],
 };
 
@@ -65,7 +65,7 @@ describe("LanePlanSchema", () => {
 
   it("puts every task in exactly one wave", () => {
     expect(
-      LanePlanSchema.safeParse({ ...plan, waves: [["login-options", "docs-typo", "speed-up"]] }).success,
+      LanePlanSchema.safeParse({ ...plan, waves: [["login-options", "docs-typo"], ["speed-up"]] }).success,
     ).toBe(false);
     expect(
       LanePlanSchema.safeParse({ ...plan, waves: [...plan.waves, ["docs-typo"]] }).success,
@@ -74,7 +74,7 @@ describe("LanePlanSchema", () => {
   });
 
   it("never runs two tasks that change the same symbol in the same wave", () => {
-    const together = { ...plan, waves: [["login-options", "weekly-report", "docs-typo", "speed-up"]] };
+    const together = { ...plan, waves: [["login-options", "weekly-report", "docs-typo"], ["speed-up"]] };
     expect(LanePlanSchema.safeParse(together).success).toBe(false);
     // A warn overlap (the same file) may share a wave; the agents are told about it.
     const warn = { ...together, overlaps: [{ ...plan.overlaps[0]!, severity: "warn" as const }] };
@@ -87,6 +87,19 @@ describe("LanePlanSchema", () => {
     expect(LanePlanSchema.safeParse(dup).success).toBe(false);
     const stray = { ...plan, overlaps: [{ ...plan.overlaps[0]!, tasks: ["login-options", "nope"] }] };
     expect(LanePlanSchema.safeParse(stray).success).toBe(false);
+  });
+
+  it("runs a task it can't predict last, on its own", () => {
+    const early = { ...plan, waves: [["speed-up"], ["login-options", "docs-typo"], ["weekly-report"]] };
+    expect(LanePlanSchema.safeParse(early).success).toBe(false);
+    const shared = {
+      ...plan,
+      waves: [
+        ["login-options", "docs-typo"],
+        ["weekly-report", "speed-up"],
+      ],
+    };
+    expect(LanePlanSchema.safeParse(shared).success).toBe(false);
   });
 
   it("calls a task unknown exactly when nothing about its footprint was predicted", () => {
@@ -125,10 +138,13 @@ describe("lanePlanText", () => {
     const text = lanePlanText(plan);
     expect(text).toBe(lanePlanText(structuredClone(plan)));
     const lines = text.split("\n");
-    expect(lines).toContain("Wave 1, in parallel: login-options, docs-typo, speed-up");
+    expect(lines).toContain("Wave 1, in parallel: login-options, docs-typo");
     expect(lines).toContain("Wave 2: weekly-report");
+    expect(lines).toContain("Wave 3: speed-up");
     expect(text).toContain("weekly-report waits for login-options: both change ts:src/auth.ts#login");
-    expect(text).toContain("speed-up: Lanekeeper can't tell what it will change");
+    expect(text).toContain(
+      "speed-up: Lanekeeper can't tell what it will change, so it runs last, on its own",
+    );
     expect(text).toContain("login-options claims ts:src/auth.ts#login (exclusive)");
     expect(text).not.toMatch(/model|suggest/i);
   });

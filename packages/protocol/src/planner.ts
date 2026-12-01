@@ -73,7 +73,7 @@ export const LanePlanSchema = z
     overlaps: z.array(PlanOverlapSchema).max(MAX_PLAN_TASKS * MAX_PLAN_TASKS),
     /** Tasks in order of waves; the tasks in one wave can run in parallel. */
     waves: z.array(z.array(TaskIdSchema).min(1)).min(1),
-    /** Tasks with nothing predicted: the plan can't promise they run safely alongside the others. */
+    /** Tasks with nothing predicted: each runs last, on its own; nothing promises it's safe alongside others. */
     unknown: z.array(TaskIdSchema),
   })
   .superRefine((p, ctx) => {
@@ -98,6 +98,13 @@ export const LanePlanSchema = z
     const unknown = new Set(p.unknown);
     if (unknown.size !== p.unknown.length || p.unknown.some((id) => !known.has(id)))
       issue("unknown names tasks in the plan, once each", ["unknown"]);
+    // A task that can't be predicted runs after every predicted one, in a wave of its own.
+    const firstUnknown = p.waves.findIndex((w) => w.some((id) => unknown.has(id)));
+    if (
+      firstUnknown >= 0 &&
+      p.waves.slice(firstUnknown).some((w) => w.length !== 1 || !unknown.has(w[0] ?? ""))
+    )
+      issue("unknown tasks run last, each in a wave of its own", ["waves"]);
     p.tasks.forEach((t, i) => {
       if ((t.footprint.length === 0) !== unknown.has(t.id))
         issue("a task is unknown exactly when its footprint is empty", ["tasks", i, "footprint"]);
@@ -131,9 +138,7 @@ export function lanePlanText(p: LanePlan): string {
       );
   }
   for (const id of p.unknown)
-    lines.push(
-      `${id}: Lanekeeper can't tell what it will change, so it can't promise it runs safely alongside the others`,
-    );
+    lines.push(`${id}: Lanekeeper can't tell what it will change, so it runs last, on its own`);
   for (const t of p.tasks)
     for (const f of t.footprint)
       if (f.evidence.some((e) => e.kind === "suggested"))

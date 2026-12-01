@@ -20,14 +20,22 @@ The contract lives in `packages/protocol/src/planner.ts`:
   with something the task names, and how often), or a `suggested` item from the user's own model. Suggestions are
   allowed only when the plan says `usedModel`, and every text that shows one labels it "suggested by your model, not
   checked".
-- `PlanOverlap`: two tasks and the targets they share. `high` means the same symbol, and such tasks never share a
-  wave; `warn` means the same file, and the agents are told. An overlap that rests on a suggestion says so.
+- `PlanOverlap`: two tasks and the targets they share. Targets overlap when they cover the same thing, as claims do
+  (`claimTargetsOverlap` in rules: a path glob and a symbol overlap when the symbol's file matches the glob). `high`
+  means a shared symbol, and such tasks never share a wave; `warn` means a shared file, and the agents are told. An
+  overlap that rests on a suggestion says so.
 - `LanePlanSchema`: the tasks, the overlaps, the **waves** (every task in exactly one; tasks in a wave can run in
-  parallel), the **unknown** tasks (exactly those with an empty footprint: the plan can't promise they run safely
-  alongside others, and says so instead of guessing), and each task's **claims**, which are always part of its
+  parallel), the **unknown** tasks (exactly those with an empty footprint; nothing promises they're safe alongside
+  others, so each runs last in a wave of its own), and each task's **claims**, which are always part of its
   footprint. The planner makes a claim exclusive when another task changes the same symbol, and soft
   otherwise.
-- Every text field is a bounded plain line, so a task title can't break the plan's text or an agent's context.
+- Every text field is a bounded plain line (claim targets included, through `ClaimTargetSchema`), so a task title or
+  a glob taken from a task's text can't break the plan's text or an agent's context.
+- Co-change evidence starts at file level (`git log --no-merges --name-only`, the last 200 commits, skipping commits
+  that touch more than 50 files): `cochange.with` is a path and its targets are exact-file globs. Symbol-level
+  co-change waits for evidence that teams need it.
+- The planner (`packages/planner`) is pure TypeScript behind a resolver interface; `lk plan` backs it with the
+  daemon's `symbols` and `coChanges` RPCs.
 - `lanePlanText(plan)`: the plan for people and agents, the same every time for the same plan.
 
 ## Consequences
