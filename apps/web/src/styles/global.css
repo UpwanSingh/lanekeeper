@@ -278,6 +278,11 @@ pre {
   border-left-color: var(--blue);
 }
 
+/* Safe / contained (triage): signal green, as on the dashboard. */
+.badge-safe {
+  border-left-color: var(--green);
+}
+
 .label {
   font: 600 0.75rem / 1.2 var(--mono);
   letter-spacing: 0.08em;
