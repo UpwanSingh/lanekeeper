@@ -3,6 +3,18 @@ title: Changelog
 description: "What changed in each Lanekeeper release: the CLI and daemon, agent hooks and the MCP server, the GitHub Action, and the team service."
 ---
 
+## 0.4.0 (2026-12-01)
+
+- **Blast-radius triage.** Every lane and pull request gets a tier: contained, coordinated or needs a human, from
+  what it changes that other code can feel (exported APIs with their uses on main and in other lanes, migrations,
+  dependencies, clashes), and only "contained" when every file was fully analyzed.
+  - `lk triage` and the MCP tool `lanekeeper_triage` show it for your lane.
+  - The GitHub Action adds it to its pull request comment and to the team dashboard, sets the `triage-tier` output,
+    and can fail the job with the new `fail-on-triage` input (off by default).
+- R4 no longer reports two lanes, on one machine or across a team, that end with the same file.
+- Windows: two commands starting the daemon at the same moment no longer fail, and a restart waits out the old
+  daemon's lock file.
+
 ## 0.3.0 (2026-11-30)
 
 - Codex hooks: `lk init` writes `.codex/hooks.json`, and Lanekeeper checks each `apply_patch` edit before Codex
