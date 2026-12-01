@@ -137,7 +137,10 @@ export function repairPrompt(b: RepairBrief): string {
   ].join("\n");
 }
 
-/** How a repair ended. Only `resolved` lets a fix land; everything else fails open and a human is told. */
+/**
+ * How a repair ended. Only `resolved` lets a fix land; everything else fails open and a human is told. Locally the
+ * check is the engine's (and the build and tests when they're configured); in CI the build and tests always run.
+ */
 export const RepairOutcomeSchema = z
   .strictObject({
     clashId: plainText(100),
@@ -176,7 +179,7 @@ export type RepairOutcome = z.infer<typeof RepairOutcomeSchema>;
 
 /** Each outcome as a sentence without a full stop; details may follow. */
 export const REPAIR_OUTCOME_TEXT: Record<RepairOutcome["outcome"], string> = {
-  resolved: "Fixed: the clash is gone, nothing new clashes, and the build and tests pass",
+  resolved: "Fixed: the clash is gone, nothing new clashes, and every build and test that ran passed",
   still_clashing: "Not fixed: the clash is still there after the agent's change",
   new_clash: "Not fixed: the agent's change creates a new clash",
   build_failed: "Not fixed: the build fails with the agent's change",
