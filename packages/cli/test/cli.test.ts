@@ -106,7 +106,7 @@ describe("lk plan", () => {
     const tasks = join(repo.dir, "tasks.md");
     writeFileSync(
       tasks,
-      "- Add remember-me to `login` in `src/auth.ts`\n- A weekly report that calls `login` for each user\n- Fix the typo in the docs\n",
+      "# Sprint\n\n- Add remember-me to `login` in `src/auth.ts`\n- A weekly report that calls `login` for each user\n- Fix the typo in the docs\n",
     );
     const raw = lk(repo.dir, "plan", tasks, "--json");
     const plan = JSON.parse(raw.out) as {
