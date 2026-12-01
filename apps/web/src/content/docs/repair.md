@@ -116,9 +116,15 @@ jobs:
 
 The output `repair-outcome` is one of the outcomes above (`resolved`, `still_clashing`, `new_clash`, `build_failed`,
 `test_failed`, `timed_out`, `agent_failed`, `no_change`). The push needs `contents: write` and uses the credentials
-`actions/checkout` saved. A push made with the workflow's own token doesn't start new workflow runs; give
-`actions/checkout` a token of your own (a fine-grained personal access token or a GitHub App token) if you want your
-checks to run again on the fixed commit. Lanekeeper has already run the build and tests on it.
+`actions/checkout` saved, so keep its default `persist-credentials: true` in this job (with `false` the push fails,
+and the comment says the fix couldn't be pushed). A push made with the workflow's own token doesn't start new
+workflow runs; give `actions/checkout` a token of your own (a fine-grained personal access token or a GitHub App
+token) if you want your checks to run again on the fixed commit. Lanekeeper has already run the build and tests on
+it.
+
+The agent and the build run in a clone without credentials, but as the same OS user as the job, which can read the
+saved token in the workspace (see the Action's [safety notes](/docs/github-action#safety)). Scope that token to this
+repository and to contents only, and give the job no secrets beyond it and your agent's key.
 
 ## What the agent sees
 
