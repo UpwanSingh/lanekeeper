@@ -38,7 +38,9 @@ so Lanekeeper keeps telling you what to coordinate instead.
 | Build failed, tests failed | With `--build`, the configured build or tests fail with the change |
 | Timed out, agent failed, no change | The agent didn't finish, stopped with an error, or changed nothing |
 
-Only **Fixed** clears the clash. Anything else leaves it open, and your agent or you decide what's next.
+A clash clears when your lane no longer produces it; the check re-analyzes the lane and tells you whether it's
+gone (Fixed). With team sync, the team's room then records it as resolved. Any other outcome means the clash is
+still there, and your agent or you decide what's next.
 
 ## Commands
 
