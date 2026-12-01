@@ -95,6 +95,7 @@ describe("createHasher", () => {
           status: "R",
           oldPath: "src/old.ts",
           hunks: [{ oldStart: 1, oldLines: 2, newStart: 1, newLines: 3 }],
+          contentHash: "3b18e512dba79e4c8300dd08aeb37f8e728b8dad",
         },
       ],
       symbolChanges: [
@@ -165,6 +166,9 @@ describe("createHasher", () => {
     ])
       expect(text).not.toContain(plain);
     expect(out.files[0]!.hunks).toEqual(cs.files[0]!.hunks);
+    // The file's content hash is keyed: guesses can't be checked against it, but equal files still compare equal.
+    expect(out.files[0]!.contentHash).toBe(h.token("3b18e512dba79e4c8300dd08aeb37f8e728b8dad"));
+    expect(out.files[0]!.contentHash).not.toBe(cs.files[0]!.contentHash);
     expect(out.symbolChanges[0]).toMatchObject({
       kind: "function",
       changeType: "signature_changed",

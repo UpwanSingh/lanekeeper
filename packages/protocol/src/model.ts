@@ -158,6 +158,11 @@ export const FileChangeSchema = z.object({
   status: FileStatusSchema,
   oldPath: z.string().optional(),
   hunks: z.array(HunkSchema),
+  /**
+   * The git blob id of the file's new content (keyed in hashed sync). Equal on two lanes means both end with the same
+   * file, which merges cleanly, so R4 doesn't report it; across machines that is the only way to tell.
+   */
+  contentHash: z.string().max(128).optional(),
 });
 export type FileChange = z.infer<typeof FileChangeSchema>;
 

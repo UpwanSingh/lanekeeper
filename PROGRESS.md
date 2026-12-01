@@ -262,6 +262,16 @@ parser, and the Codex adapter end to end against a live daemon (brief and agent 
 the second file of a patch, post-edit report, other tools ignored); init writes the hooks. Not verified: a real
 Codex session (no Codex install here).
 
+## R4 across machines: identical edits (2026-12-01)
+
+Found in the staging real-account E2E: two machines that both ran `lk init` without committing got 10 cross-machine
+R4 warnings on byte-identical files. Locally R4 is confirmed with `git merge-tree`; across machines only hunks are
+synced, so identical edits looked like overlaps (the same happens when two lanes make the same dependency bump). Each
+changed file now carries `contentHash`, the git blob id of its new content (keyed with the sync key in hashed mode),
+and R4 doesn't report a pair of lanes that end with the same file. Tests first: rules (equal hashes quiet, different
+warn, identical added files), protocol (the hash is keyed in hashed mode), analysis (equal across lanes, a projected
+edit hashes like the written file). Bench unchanged (R4 100%, the same two known misses), perf budgets met.
+
 ## Environment (build machine)
 
 - macOS 26.7 arm64, Node 26.12.1, pnpm 12.23 (installed globally via npm; no corepack in Node 26), git 2.56.
