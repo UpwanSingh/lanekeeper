@@ -14,6 +14,8 @@ export interface IndexedFile {
   symbols: Map<string, string>;
   imports: ParsedFile["imports"];
   defaultExport?: string;
+  /** Names the file declares or reads that aren't code symbols: dependencies, environment variables, route paths. */
+  names?: { deps?: string[]; env?: string[]; routes?: string[] };
 }
 
 /** Parse results by (path, content key); the daemon backs this with SQLite. */
@@ -61,6 +63,18 @@ export function toIndexed(parsed: ParsedFile): IndexedFile {
     imports: parsed.imports,
   };
   if (parsed.defaultExport) file.defaultExport = parsed.defaultExport;
+  const deps = parsed.facts.flatMap((f) => (f.kind === "dependency" ? [f.name] : []));
+  const env = [
+    ...parsed.facts.flatMap((f) => (f.kind === "env" ? [f.name] : [])),
+    ...parsed.envReads.map((e) => e.name),
+  ];
+  const routes = parsed.routes.map((r) => r.path);
+  if (deps.length || env.length || routes.length)
+    file.names = {
+      ...(deps.length ? { deps: [...new Set(deps)] } : {}),
+      ...(env.length ? { env: [...new Set(env)] } : {}),
+      ...(routes.length ? { routes: [...new Set(routes)] } : {}),
+    };
   return file;
 }
 
@@ -95,12 +109,39 @@ export class SymbolIndex implements IndexView {
   readonly files = new Map<string, IndexedFile>();
   readonly paths = new Set<string>();
   private readonly byName = new Map<string, Set<string>>();
+  /** Files by dependency name (lower case), environment variable and route path (as written), for the planner. */
+  private readonly byDep = new Map<string, Set<string>>();
+  private readonly byEnv = new Map<string, Set<string>>();
+  private readonly byRoute = new Map<string, Set<string>>();
   tsconfig: TsPaths | null = null;
 
   add(file: IndexedFile): void {
     this.files.set(file.path, file);
     this.paths.add(file.path);
     addName(this.byName, file);
+    const into = (map: Map<string, Set<string>>, key: string) => {
+      const set = map.get(key) ?? new Set<string>();
+      set.add(file.path);
+      map.set(key, set);
+    };
+    for (const d of file.names?.deps ?? []) into(this.byDep, d.toLowerCase());
+    for (const e of file.names?.env ?? []) into(this.byEnv, e);
+    for (const r of file.names?.routes ?? []) into(this.byRoute, r);
+  }
+
+  /** Files that declare dependency `name` (manifests), compared case-insensitively. */
+  filesWithDependency(name: string): string[] {
+    return [...(this.byDep.get(name.toLowerCase()) ?? [])];
+  }
+
+  /** Files that define or read environment variable `name`. */
+  filesWithEnv(name: string): string[] {
+    return [...(this.byEnv.get(name) ?? [])];
+  }
+
+  /** Every route path declared in the repo, with the files declaring it (callers normalize and compare). */
+  routes(): ReadonlyMap<string, ReadonlySet<string>> {
+    return this.byRoute;
   }
 
   hasPath(path: string): boolean {

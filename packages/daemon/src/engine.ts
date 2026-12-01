@@ -59,6 +59,7 @@ import {
   decide,
   detectClashes,
   type LaneInfo,
+  normalizeRoutePath,
   type OwnerRule,
   ownersFor,
   type Pricing,
@@ -91,6 +92,13 @@ import {
 } from "@lanekeeper/store";
 import { parse as parseYaml } from "yaml";
 import { parseUsageChunk, parseUsageImport } from "./usage.ts";
+
+/** A file's module name: its stem, or its folder's name for an index or __init__ file (`app/crud/__init__.py`: crud). */
+function moduleOf(path: string): string {
+  const parts = path.split("/");
+  const stem = (parts.at(-1) ?? "").replace(/\.[^.]+$/, "");
+  return stem === "index" || stem === "__init__" ? (parts.at(-2) ?? stem) : stem;
+}
 
 /** Most time each of `lk repair --check --build`'s commands may take. */
 const REPAIR_COMMAND_TIMEOUT_MS = 20 * 60_000;
@@ -957,32 +965,59 @@ export class Engine {
   private static readonly MAX_IDS_PER_NAME = 20;
 
   /**
-   * Name lookups on the base branch's index for the lane planner (PLAN-V3 F4): the top-level symbols with each name
-   * (a dotted name looks up its first part, then the member in that symbol's file), and which of `paths` exist.
+   * Name lookups on the base branch's index for the lane planner (PLAN-V3 F4):
+   * - `byName`: the top-level symbols with each name. A dotted name is a member (`AuthService.login`: the member in
+   *   that class's file) or, failing that, a name in a module (`crud.create_item`: `create_item` in files named crud).
+   * - `special`: files for names that aren't code symbols: a route path (`/items/export`, compared as R9 compares
+   *   routes), an environment variable (`REDIS_URL`), or a dependency (`sqlmodel`). Names without any are left out.
+   * - `files`: which of `paths` exist.
    */
   symbols(p: { cwd: string; names?: string[]; paths?: string[] }): {
     baseCommit: string;
     byName: Record<string, string[]>;
+    special: Record<string, string[]>;
     files: string[];
   } {
     this.requireLane(p.cwd);
     const ctx = this.ctx;
-    if (!ctx) return { baseCommit: "", byName: {}, files: [] };
+    if (!ctx) return { baseCommit: "", byName: {}, special: {}, files: [] };
     const { index } = ctx;
+    const cap = (ids: Iterable<string>) => [...new Set(ids)].sort().slice(0, Engine.MAX_IDS_PER_NAME);
     const byName: Record<string, string[]> = {};
+    const special: Record<string, string[]> = {};
     for (const name of p.names ?? []) {
-      const [head, ...rest] = name.split(".");
-      const ids = index.lookupName(head ?? "");
-      const found = rest.length
-        ? ids.flatMap((id) => {
-            const file = parseSymbolId(id)?.file;
-            const member = file ? index.file(file)?.symbols.get(name) : undefined;
-            return member ? [member] : [];
-          })
-        : ids;
-      byName[name] = [...new Set(found)].sort().slice(0, Engine.MAX_IDS_PER_NAME);
+      const parts = name.split(".");
+      const ids = index.lookupName(parts[0] ?? "");
+      let found =
+        parts.length > 1
+          ? ids.flatMap((id) => {
+              const file = parseSymbolId(id)?.file;
+              const member = file ? index.file(file)?.symbols.get(name) : undefined;
+              return member ? [member] : [];
+            })
+          : ids;
+      if (parts.length > 1 && found.length === 0) {
+        const module = parts.at(-2)!;
+        found = index
+          .lookupName(parts.at(-1)!)
+          .filter((id) => moduleOf(parseSymbolId(id)?.file ?? "") === module);
+      }
+      byName[name] = cap(found);
+      const files = name.startsWith("/")
+        ? [...index.routes()].flatMap(([route, at]) =>
+            normalizeRoutePath(route) === normalizeRoutePath(name) ? [...at] : [],
+          )
+        : /^[A-Z][A-Z0-9_]{2,}$/.test(name)
+          ? index.filesWithEnv(name)
+          : index.filesWithDependency(name);
+      if (files.length) special[name] = cap(files);
     }
-    return { baseCommit: ctx.baseCommit, byName, files: (p.paths ?? []).filter((f) => index.hasPath(f)) };
+    return {
+      baseCommit: ctx.baseCommit,
+      byName,
+      special,
+      files: (p.paths ?? []).filter((f) => index.hasPath(f)),
+    };
   }
 
   /** Files that changed together with each of `paths` in the base branch's recent history (the planner's evidence). */
