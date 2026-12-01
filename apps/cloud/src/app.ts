@@ -70,6 +70,7 @@ import {
   writeQueue,
 } from "./landing.ts";
 import { clientKey, edgeRateLimit, isLoopback, rateLimit, tokenBucket } from "./ratelimit.ts";
+import { isoWeek, weeklyReport } from "./report.ts";
 import { createScimToken, scim, scimUserByEmail } from "./scim.ts";
 import {
   ciBreakMessage,
@@ -1556,6 +1557,29 @@ app.post(
       return c.json(saved);
     }
     return apiError(c, 409, "stale_version", "The queue kept changing; try again.");
+  },
+);
+
+/** The weekly team report (M19): what Lanekeeper caught and landed for the org in one ISO week. Team plan. */
+app.get(
+  "/orgs/:org/report",
+  requireAuth("read"),
+  valid(
+    "query",
+    z.object({
+      week: z
+        .string()
+        .regex(/^\d{4}-W(0[1-9]|[1-4]\d|5[0-3])$/)
+        .optional(),
+    }),
+  ),
+  async (c) => {
+    const m = await memberOrg(c);
+    if (!m) return apiError(c, 404, "not_found", "No such org.");
+    if (!(await orgPlanAllows(c, m.org.id, "team")))
+      return apiError(c, 403, "plan_required", "The weekly report needs the Team plan.");
+    const range = isoWeek(c.req.valid("query").week, new Date());
+    return c.json(await weeklyReport(d1(c.env.DB), m.org.id, range));
   },
 );
 
