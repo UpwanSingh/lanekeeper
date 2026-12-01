@@ -1,0 +1,31 @@
+{
+  "name": "@lanekeeper/planner",
+  "version": "0.4.0",
+  "private": true,
+  "description": "Lane planner for Lanekeeper: predicts what each task will change and plans waves and claims before agents start (pure TypeScript)",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js"
+      }
+    }
+  },
+  "scripts": {
+    "build": "tsup src/index.ts --format esm --dts --clean",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
+    "coverage": "vitest run --coverage"
+  },
+  "dependencies": {
+    "@lanekeeper/protocol": "workspace:*",
+    "@lanekeeper/rules": "workspace:*"
+  }
+}

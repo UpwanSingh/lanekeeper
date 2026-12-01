@@ -566,6 +566,15 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
 
+  packages/planner:
+    dependencies:
+      '@lanekeeper/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+      '@lanekeeper/rules':
+        specifier: workspace:*
+        version: link:../rules
+
   packages/protocol:
     dependencies:
       zod:
