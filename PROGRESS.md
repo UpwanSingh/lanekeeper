@@ -373,6 +373,38 @@ Not covered yet: a local `--build` builds the lane as it is, without the cause's
 has run in CI, only the scripted one (a real-account run is a launch-day check); the agent isn't isolated from the
 job's OS user and could read the checkout's saved token, as /docs/repair says. Ships in 0.5.0 with the paid launch.
 
+## M18: the lane planner (2026-12-01)
+
+PLAN-V3 F4, ADR 0034. Contract first (#78, drafted by the web session, reviewed by the release session): `LanePlan` in
+protocol with each task's footprint (claim targets, each with evidence: a mention, a co-change, or a labelled model
+suggestion allowed only with the model step), overlaps (`high` for a shared symbol, never in one wave; `warn` for a
+shared file), waves, unknown tasks (exactly those with no footprint, run last and alone) and claims (always part of
+the footprint), plus a deterministic `lanePlanText`. Engine side (release session): the daemon's `symbols` (names to
+symbol ids, which paths exist; #81 adds routes, env vars and dependencies by their files, and `module.name`) and
+`coChanges` (file level: the last 200 non-merge commits, skipping commits that touch more than 50 files; pairs seen
+twice or more, the top 10 per path) RPCs, and
+`Engine.changeSetOf` for the bench (#79). The planner (#83, `packages/planner`, pure TypeScript, 100% coverage):
+`parseTasks` (headings, else list items; a lone title heading over a list makes the items the tasks), `mentionsIn`
+(backticked code and paths, code-shaped names, dotfiles, routes, other words of four letters or more) and
+`planLanes`: one lookup for every task, a bare word only when it names exactly one symbol, code and routes up to
+three, co-changed files (at least three shared commits) predicted but never claimed, overlaps through
+`claimTargetsOverlap`, waves in task order. `lk plan <tasks.md> [--claim <taskId>] [--json]` (#87; `lk plan` alone
+still prints the merge order) and the MCP tool `lanekeeper_plan` (#85, task list as markdown; `claim` writes one
+task's planned claims for the server's lane). Docs: /docs/plan (#86), to deploy with 0.5.0.
+
+Gate (PLAN-V3 F4, #84): `bench/plan-tasks.yml` holds one ticket-style task per lane for the 33 realistic scenarios,
+committed on its own before the planner ran on them and not edited since. Each scenario's two tasks are planned on the
+base through the engine and scored against the lanes' real change sets. The first run scored 58% overlap precision
+against "the lanes share a changed file or symbol"; every false positive was one task using what the other changes,
+four of them the scenario's labelled clash, so the release session ruled (after that run, recorded in ADR 0034) that
+two lanes really overlap when they share a changed file or symbol or the scenario labels a clash between them.
+Strict precision stays in the report. With route, env and dependency mentions and dotfile paths: overlap precision
+94.4% (17 of 18; the one miss is a body-only change no plan can foresee), recall 63.0%, strict precision 66.7%,
+footprint 72% of predicted targets really changed, 11 of 66 tasks unknown. `GATES.planOverlapPrecision` is 0.8.
+
+Not covered yet: co-change adds nothing on the single-commit bench repositories, so the gate measures mentions only;
+no model step is built (the contract allows it, labelled); no recorded task lists from real teams yet.
+
 ## Environment (build machine)
 
 - macOS 26.7 arm64, Node 26.12.1, pnpm 12.23 (installed globally via npm; no corepack in Node 26), git 2.56.
