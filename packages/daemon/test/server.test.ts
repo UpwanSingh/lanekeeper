@@ -2,8 +2,14 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { type FixtureRepo, makeRepo } from "../../../e2e/fixtures/make-repo.ts";
-import { callDaemon, DaemonUnavailable, type RunningDaemon, startDaemon } from "../src/index.ts";
-import { pidAlive } from "../src/server.ts";
+import {
+  callDaemon,
+  DAEMON_ALREADY_RUNNING_EXIT,
+  DaemonUnavailable,
+  type RunningDaemon,
+  startDaemon,
+} from "../src/index.ts";
+import { acquireLock, pidAlive } from "../src/server.ts";
 
 const AUTH = "export function login(user: string): boolean {\n  return user.length > 0;\n}\n";
 const APP = 'import { login } from "./auth";\n\nexport function main() {\n  return login("x");\n}\n';
@@ -167,6 +173,27 @@ describe("review regressions", () => {
     idle.destroy();
   });
 
+  it("keeps waiting when the daemon it started finds another one already starting (two commands at once)", async () => {
+    // Two commands start a daemon at the same moment: the second process exits at once because the first holds the
+    // lock. Its caller must wait for the first to answer, not report a failed start (seen on the Windows runner).
+    const repo = makeRepo({ "a.ts": "export const a = 1;\n" });
+    repos.push(repo);
+    const { spawn } = await import("node:child_process");
+    const result = await callDaemon(
+      repo.dir,
+      "ping",
+      {},
+      {
+        timeoutMs: 10_000,
+        spawn: (root) => {
+          setTimeout(() => void startDaemon({ repoRoot: root }).then((d) => daemons.push(d)), 300);
+          return spawn(process.execPath, ["-e", `process.exit(${DAEMON_ALREADY_RUNNING_EXIT})`]);
+        },
+      },
+    );
+    expect(result).toMatchObject({ pong: true });
+  });
+
   it("reports a daemon that dies during start-up instead of waiting for the deadline", async () => {
     const repo = makeRepo({ "a.ts": "export const a = 1;\n" });
     repos.push(repo);
@@ -181,6 +208,53 @@ describe("review regressions", () => {
       ),
     ).rejects.toThrow(/exited/);
     expect(performance.now() - t).toBeLessThan(5000);
+  });
+});
+
+describe("start-up lock", () => {
+  const errno = (code: string) => Object.assign(new Error(code), { code });
+  const fakeFs = (opens: (() => number)[]) => {
+    let calls = 0;
+    return {
+      calls: () => calls,
+      fs: {
+        openSync: () => opens[Math.min(calls++, opens.length - 1)]!(),
+        writeFileSync: () => {},
+        closeSync: () => {},
+        readFileSync: () => "",
+        rmSync: () => {},
+      },
+    };
+  };
+
+  it("retries while Windows still holds the previous daemon's deleted lock file (EPERM, EACCES, EBUSY)", () => {
+    const f = fakeFs([
+      () => {
+        throw errno("EPERM");
+      },
+      () => {
+        throw errno("EBUSY");
+      },
+      () => 3,
+    ]);
+    acquireLock("/x/daemon.lock", "/repo", f.fs, 2000);
+    expect(f.calls()).toBe(3);
+  });
+
+  it("gives up on a transient error after its wait, and at once on any other error", () => {
+    const busy = fakeFs([
+      () => {
+        throw errno("EPERM");
+      },
+    ]);
+    expect(() => acquireLock("/x/daemon.lock", "/repo", busy.fs, 0)).toThrow(/EPERM/);
+    const full = fakeFs([
+      () => {
+        throw errno("ENOSPC");
+      },
+    ]);
+    expect(() => acquireLock("/x/daemon.lock", "/repo", full.fs, 2000)).toThrow(/ENOSPC/);
+    expect(full.calls()).toBe(1);
   });
 });
 

@@ -40,14 +40,37 @@ const ms = (fn: () => void) => {
 };
 
 describe("detection cost", () => {
-  it("compares two files of 24,000 interleaved hunks in milliseconds (3 s before)", () => {
-    const hunks = (off: number) => Array.from({ length: 24_000 }, (_, i) => hunk(2 * i + off));
-    const a = cs("A", { files: [{ path: "a.ts", status: "M", hunks: hunks(0) }] });
-    const b = cs("B", { files: [{ path: "a.ts", status: "M", hunks: hunks(1) }] });
-    expect(ms(() => expect(detectClashes([a, b], [], cfg, { now: NOW })).toEqual([]))).toBeLessThan(100);
+  it("compares two files of 24,000 interleaved hunks in linear time (it took 3 s before)", () => {
+    const hunks = (n: number, off: number) => Array.from({ length: n }, (_, i) => hunk(2 * i + off));
+    const pair = (n: number) => [hunks(n, 0), hunks(n, 1)] as const;
+    // Fresh file records each run: merged spans are cached per record, and the sweep is what's measured.
+    const lanes = ([ha, hb]: ReturnType<typeof pair>) => [
+      cs("A", { files: [{ path: "a.ts", status: "M", hunks: ha }] }),
+      cs("B", { files: [{ path: "a.ts", status: "M", hunks: hb }] }),
+    ];
+    const big = pair(24_000);
+    const [a] = lanes(big);
+    expect(detectClashes(lanes(big), [], cfg, { now: NOW })).toEqual([]);
+    // Eight times the hunks may cost about eight times as long; a quadratic sweep costs sixty-four. Timed per run over
+    // batches of at least 60 ms (best of three), so a busy runner can't swing it the way a fixed 100 ms bound did.
+    const perRun = (n: number) => {
+      const input = pair(n);
+      let best = Number.POSITIVE_INFINITY;
+      for (let batch = 0; batch < 3; batch++) {
+        let runs = 0;
+        const t = performance.now();
+        do {
+          detectClashes(lanes(input), [], cfg, { now: NOW });
+          runs++;
+        } while (performance.now() - t < 60);
+        best = Math.min(best, (performance.now() - t) / runs);
+      }
+      return best;
+    };
+    expect(perRun(24_000) / perRun(3_000)).toBeLessThan(24);
     // A change to the last line the other lane inserts after is still found.
     const touching = cs("C", { files: [{ path: "a.ts", status: "M", hunks: [hunk(47_998, 1)] }] });
-    expect(detectClashes([a, touching], [], cfg, { now: NOW }).map((c) => c.rule)).toEqual(["R4"]);
+    expect(detectClashes([a!, touching], [], cfg, { now: NOW }).map((c) => c.rule)).toEqual(["R4"]);
   });
 
   it("finds overlapping hunks exactly as a pairwise comparison does", () => {

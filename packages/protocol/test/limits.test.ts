@@ -82,20 +82,24 @@ describe("hunk limits", () => {
     const hunks = many(24_000);
     const synced = SyncedChangeSetSchema.parse(changeSet([{ path: "a.ts", hunks }]));
     // Collapsing must stay linear: eight times the hunks may cost about eight times as long, where a quadratic
-    // collapse costs sixty-four. Two sizes timed in the same run (fastest of five each, both above the cap) hold on a
-    // slow or busy machine, where a fixed millisecond bound didn't (231 and 418 ms against 200 on the Windows CI
-    // runner); the bound of 24 leaves room for timing noise on both sides.
-    const fastest = (n: number) => {
+    // collapse costs sixty-four. Each size is timed per run over batches of at least 60 ms (best of three), so a
+    // millisecond-scale single run, a GC pause or a busy runner can't swing the ratio (one 3,000-hunk run once read
+    // 33x); fixed millisecond bounds didn't hold on the Windows and macOS CI runners either.
+    const perRun = (n: number) => {
       const input = changeSet([{ path: "a.ts", hunks: many(n) }]);
-      return Math.min(
-        ...[0, 1, 2, 3, 4].map(() => {
-          const t = performance.now();
+      let best = Number.POSITIVE_INFINITY;
+      for (let batch = 0; batch < 3; batch++) {
+        let runs = 0;
+        const t = performance.now();
+        do {
           SyncedChangeSetSchema.parse(input);
-          return performance.now() - t;
-        }),
-      );
+          runs++;
+        } while (performance.now() - t < 60);
+        best = Math.min(best, (performance.now() - t) / runs);
+      }
+      return best;
     };
-    expect(fastest(24_000) / fastest(3_000)).toBeLessThan(24);
+    expect(perRun(24_000) / perRun(3_000)).toBeLessThan(24);
     const out = synced.files[0]!.hunks;
     expect(out.length).toBeLessThanOrEqual(MAX_HUNKS_PER_FILE);
     for (const h of hunks) expect(covered(out, h)).toBe(true);

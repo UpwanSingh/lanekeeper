@@ -11,6 +11,7 @@ import {
 } from "@lanekeeper/analysis";
 import {
   callDaemon,
+  DAEMON_ALREADY_RUNNING_EXIT,
   DaemonUnavailable,
   daemonPaths,
   daemonSocket,
@@ -446,9 +447,10 @@ const daemonRun: CommandDef = {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       process.stderr.write(`${message}\n`);
+      // Another daemon won a start at the same moment: not a failure, and the caller waits for that one.
+      if (/already running/.test(message)) return DAEMON_ALREADY_RUNNING_EXIT;
       // A detached daemon has no terminal: leave the reason where `lk daemon logs` finds it.
-      if (!/already running/.test(message))
-        rotatingLog(daemonPaths(await gitCommonDir(root)).logFile)(`start-up failed: ${message}`);
+      rotatingLog(daemonPaths(await gitCommonDir(root)).logFile)(`start-up failed: ${message}`);
       return EXIT.error;
     }
     const stop = () => void daemon.close();
