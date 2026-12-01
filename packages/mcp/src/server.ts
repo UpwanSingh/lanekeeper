@@ -352,7 +352,8 @@ function buildServer(opts: McpOptions): { server: McpServer; endSession(): Promi
         // The lane's own symbols and files; other lanes' paths (teammates', with team sync) stay counts.
         for (const reason of r.reasons) {
           const about = reason.symbolId ?? reason.detail;
-          lines.push(`- ${TRIAGE_REASON_TEXT[reason.code]}${about ? `: ${about}` : ""}`);
+          const text = TRIAGE_REASON_TEXT[reason.code];
+          lines.push(`- ${about ? `${text.replace(/\.$/, "")}: ${about}` : text}`);
         }
         for (const a of r.apiChanges) {
           const onMain = a.usersElsewhere.filter((u) => u.where === "base");

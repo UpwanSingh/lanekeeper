@@ -404,7 +404,9 @@ const triageCommand: CommandDef = {
     print(`${c.bold(`Blast radius: ${TRIAGE_TIER_TEXT[report.tier]}`)}  ${TRIAGE_TIER_MEANS[report.tier]}`);
     for (const r of report.reasons) {
       const about = r.symbolId ?? r.detail;
-      print(`  - ${TRIAGE_REASON_TEXT[r.code]}${about ? `: ${about}` : ""}`);
+      // A reason followed by its symbol or detail drops its full stop, as the Action comment and dashboard do.
+      const text = TRIAGE_REASON_TEXT[r.code];
+      print(`  - ${about ? `${text.replace(/\.$/, "")}: ${about}` : text}`);
     }
     if (report.apiChanges.length) print(`\n${c.bold("API changes")}`);
     for (const a of report.apiChanges) {
