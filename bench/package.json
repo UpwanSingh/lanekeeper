@@ -11,7 +11,9 @@
   "dependencies": {
     "@lanekeeper/analysis": "workspace:*",
     "@lanekeeper/daemon": "workspace:*",
+    "@lanekeeper/planner": "workspace:*",
     "@lanekeeper/protocol": "workspace:*",
+    "@lanekeeper/rules": "workspace:*",
     "yaml": "2.9.1",
     "zod": "^4.6.7"
   }

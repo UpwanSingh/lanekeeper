@@ -19,6 +19,16 @@ export interface Metrics {
     contained: Counts;
     labelled: number;
   };
+  /** The lane planner (PLAN-V3 F4): footprint hits over predictions, and predicted overlaps as a prediction. */
+  plan: {
+    scored: number;
+    predicted: number;
+    hits: number;
+    unknown: number;
+    /** Against shared changes or a labelled clash (ADR 0034); `strict` against shared changes only. */
+    overlaps: Counts;
+    strict: Counts;
+  };
 }
 
 /** A lane wrongly called contained could land unreviewed, so that precision is gated (PLAN-V3 F1). */
@@ -27,6 +37,8 @@ export const GATES = {
   highRecall: 0.85,
   warnPrecision: 0.85,
   containedPrecision: 0.99,
+  /** The lane planner (PLAN-V3 F4, ADR 0034): a predicted overlap that isn't real puts tasks in order for nothing. */
+  planOverlapPrecision: 0.8,
 } as const;
 
 export const TIERS: TriageTier[] = ["contained", "coordinated", "needs_human"];
@@ -61,6 +73,23 @@ export function aggregate(results: readonly ScenarioResult[]): Metrics {
       else if (t.got === "contained") contained.fp++;
       else if (t.expected === "contained") contained.fn++;
     }
+  const plan = { scored: 0, predicted: 0, hits: 0, unknown: 0, overlaps: empty(), strict: empty() };
+  for (const r of results) {
+    if (!r.plan) continue;
+    plan.scored++;
+    plan.predicted += r.plan.predicted;
+    plan.hits += r.plan.hits;
+    plan.unknown += r.plan.unknown;
+    const { predicted, actual, strict } = r.plan.overlap;
+    for (const [counts, real] of [
+      [plan.overlaps, actual],
+      [plan.strict, strict],
+    ] as const) {
+      if (predicted && real) counts.tp++;
+      else if (predicted) counts.fp++;
+      else if (real) counts.fn++;
+    }
+  }
   for (const r of results) {
     for (const m of r.matched) bump(m.reported.rule, m.reported.severity, "tp");
     for (const u of r.unexpected) bump(u.rule, u.severity, "fp");
@@ -73,6 +102,7 @@ export function aggregate(results: readonly ScenarioResult[]): Metrics {
     realistic: results.filter((r) => r.realistic).length,
     errors: results.filter((r) => r.error).map((r) => `${r.id}: ${r.error}`),
     triage: { matrix, contained, labelled },
+    plan,
   };
 }
 
@@ -87,6 +117,9 @@ export function gateFailures(m: Metrics): string[] {
   const cp = precision(m.triage.contained);
   if (m.triage.labelled > 0 && cp < GATES.containedPrecision)
     out.push(`triage contained precision ${cp.toFixed(3)} < ${GATES.containedPrecision}`);
+  const op = precision(m.plan.overlaps);
+  if (m.plan.overlaps.tp + m.plan.overlaps.fp > 0 && op < GATES.planOverlapPrecision)
+    out.push(`plan overlap precision ${op.toFixed(3)} < ${GATES.planOverlapPrecision}`);
   if (m.errors.length) out.push(`${m.errors.length} scenario(s) failed to run`);
   return out;
 }
@@ -103,7 +136,7 @@ export function renderReport(m: Metrics, results: readonly ScenarioResult[], whe
     "",
     `Generated ${when} by \`pnpm bench\`. ${m.scenarios} scenarios (${m.realistic} realistic, from open-source snapshots).`,
     "",
-    `**Gates:** high precision ≥ ${GATES.highPrecision}, high recall ≥ ${GATES.highRecall}, warn precision ≥ ${GATES.warnPrecision}, triage contained precision ≥ ${GATES.containedPrecision} — ${failures.length ? `**FAILED**: ${failures.join("; ")}` : "**passed**"}.`,
+    `**Gates:** high precision ≥ ${GATES.highPrecision}, high recall ≥ ${GATES.highRecall}, warn precision ≥ ${GATES.warnPrecision}, triage contained precision ≥ ${GATES.containedPrecision}, plan overlap precision ≥ ${GATES.planOverlapPrecision} — ${failures.length ? `**FAILED**: ${failures.join("; ")}` : "**passed**"}.`,
     "",
     "## By severity",
     "",
@@ -139,6 +172,15 @@ export function renderReport(m: Metrics, results: readonly ScenarioResult[], whe
         (e) =>
           `| ${e} | ${t.matrix[e].contained} | ${t.matrix[e].coordinated} | ${t.matrix[e].needs_human} | ${t.matrix[e].none} |`,
       ),
+      "",
+    );
+  }
+  if (m.plan.scored > 0) {
+    const p = m.plan;
+    lines.push(
+      "## Lane planner (PLAN-V3 F4)",
+      "",
+      `${p.scored} realistic scenarios, each lane's work as a task written before the planner ran (\`bench/plan-tasks.yml\`). **Plan overlap precision ${pct(precision(p.overlaps))} (gate ${pct(GATES.planOverlapPrecision)})**, recall ${pct(recall(p.overlaps))}: ${p.overlaps.tp} right, ${p.overlaps.fp} wrong, ${p.overlaps.fn} missed. Two lanes really overlap when they share a changed file or symbol or the scenario labels a clash between them; against shared changes only, precision is ${pct(precision(p.strict))} and recall ${pct(recall(p.strict))}. Footprint: ${p.hits} of ${p.predicted} predicted targets were really changed (${pct(p.predicted ? p.hits / p.predicted : 1)}). ${p.unknown} task(s) couldn't be predicted and would run last. The bench repositories have one commit, so co-change adds nothing here: this measures mentions only.`,
       "",
     );
   }
