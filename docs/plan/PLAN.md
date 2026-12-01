@@ -987,6 +987,11 @@ clear message. Do not start the next milestone with a red build.
 | **M12** | Policies, audit, cost (**v2** part 1) | §23–25 | Policy evaluator tests incl. deny in hook; audit chain verify; usage parsed from transcript fixtures |
 | **M13** | SSO, self-host, hardening (**v2**) | §26–27, §30 checklist, threat model | Self-host docker-compose E2E (daemon syncs to it); SSO flow with mocks; security-review run and findings fixed |
 | **M14** | Release & launch readiness | §31–32, SETUP.md complete, launch checklist | Dry-run release produces signed binaries, npm packages (dry-run), Action bundle, Docker image; `SETUP.md` lists every human step |
+| **M15** | Blast radius & PR triage (**v3**) | PLAN-V3.md F1, ADR 0031 | Triage tiers on golden + bench scenarios; "contained" precision ≥ 99%; Action comment + dashboard render; p95 < 50 ms |
+| **M16** | Clash-aware landing queue (**v3**) | PLAN-V3.md F2 | Fixture E2E: 6 PRs land in planner order with main green after each; culprit-only removal; policy wait; restart-safe |
+| **M17** | Repair loop (**v3**) | PLAN-V3.md F3 | R2/R3/R6 golden scenarios repaired via a scripted fake agent; wrong fix rejected; timeout fails open |
+| **M18** | Lane planner (**v3**) | PLAN-V3.md F4 | Predicted overlaps ≥ 80% precision on recorded task lists; claims written; no model call without the flag |
+| **M19** | Paid polish (**v3**) | PLAN-V3.md F5 | Landing view, actionable Slack, weekly report, cost budgets that act; driven by trial feedback |
 
 ---
 
