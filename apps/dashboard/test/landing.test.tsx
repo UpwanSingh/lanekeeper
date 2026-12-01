@@ -2,7 +2,7 @@
 import { type LandingQueue, LandingQueueSchema } from "@lanekeeper/protocol";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { LandingList } from "../src/pages/landing.tsx";
+import { LandingList, movePath } from "../src/pages/landing.tsx";
 
 const at = "2026-12-01T10:00:00.000Z";
 const sha = (c: string) => c.repeat(40);
@@ -108,5 +108,44 @@ describe("LandingList", () => {
     expect(html).toContain("lanekeeper:land");
     expect(html).toContain("land: auto");
     expect(html).not.toContain("data-pr=");
+  });
+
+  it("offers no moves when it only shows the queue", () => {
+    const html = renderToStaticMarkup(<LandingList queue={queue} />);
+    expect(html).not.toContain("<button");
+    expect(html).not.toContain("<form");
+  });
+
+  it("lets admins approve a waiting pull request, and anyone take out one that hasn't started merging", () => {
+    const move = async () => {};
+    const html = renderToStaticMarkup(<LandingList queue={queue} move={move} canApprove />);
+    const row = (pr: number) => html.match(new RegExp(`<tr data-pr="${pr}">.*?</tr>`))?.[0] ?? "";
+    expect(row(9)).toContain(">Approve</button>");
+    expect(row(3)).toContain(">Take out</button>");
+    expect(row(7)).toContain(">Take out</button>");
+    expect(row(9)).toContain(">Take out</button>");
+    expect(row(7)).not.toContain("Approve");
+    expect(row(2)).not.toContain("<button");
+    expect(row(5)).not.toContain("<button");
+    expect(html).toContain("Land a pull request");
+  });
+
+  it("hides Approve from members; the API refuses them anyway", () => {
+    const html = renderToStaticMarkup(<LandingList queue={queue} move={async () => {}} canApprove={false} />);
+    expect(html).not.toContain(">Approve</button>");
+    expect(html).toContain(">Take out</button>");
+  });
+
+  it("offers the land form on an empty queue too", () => {
+    const html = renderToStaticMarkup(
+      <LandingList queue={{ ...queue, entries: [] }} move={async () => {}} canApprove />,
+    );
+    expect(html).toContain("Land a pull request");
+  });
+});
+
+describe("movePath", () => {
+  it("names the pull request, the move and the base branch", () => {
+    expect(movePath("r1", 7, "approve", "release/1.x")).toBe("/repos/r1/queue/7/approve?base=release%2F1.x");
   });
 });

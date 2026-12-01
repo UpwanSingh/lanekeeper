@@ -5,53 +5,9 @@ import { z } from "zod";
 import { API_URL, api, Billing, errorText, Invite, Member, Ok, type Org, Slack, Sso, Token } from "../api.ts";
 import { useSession } from "../app.tsx";
 import { useResource } from "../data.ts";
+import { Action } from "../ui/action.tsx";
 import { Ago } from "../ui/marks.tsx";
 import { Load, SkeletonRows } from "../ui/states.tsx";
-
-/** A button that runs an API action, then reports failure inline. */
-function Action({
-  label,
-  run,
-  className = "btn btn-small",
-  confirm,
-}: {
-  label: string;
-  run: () => Promise<unknown>;
-  className?: string;
-  confirm?: string;
-}) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  return (
-    <>
-      <button
-        type="button"
-        className={className}
-        disabled={busy}
-        onClick={async () => {
-          if (confirm && !window.confirm(confirm)) return;
-          setBusy(true);
-          setError(null);
-          try {
-            await run();
-          } catch (err) {
-            setError(errorText(err));
-          } finally {
-            setBusy(false);
-          }
-        }}
-      >
-        {label}
-      </button>
-      {error ? (
-        <span className="form-error" role="alert">
-          {" "}
-          {error}
-        </span>
-      ) : null}
-    </>
-  );
-}
 
 export function SettingsPage({ org }: { org: Org }) {
   const manage = org.role === "owner" || org.role === "admin";

@@ -1,13 +1,17 @@
 // Landing (M16, PLAN-V3.md F2): the pull requests waiting to land on the base branch, in the merge planner's order,
-// where each one is, and what landed or left recently. The GitHub Action runs the queue; this page reads it.
+// where each one is, and what landed or left recently. The GitHub Action runs the queue; this page reads it, and owners
+// and admins approve, add or take out pull requests through the session routes (the API checks roles and the plan).
 import {
   type LandingEntry,
   type LandingQueue,
   LandingQueueSchema,
   type LandingState,
 } from "@lanekeeper/protocol";
-import { api } from "../api.ts";
+import { useState } from "react";
+import { ApiError, api, errorText, type Org } from "../api.ts";
+import { A } from "../app.tsx";
 import { useResource } from "../data.ts";
+import { Action } from "../ui/action.tsx";
 import { Ago, SignalShape, TierLine } from "../ui/marks.tsx";
 import { Empty, Load, SkeletonRows } from "../ui/states.tsx";
 
@@ -37,6 +41,15 @@ const VIA: Record<LandingEntry["via"], string> = {
 };
 
 const LIVE = new Set<LandingState>(["testing", "merging", "queued", "waiting_approval"]);
+// A pull request can be taken out until its merge starts.
+const REMOVABLE = new Set<LandingState>(["testing", "queued", "waiting_approval"]);
+
+export type Move = "approve" | "land" | "remove";
+/** A dashboard move: the API answers with the saved queue, which replaces the one on screen. */
+export type MoveFn = (pr: number, move: Move) => Promise<unknown>;
+
+export const movePath = (repoId: string, pr: number, move: Move, base: string) =>
+  `/repos/${repoId}/queue/${pr}/${move}?base=${encodeURIComponent(base)}`;
 
 function Ring({ dot }: { dot: boolean }) {
   return (
@@ -70,7 +83,30 @@ function failureText(f: NonNullable<LandingEntry["failure"]>): string {
   return `${what}${peers}${f.exitCode !== undefined ? ` (exit ${f.exitCode})` : ""}`;
 }
 
-function Row({ e, position }: { e: LandingEntry; position?: number }) {
+type Moves = { move?: MoveFn | undefined; canApprove?: boolean | undefined };
+
+function RowMoves({ e, move, canApprove }: { e: LandingEntry } & Moves) {
+  if (!move) return null;
+  return (
+    <td style={{ textAlign: "right" }}>
+      <span style={{ display: "inline-flex", gap: 8, alignItems: "baseline" }}>
+        {canApprove && e.state === "waiting_approval" ? (
+          <Action label="Approve" className="btn btn-small btn-primary" run={() => move(e.pr, "approve")} />
+        ) : null}
+        {REMOVABLE.has(e.state) ? (
+          <Action
+            label="Take out"
+            className="btn btn-small btn-danger"
+            confirm={`Take #${e.pr} out of the landing queue?`}
+            run={() => move(e.pr, "remove")}
+          />
+        ) : null}
+      </span>
+    </td>
+  );
+}
+
+function Row({ e, position, move, canApprove }: { e: LandingEntry; position?: number } & Moves) {
   return (
     <tr data-pr={e.pr}>
       <td className="mono">{position ?? ""}</td>
@@ -99,11 +135,18 @@ function Row({ e, position }: { e: LandingEntry; position?: number }) {
       <td className="small">
         <Ago at={e.updatedAt} />
       </td>
+      <RowMoves e={e} move={move} canApprove={canApprove} />
     </tr>
   );
 }
 
-function Table({ entries, numbered, label }: { entries: LandingEntry[]; numbered: boolean; label: string }) {
+function Table({
+  entries,
+  numbered,
+  label,
+  move,
+  canApprove,
+}: { entries: LandingEntry[]; numbered: boolean; label: string } & Moves) {
   return (
     <div className="table-wrap">
       <table aria-label={label}>
@@ -115,11 +158,22 @@ function Table({ entries, numbered, label }: { entries: LandingEntry[]; numbered
             <th scope="col">Review</th>
             <th scope="col">Details</th>
             <th scope="col">Updated</th>
+            {move ? (
+              <th scope="col">
+                <span className="visually-hidden">Actions</span>
+              </th>
+            ) : null}
           </tr>
         </thead>
         <tbody>
           {entries.map((e, i) => (
-            <Row key={`${e.pr}-${e.enqueuedAt}`} e={e} {...(numbered ? { position: i + 1 } : {})} />
+            <Row
+              key={`${e.pr}-${e.enqueuedAt}`}
+              e={e}
+              move={move}
+              canApprove={canApprove}
+              {...(numbered ? { position: i + 1 } : {})}
+            />
           ))}
         </tbody>
       </table>
@@ -127,18 +181,68 @@ function Table({ entries, numbered, label }: { entries: LandingEntry[]; numbered
   );
 }
 
+/** Adds a pull request by number; the API checks that the Action has reported on it. */
+function LandForm({ move }: { move: MoveFn }) {
+  const [pr, setPr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <form
+      onSubmit={async (ev) => {
+        ev.preventDefault();
+        setBusy(true);
+        setError(null);
+        try {
+          await move(Number(pr), "land");
+          setPr("");
+        } catch (err) {
+          setError(errorText(err));
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <div className="form-row">
+        <label>
+          Land a pull request
+          <input
+            required
+            inputMode="numeric"
+            pattern="[1-9][0-9]{0,8}"
+            placeholder="Number, e.g. 42"
+            value={pr}
+            onChange={(ev) => setPr(ev.target.value.trim().replace(/^#/, ""))}
+          />
+        </label>
+        <button type="submit" className="btn" disabled={busy}>
+          Add to the queue
+        </button>
+      </div>
+      {error ? (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </form>
+  );
+}
+
 /** The queue itself; a pure function of its state, so it renders the same in tests and in the app. */
-export function LandingList({ queue }: { queue: LandingQueue }) {
+export function LandingList({ queue, move, canApprove }: { queue: LandingQueue } & Moves) {
   const live = queue.entries.filter((e) => LIVE.has(e.state));
   const done = queue.entries.filter((e) => !LIVE.has(e.state));
+  const form = move ? <LandForm move={move} /> : null;
   if (!queue.entries.length)
     return (
-      <Empty>
-        No pull request is waiting to land on <code>{queue.baseRef}</code>. Add the{" "}
-        <code>lanekeeper:land</code> label to a pull request, or set <code>land: auto</code> in{" "}
-        <code>.lanekeeper/config.yml</code> so contained and coordinated pull requests join on green CI.
-        Lanekeeper lands them in a safe order, each built and tested together with everything ahead of it.
-      </Empty>
+      <div style={{ display: "grid", gap: 24 }}>
+        <Empty>
+          No pull request is waiting to land on <code>{queue.baseRef}</code>. Add the{" "}
+          <code>lanekeeper:land</code> label to a pull request, or set <code>land: auto</code> in{" "}
+          <code>.lanekeeper/config.yml</code> so contained and coordinated pull requests join on green CI.
+          Lanekeeper lands them in a safe order, each built and tested together with everything ahead of it.
+        </Empty>
+        {form}
+      </div>
     );
   return (
     <div style={{ display: "grid", gap: 32 }}>
@@ -147,10 +251,11 @@ export function LandingList({ queue }: { queue: LandingQueue }) {
           Waiting to land on <code>{queue.baseRef}</code>
         </h2>
         {live.length ? (
-          <Table entries={live} numbered label="Waiting to land" />
+          <Table entries={live} numbered label="Waiting to land" move={move} canApprove={canApprove} />
         ) : (
           <p className="muted">Nothing is waiting right now.</p>
         )}
+        {form ? <div style={{ marginTop: 16 }}>{form}</div> : null}
       </section>
       {done.length ? (
         <section aria-labelledby="landing-recent">
@@ -164,11 +269,30 @@ export function LandingList({ queue }: { queue: LandingQueue }) {
   );
 }
 
-export function LandingTab({ repoId }: { repoId: string }) {
+export function LandingTab({ repoId, org }: { repoId: string; org: Org }) {
   const queue = useResource(() => api(LandingQueueSchema, `/repos/${repoId}/queue`), [repoId]);
+  // The queue a move saved, shown until the next load; keyed by repository so it never leaks into another one.
+  const [saved, setSaved] = useState<{ repoId: string; queue: LandingQueue } | null>(null);
+  if (queue.state === "error" && queue.error instanceof ApiError && queue.error.code === "plan_required")
+    return (
+      <div className="error" role="alert">
+        <p>The landing queue is part of the Team plan.</p>
+        <A to={`/${org.slug}/settings#billing`}>See billing</A>
+      </div>
+    );
   return (
     <Load resource={queue} skeleton={<SkeletonRows rows={4} cols={6} />}>
-      {(q) => <LandingList queue={q} />}
+      {(loaded) => {
+        const q = saved?.repoId === repoId && saved.queue.version >= loaded.version ? saved.queue : loaded;
+        const move: MoveFn = async (pr, m) =>
+          setSaved({
+            repoId,
+            queue: await api(LandingQueueSchema, movePath(repoId, pr, m, q.baseRef), { method: "POST" }),
+          });
+        return (
+          <LandingList queue={q} move={move} canApprove={org.role === "owner" || org.role === "admin"} />
+        );
+      }}
     </Load>
   );
 }
