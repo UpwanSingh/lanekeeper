@@ -48,6 +48,12 @@ describe("mentionsIn", () => {
     expect(m.words).toContain("Change");
     expect(m.words).not.toContain("and");
   });
+
+  it("recognises dotfiles, and names paths the way the repository does", () => {
+    expect(
+      mentionsIn("Set REDIS_URL in .env and ignore it in .gitignore, see ./docs/setup.md").paths,
+    ).toEqual([".env", ".gitignore", "docs/setup.md"]);
+  });
 });
 
 describe("planLanes", () => {

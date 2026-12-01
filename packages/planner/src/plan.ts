@@ -39,7 +39,12 @@ const STOPWORDS = new Set(
 );
 
 const EXT = "ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|kt|swift|rb|cs|php|md|json|ya?ml|toml|sql|css|html";
-const PATH = new RegExp(`^(?:[\\w.-]+/)+[\\w.-]+\\.\\w{1,8}$|^[\\w-]+\\.(?:${EXT})$`);
+// A path with a directory and an extension, a bare file with a known extension, or a dotfile (.env, .gitignore).
+const PATH = new RegExp(
+  `^(?:[\\w.-]+/)+[\\w.-]+\\.\\w{1,8}$|^[\\w-]+\\.(?:${EXT})$|^\\.[A-Za-z0-9][\\w.-]*$`,
+);
+/** Repository-relative, the way the index names files. */
+const repoPath = (s: string) => s.replace(/^(?:\.\/)+/, "");
 const IDENT = /[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*(?:\(\))?/g;
 
 /** Code-shaped: dotted, snake_case, camelCase, or written as a call. */
@@ -63,14 +68,14 @@ export function mentionsIn(text: string): Mentions {
   };
   const rest = text.replace(/`([^`\n]{1,200})`/g, (_, inner: string) => {
     const s = inner.trim();
-    if (PATH.test(s)) add(paths, s);
+    if (PATH.test(s)) add(paths, repoPath(s));
     else add(code, s.replace(/\(.*$/, ""));
     return " ";
   });
   for (const token of rest.split(/[\s,;:!?"'()[\]{}<>]+/)) {
     const t = token.replace(/\.+$/, "");
     if (PATH.test(t)) {
-      add(paths, t);
+      add(paths, repoPath(t));
       continue;
     }
     for (const m of t.match(IDENT) ?? []) {
