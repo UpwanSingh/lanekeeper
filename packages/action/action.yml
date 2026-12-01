@@ -27,6 +27,10 @@ inputs:
     description: "Fail the job on high clashes (high), on warnings too (warn), or never."
     required: false
     default: high
+  fail-on-triage:
+    description: "Also fail the job when the pull request's blast radius needs a human (needs_human), is coordinated or worse (coordinated), or never."
+    required: false
+    default: never
   include-drafts:
     description: Compare against draft pull requests too.
     required: false
@@ -51,7 +55,9 @@ outputs:
   clashes:
     description: Number of clashes between this pull request and the others.
   state:
-    description: Fingerprint of the result (changes when the clashes or merge order change).
+    description: Fingerprint of the result (changes when the clashes, merge order or triage change).
+  triage-tier:
+    description: "The pull request's blast radius: contained, coordinated, needs_human, or none when triage didn't run."
 
 runs:
   using: node24

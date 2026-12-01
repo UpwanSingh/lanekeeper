@@ -287,12 +287,19 @@ export function annotations(a: Analysis, pull: Pull): Annotation[] {
 }
 
 /** The check run; `body` is the comment body (commentBody), reused as its summary. */
-export function checkRun(a: Analysis, pull: Pull, body: string, failOn: "high" | "warn" | "never"): CheckRun {
+export function checkRun(
+  a: Analysis,
+  pull: Pull,
+  body: string,
+  failOn: "high" | "warn" | "never",
+  /** The job fails for the pull request's triage tier too (`fail-on-triage`), so the check says so. */
+  triageFails = false,
+): CheckRun {
   const verdict = verdictOf(a);
   return {
     name: "Lanekeeper",
     headSha: pull.headSha,
-    conclusion: shouldFail(a, failOn) ? "failure" : verdict === "safe" ? "success" : "neutral",
+    conclusion: shouldFail(a, failOn) || triageFails ? "failure" : verdict === "safe" ? "success" : "neutral",
     title:
       verdict === "safe"
         ? "No clashes with other open pull requests"

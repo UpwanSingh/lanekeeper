@@ -166,6 +166,8 @@ describe("Lanekeeper GitHub Action", () => {
     expect(r.summary).toContain("Breaks with #1");
     expect(r.output).toContain("verdict=breaks");
     expect(r.output).toContain("clashes=1");
+    // The blast radius (PLAN-V3 F1): a high clash with another pull request needs a human.
+    expect(r.output).toContain("triage-tier=needs_human");
     // The shallow checkout was deepened and every page of open pull requests was read.
     expect(gh.requests.filter((q) => q.startsWith("GET /repos/acme/app/pulls")).length).toBe(2);
   });
@@ -198,6 +200,19 @@ describe("Lanekeeper GitHub Action", () => {
     expect(body).not.toMatch(/with #5:/);
     expect(r.code).toBe(1);
     expect(stable(body)).toMatchSnapshot();
+  });
+
+  it("fails on the blast radius only when fail-on-triage asks, and says so in the check run", async () => {
+    // #2's high clash already fails at fail-on: high; with fail-on: never, only fail-on-triage can fail the job.
+    const quiet = await setup();
+    expect((await action(quiet.gh, quiet.root, prEvent(quiet.gh, 2), { "fail-on": "never" })).code).toBe(0);
+    const strict = await setup();
+    const r = await action(strict.gh, strict.root, prEvent(strict.gh, 2), {
+      "fail-on": "never",
+      "fail-on-triage": "needs_human",
+    });
+    expect(r.code).toBe(1);
+    expect(strict.gh.checkRuns[0]?.body).toMatchObject({ conclusion: "failure" });
   });
 
   it("says a pull request is safe when nothing clashes", async () => {

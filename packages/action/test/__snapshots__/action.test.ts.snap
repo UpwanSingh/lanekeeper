@@ -6,6 +6,10 @@ exports[`Lanekeeper GitHub Action > comments, annotates and fails a pull request
 
 ❌ **Breaks with #1**: 1 high-severity clash.
 
+**Blast radius: needs a human**. Review this one before it lands.
+
+- Breaks another open pull request: 1 high-severity clash
+
 | Severity | Clash | With | Where |
 |---|---|---|---|
 | high | **R2 SIGNATURE_BREAK**: login's signature is changing in lane #1; the new call at src/report.ts:4 in lane #2 uses the old form. | #1 | \`src/report.ts:4\` |
@@ -31,6 +35,10 @@ exports[`Lanekeeper GitHub Action > reports R10 when two pull requests fail toge
 ### Lanekeeper
 
 ❌ **Breaks with #3**: 1 high-severity clash.
+
+**Blast radius: needs a human**. Review this one before it lands.
+
+- Breaks another open pull request: 1 high-severity clash
 
 | Severity | Clash | With | Where |
 |---|---|---|---|

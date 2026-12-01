@@ -23,6 +23,8 @@ export const InputsSchema = z.object({
   /** Defaults to the config file's `ci.maxPairs` (6). */
   maxPairs: z.coerce.number().int().min(0).max(50).optional(),
   failOn: z.enum(["high", "warn", "never"]).default("high"),
+  /** Fail the job on a blast radius at or above this tier (PLAN-V3 F1); off by default. */
+  failOnTriage: z.enum(["needs_human", "coordinated", "never"]).default("never"),
   cloudToken: optional,
   /**
    * Lanekeeper API base for team reporting. No default: there is no hosted service yet, and a token must never go
@@ -47,6 +49,7 @@ const NAMES: Record<keyof Inputs, string> = {
   buildCommand: "build-command",
   maxPairs: "max-pairs",
   failOn: "fail-on",
+  failOnTriage: "fail-on-triage",
   cloudToken: "cloud-token",
   cloudApiUrl: "cloud-api-url",
   config: "config",

@@ -199,6 +199,13 @@ function cloudLink(
   return null;
 }
 
+const TIER_RANK = { contained: 0, coordinated: 1, needs_human: 2 } as const;
+
+/** Whether `fail-on-triage` fails the job for this pull request's blast radius (no triage, no failure). */
+function triageFails(a: Analysis, level: Inputs["failOnTriage"]): boolean {
+  return level !== "never" && a.triage !== undefined && TIER_RANK[a.triage.tier] >= TIER_RANK[level];
+}
+
 async function onPullRequest(
   ctx: Context,
   pull: Pull,
@@ -255,7 +262,7 @@ async function onPullRequest(
     env,
   });
   await report(ctx, pull, a, others.length, inputs, gh, write, { cloud, notes, fetchImpl });
-  return shouldFail(a, inputs.failOn) ? 1 : 0;
+  return shouldFail(a, inputs.failOn) || triageFails(a, inputs.failOnTriage) ? 1 : 0;
 }
 
 async function report(
@@ -272,7 +279,10 @@ async function report(
     fetchImpl?: typeof fetch | undefined;
   },
 ): Promise<void> {
-  const body = commentBody(a, pull, checked, { notes: opts.notes });
+  const body = commentBody(a, pull, checked, {
+    notes: opts.notes,
+    ...(a.triage ? { triage: a.triage } : {}),
+  });
   if (inputs.mode !== "check") {
     try {
       const existing = await gh.findComment(pull.number, MARKER);
@@ -282,7 +292,7 @@ async function report(
     }
   }
   if (inputs.mode !== "comment") {
-    const run = checkRun(a, pull, body, inputs.failOn);
+    const run = checkRun(a, pull, body, inputs.failOn, triageFails(a, inputs.failOnTriage));
     try {
       await gh.createCheckRun(run);
     } catch (err) {
@@ -294,7 +304,12 @@ async function report(
   }
   if (ctx.stepSummary) appendFileSync(ctx.stepSummary, `${body.replace(MARKER, "")}\n`);
   if (ctx.output) {
-    const outputs = { verdict: verdictOf(a), clashes: String(a.clashes.length), state: stateOf(a) };
+    const outputs = {
+      verdict: verdictOf(a),
+      clashes: String(a.clashes.length),
+      state: stateOf(a, a.triage),
+      "triage-tier": a.triage?.tier ?? "none",
+    };
     appendFileSync(
       ctx.output,
       Object.entries(outputs)
@@ -344,14 +359,19 @@ async function onPush(
     // The fingerprint leaves out combined builds (a push doesn't run them), so a comment that carries build
     // results is only rewritten when the analysis itself changed.
     const existing = await gh.findComment(pull.number, MARKER);
-    const changed = existing ? stateInComment(existing.body) !== stateOf(a) : verdictOf(a) !== "safe";
+    const changed = existing
+      ? stateInComment(existing.body) !== stateOf(a, a.triage)
+      : verdictOf(a) !== "safe";
     if (!changed) continue;
     try {
       const dropped = existing ? hasBuildResults(existing.body) : false;
       await gh.writeComment(
         pull.number,
         existing,
-        commentBody(a, pull, present.length - 1, { droppedBuilds: dropped }),
+        commentBody(a, pull, present.length - 1, {
+          droppedBuilds: dropped,
+          ...(a.triage ? { triage: a.triage } : {}),
+        }),
       );
       write(`#${pull.number}: ${verdictOf(a)} (comment updated)`);
     } catch (err) {

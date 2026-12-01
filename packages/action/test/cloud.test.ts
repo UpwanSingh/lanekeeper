@@ -96,7 +96,37 @@ describe("reportToCloud", () => {
     const post = calls.find((c) => c.method === "POST");
     expect(post?.url).toBe("https://api.example/v1/repos/repo-1/ci-report");
     expect(post?.body).toMatchObject({ prNumber: 7, headSha: "c".repeat(40), verdict: "breaks" });
+    expect(post?.body).not.toHaveProperty("triage");
     expect(lines.some((l) => l.includes("reported #7"))).toBe(true);
+  });
+
+  it("sends the pull request's triage with the report when it has one (PLAN-V3 F1)", async () => {
+    const { fetch, calls } = mockFetch({
+      "/v1/orgs": { body: { orgs: [{ slug: "acme" }] } },
+      "/v1/orgs/acme/repos": { body: { repos: [{ id: "repo-1", repo_key: key }] } },
+      "/v1/repos/repo-1/ci-report": { status: 201, body: { ok: true } },
+    });
+    const triage = {
+      subject: { kind: "pr" as const, id: "7" },
+      baseCommit: "b".repeat(40),
+      computedAt: "2026-02-01T00:00:00.000Z",
+      tier: "needs_human" as const,
+      reasons: [{ code: "high_clash" as const }],
+      apiChanges: [],
+      special: [],
+      clashes: { high: 1, warn: 0 },
+      policyTags: [],
+    };
+    await reportToCloud({
+      apiBase: "https://api.example",
+      token: "t",
+      remote,
+      pull,
+      analysis: { ...analysis, triage },
+      fetch,
+      write: () => {},
+    });
+    expect(calls.find((c) => c.method === "POST")?.body).toMatchObject({ triage });
   });
 
   it("notices and gives up when the repository isn't linked, without posting or throwing", async () => {
