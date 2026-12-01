@@ -261,6 +261,19 @@ function widens(
   return after.min <= before.min && (after.max === null || (before.max !== null && after.max >= before.max));
 }
 
+/**
+ * A callable's signature change that every existing call still fits: the new arity accepts every argument count the
+ * old one did and every keyword it accepted (Python). An unknown arity on either side doesn't count as fitting.
+ */
+export function callersStillFit(change: Pick<SymbolChange, "arityBefore" | "arityAfter">): boolean {
+  const { arityBefore: before, arityAfter: after } = change;
+  if (!before || !after || !widens(before, after)) return false;
+  // null keywords: any keyword accepted (**kwargs) or not tracked (JS/TS, where calls are positional).
+  if (!after.keywords) return true;
+  if (!before.keywords) return false;
+  return before.keywords.every((k) => after.keywords!.includes(k));
+}
+
 /** True when a `lanekeeper-ignore` comment on the item covers `rule`. */
 function silenced(item: { suppressedRules?: string[] | undefined }, rule: RuleId): boolean {
   return item.suppressedRules?.some((r) => r === "*" || r === rule) ?? false;

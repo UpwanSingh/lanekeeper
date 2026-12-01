@@ -1,8 +1,8 @@
 # Bench report
 
-Generated 2026-11-30 by `pnpm bench`. 187 scenarios (33 realistic, from open-source snapshots).
+Generated 2026-12-01 by `pnpm bench`. 187 scenarios (33 realistic, from open-source snapshots).
 
-**Gates:** high precision ≥ 0.95, high recall ≥ 0.85, warn precision ≥ 0.85 — **passed**.
+**Gates:** high precision ≥ 0.95, high recall ≥ 0.85, warn precision ≥ 0.85, triage contained precision ≥ 0.99 — **passed**.
 
 ## By severity
 
@@ -31,9 +31,45 @@ Generated 2026-11-30 by `pnpm bench`. 187 scenarios (33 realistic, from open-sou
 | R8/warn | 8 | 0 | 0 | 100.0% | 100.0% |
 | R9/warn | 10 | 0 | 1 | 100.0% | 90.9% |
 
+## Triage tiers (PLAN-V3 F1)
+
+375 labelled lanes. "contained" precision 100.0%, recall 99.1%: a lane wrongly called contained is the costly error.
+
+| expected \ engine | contained | coordinated | needs_human | none |
+|---|---:|---:|---:|---:|
+| contained | 105 | 1 | 0 | 0 |
+| coordinated | 0 | 108 | 12 | 0 |
+| needs_human | 0 | 0 | 149 | 0 |
+
 ## Scenarios that differ from expectations
 
+- `r2-py-positional-after-rename-003`
+  - triage a: expected coordinated, engine needs_human
+- `r6-js-class-field-001`
+  - triage a: expected coordinated, engine needs_human
+- `r6-js-extends-001`
+  - triage a: expected coordinated, engine needs_human
+- `r6-js-unrelated-export-neg-001`
+  - triage a: expected contained, engine coordinated
+- `r6-py-dataclass-field-001`
+  - triage a: expected coordinated, engine needs_human
+- `r6-py-namedtuple-hint-001`
+  - triage a: expected coordinated, engine needs_human
+- `r6-ts-enum-member-001`
+  - triage a: expected coordinated, engine needs_human
+- `r6-ts-interface-field-001`
+  - triage a: expected coordinated, engine needs_human
+- `r6-ts-type-alias-001`
+  - triage a: expected coordinated, engine needs_human
+- `r6-tsx-props-001`
+  - triage a: expected coordinated, engine needs_human
+- `r6-tsx-theme-alias-001`
+  - triage a: expected coordinated, engine needs_human
 - `real-fst-env-redis-url-001`
   - missed R9/warn env:REDIS_URL
+- `real-fst-items-public-field-001`
+  - triage a: expected coordinated, engine needs_human
 - `real-typer-error-kwarg-rename-001`
   - missed R6/warn py:typer/utils.py#AnnotatedParamWithDefaultValueError
+- `real-zod-issuebase-field-001`
+  - triage a: expected coordinated, engine needs_human

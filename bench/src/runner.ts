@@ -4,7 +4,7 @@ import { readdirSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { parseClaimTarget } from "@lanekeeper/analysis";
 import { Engine } from "@lanekeeper/daemon";
-import type { RuleId, Severity } from "@lanekeeper/protocol";
+import type { RuleId, Severity, TriageTier } from "@lanekeeper/protocol";
 import { parse as parseYaml } from "yaml";
 import { makeRepo } from "../../e2e/fixtures/make-repo.ts";
 import { type Edit, type ExpectedClash, type Scenario, ScenarioSchema } from "./schema.ts";
@@ -26,6 +26,8 @@ export interface ScenarioResult {
   matched: { expected: ExpectedClash; reported: ReportedClash }[];
   missing: ExpectedClash[];
   unexpected: ReportedClash[];
+  /** Each labelled lane's expected triage tier (PLAN-V3 F1) and the engine's. */
+  triage: { lane: string; expected: TriageTier; got: TriageTier | null }[];
   ms: number;
   error?: string;
 }
@@ -134,10 +136,16 @@ export async function runScenario(s: Scenario): Promise<ScenarioResult> {
       lanes: [nameOf.get(c.lanes[0]) ?? c.lanes[0], nameOf.get(c.lanes[1]) ?? c.lanes[1]],
       summary: c.summary,
     }));
+    const triage: ScenarioResult["triage"] = [];
+    for (const [lane, expected] of Object.entries(s.expect.triage ?? {})) {
+      const report = await engine.triage({ cwd: worktrees.get(lane)!.dir });
+      triage.push({ lane, expected, got: report?.tier ?? null });
+    }
     return {
       ...base,
       reported,
       ...compare(s.expect.clashes, reported),
+      triage,
       ms: Math.round(performance.now() - start),
     };
   } catch (err) {
@@ -147,6 +155,11 @@ export async function runScenario(s: Scenario): Promise<ScenarioResult> {
       matched: [],
       missing: s.expect.clashes,
       unexpected: [],
+      triage: Object.entries(s.expect.triage ?? {}).map(([lane, expected]) => ({
+        lane,
+        expected,
+        got: null,
+      })),
       ms: Math.round(performance.now() - start),
       error: err instanceof Error ? err.message : String(err),
     };

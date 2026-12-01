@@ -11,6 +11,7 @@ import {
   emptyChangeSet,
   gitCommonDir,
   includedPath,
+  isMigrationPath,
   listWorktrees,
   mergeTree,
   type PendingEdit,
@@ -849,6 +850,7 @@ export class Engine {
       others: this.allChangeSets().filter((cs) => cs.laneId !== lane.id),
       clashes: this.selectClashes(lane, {}),
       baseUses: (id) => uses.get(id) ?? [],
+      migration: isMigrationPath,
       now: this.iso(),
     });
   }

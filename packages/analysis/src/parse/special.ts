@@ -39,7 +39,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** True when the file lives under a migrations folder and has a migration-capable extension. */
-function isMigrationPath(path: string): boolean {
+export function isMigrationPath(path: string): boolean {
   if (!MIGRATION_EXT.test(path)) return false;
   const dirs = path.split("/").slice(0, -1);
   return dirs.some(

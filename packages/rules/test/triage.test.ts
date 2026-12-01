@@ -139,6 +139,46 @@ describe("triage tiers", () => {
     ]);
   });
 
+  it("doesn't count a signature change every old call still fits (a defaulted param, a renamed positional one)", () => {
+    const defaulted = change(LOGIN, "signature_changed", {
+      arityBefore: { min: 1, max: 1 },
+      arityAfter: { min: 1, max: 2 },
+    });
+    const uses = { baseUses: () => [{ file: "src/billing.ts", line: 3 }] };
+    expect(run(lane("A", { files: [file("src/auth.ts")], symbolChanges: [defaulted] }), uses).tier).toBe(
+      "contained",
+    );
+    // A new required parameter, or a Python keyword that's gone, breaks old calls.
+    const required = change(LOGIN, "signature_changed", {
+      arityBefore: { min: 1, max: 1 },
+      arityAfter: { min: 2, max: 2 },
+    });
+    expect(run(lane("A", { files: [file("src/auth.ts")], symbolChanges: [required] }), uses).tier).toBe(
+      "needs_human",
+    );
+    const keyword = change("py:app/auth.py#login", "signature_changed", {
+      arityBefore: { min: 1, max: 2, keywords: ["user", "remember"] },
+      arityAfter: { min: 1, max: 2, keywords: ["user", "keep"] },
+    });
+    expect(run(lane("A", { files: [file("app/auth.py")], symbolChanges: [keyword] }), uses).tier).toBe(
+      "needs_human",
+    );
+    // Without arity on both sides it can't tell, so it assumes it breaks.
+    const unknown = change(LOGIN, "signature_changed");
+    expect(run(lane("A", { files: [file("src/auth.ts")], symbolChanges: [unknown] }), uses).tier).toBe(
+      "needs_human",
+    );
+  });
+
+  it("needs a human for any change to an existing migration, not only a new one", () => {
+    const isMigration = (f: string) => f.startsWith("alembic/versions/");
+    const edit = lane("A", { files: [file("alembic/versions/7e8f_add_index.py")] });
+    expect(run(edit, { migration: isMigration })).toMatchObject({
+      tier: "needs_human",
+      reasons: [{ code: "special_change_migration", detail: "alembic/versions/7e8f_add_index.py" }],
+    });
+  });
+
   it("doesn't count additive shape changes, private symbols or additions as API changes", () => {
     const r = run(
       lane("A", {

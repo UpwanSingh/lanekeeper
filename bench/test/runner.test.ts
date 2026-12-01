@@ -43,6 +43,7 @@ describe("bench runner", () => {
         matched: [{ expected: { rule: "R2", severity: "high" }, reported: r2("high") }],
         missing: [],
         unexpected: [r2("warn")],
+        triage: [],
         ms: 1,
       },
     ]);
@@ -50,6 +51,38 @@ describe("bench runner", () => {
     expect(recall(m.bySeverity.high)).toBe(1);
     expect(precision(m.bySeverity.warn)).toBe(0);
     expect(gateFailures(m)).toEqual(["warn precision 0.000 < 0.85"]);
+  });
+
+  it("scores triage tiers and gates contained precision (PLAN-V3 F1)", () => {
+    const lane = (expected: "contained" | "coordinated" | "needs_human", got: typeof expected | null) => ({
+      lane: "a",
+      expected,
+      got,
+    });
+    const result = (triage: ReturnType<typeof lane>[]) => ({
+      id: "t",
+      lang: "ts",
+      realistic: false,
+      expected: [],
+      reported: [],
+      matched: [],
+      missing: [],
+      unexpected: [],
+      triage,
+      ms: 1,
+    });
+    const m = aggregate([
+      result([
+        lane("contained", "contained"),
+        lane("needs_human", "contained"),
+        lane("coordinated", "needs_human"),
+      ]),
+    ]);
+    expect(m.triage.matrix.needs_human.contained).toBe(1);
+    expect(m.triage.contained).toEqual({ tp: 1, fp: 1, fn: 0 });
+    expect(gateFailures(m)).toEqual(["triage contained precision 0.500 < 0.99"]);
+    // No labels, no triage gate.
+    expect(gateFailures(aggregate([result([])]))).toEqual([]);
   });
 
   it("runs a scenario end to end through the engine", async () => {
