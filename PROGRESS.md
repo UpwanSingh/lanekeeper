@@ -285,6 +285,34 @@ coordinated get needs_human: type/class shape changes (a required field) whose u
 reads from constructions needs a reference "usage" for type positions, not built yet. Next: the Action, CLI and MCP
 surfaces (rendering by the web session).
 
+Then the surfaces (PRs #45–#55): the Action posts triage in its comment and to the team dashboard (validated with
+`TriageReportSchema`; a report less cautious than its reasons is refused), sets `triage-tier` and can fail the job
+with `fail-on-triage` (default never, fail-open without triage); `lk triage [--json]` and MCP `lanekeeper_triage`
+(teammates' paths shown only as counts) use the shared wording in protocol. Windows: a second daemon start exits 75
+and the client keeps waiting; the lock is retried on EPERM/EACCES/EBUSY for 2 s. **Released as 0.4.0** (#61, #62),
+verified on npm, the GitHub Release (11 assets, signed), the Homebrew tap, the Action (`v1` = `v0.4.0`) and the MCP
+Registry.
+
+## M16: the clash-aware landing queue (2026-12-01)
+
+PLAN-V3 F2, ADR 0032. Contract first (#53, reviewed by the web session): `LandingQueue` in protocol with the state
+machine (`canTransition`), the approval rule in the schema (needs_human or untriaged can't be testing, merging or
+landed without `approvedBy`; `via: auto` only for contained/coordinated), code-free `failure` (step, exit code, what
+landed before it), `runUrl` (github.com only), `after`, and `LandingEventSchema`. Team service (#57): migration 0012,
+`GET/PUT /v1/repos/:id/queue` (a write names the version it read; `409 stale_version`, or `bad_move` when an entry's
+move breaks the state machine, a new entry joins in a later state, a live one vanishes or a final one is rewritten),
+`GET …/queue/events`, and the dashboard's Approve (owners/admins), Land and Remove made by the server on the stored
+queue; audit `queue.*`; 15 tests in workerd. The Action's `mode: land` (#58): syncs the queue with GitHub (closed,
+unlabeled, forks refused, interrupted runs back in line, new labels), triages against every open pull request,
+counts an approval only from a writer's `APPROVED` review on the current head, orders with `planMerge`, then lands
+from the head of the line: merged onto the base tip as a dangling commit, built and tested there, merged with
+GitHub's API at exactly that sha; a failure removes only that pull request with a comment. GitHub's merge, review and
+permission contracts were read from the docs and recorded in the ADR. Tests: 5 unit and 4 whole runs on the GitHub
+fixture (now with real merges on the bare origin) against an in-memory team service. The web session built the
+Landing tab (#56), the shared wording and Slack messages (#60) and the docs (#59, deployed with the paid launch).
+Not built yet: `land: auto`, batching several pull requests into one combined run, `rejected` on a refused approval.
+The land-mode changeset ships in the next release.
+
 ## Environment (build machine)
 
 - macOS 26.7 arm64, Node 26.12.1, pnpm 12.23 (installed globally via npm; no corepack in Node 26), git 2.56.
