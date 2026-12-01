@@ -78,12 +78,27 @@ describe("plan metrics", () => {
     ...(plan ? { plan } : {}),
   });
 
-  it("aggregates footprint and overlap precision, reports the target, and doesn't gate it yet (ADR 0034)", () => {
+  it("aggregates footprint and overlap precision and gates overlap precision (PLAN-V3 F4, ADR 0034)", () => {
     const results = [
       result({ predicted: 4, hits: 3, unknown: 0, overlap: { predicted: true, actual: true, strict: true } }),
-      result({ predicted: 2, hits: 1, unknown: 1, overlap: { predicted: true, actual: false, strict: false } }),
-      result({ predicted: 1, hits: 1, unknown: 0, overlap: { predicted: false, actual: true, strict: true } }),
-      result({ predicted: 1, hits: 1, unknown: 0, overlap: { predicted: true, actual: true, strict: false } }),
+      result({
+        predicted: 2,
+        hits: 1,
+        unknown: 1,
+        overlap: { predicted: true, actual: false, strict: false },
+      }),
+      result({
+        predicted: 1,
+        hits: 1,
+        unknown: 0,
+        overlap: { predicted: false, actual: true, strict: true },
+      }),
+      result({
+        predicted: 1,
+        hits: 1,
+        unknown: 0,
+        overlap: { predicted: true, actual: true, strict: false },
+      }),
       result(undefined),
     ];
     const m = aggregate(results);
@@ -95,9 +110,25 @@ describe("plan metrics", () => {
       overlaps: { tp: 2, fp: 1, fn: 1 },
       strict: { tp: 1, fp: 2, fn: 1 },
     });
-    expect(gateFailures(m)).toEqual([]);
+    expect(gateFailures(m)).toEqual(["plan overlap precision 0.667 < 0.8"]);
     const report = renderReport(m, results, "2026-12-01");
-    expect(report).toContain("Plan overlap precision 66.7% (target 80.0%, not met; not gated yet)");
+    expect(report).toContain("Plan overlap precision 66.7% (gate 80.0%)");
     expect(report).toContain("against shared changes only, precision is 33.3%");
+  });
+
+  it("doesn't gate when no plan was scored or no overlap was predicted", () => {
+    expect(gateFailures(aggregate([result(undefined)]))).toEqual([]);
+    expect(
+      gateFailures(
+        aggregate([
+          result({
+            predicted: 1,
+            hits: 0,
+            unknown: 0,
+            overlap: { predicted: false, actual: true, strict: true },
+          }),
+        ]),
+      ),
+    ).toEqual([]);
   });
 });

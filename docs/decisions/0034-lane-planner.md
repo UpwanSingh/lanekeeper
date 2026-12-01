@@ -62,5 +62,6 @@ That is exactly what the planner must sequence, so the definition was wrong, not
   that file changed.
 - Negative scenarios that share nothing and have no labelled clash stay false positives when the planner predicts an
   overlap; they can't be known before the code exists.
-- The 80% target is reported, not gated, until the planner meets it; the gate joins `GATES` in the change that makes
-  it pass, and M18 stays open until then.
+- The 80% target was reported, not gated, until the planner met it. It met it once routes, env vars and dependencies
+  resolved to their files and dotfiles counted as paths (94.4%: 17 right, 1 wrong; recall 63.0%), and joined `GATES`
+  in the same change.
