@@ -14,12 +14,14 @@ import {
   laneLine,
   note,
 } from "@lanekeeper/hooks/messages";
+import { PlanInputError, parseTasks, planLanes } from "@lanekeeper/planner";
 import {
   type AgentKind,
   type Clash,
   claimTargetText,
   type IpcMethod,
   type IpcParamsOf,
+  lanePlanText,
   REPAIR_OUTCOME_TEXT,
   repairPrompt,
   TRIAGE_REASON_TEXT,
@@ -335,6 +337,72 @@ function buildServer(opts: McpOptions): { server: McpServer; endSession(): Promi
           );
         lines.push(...p.notes);
         return ok(lines.join("\n"), p);
+      }),
+  );
+
+  // The lane planner (M18, ADR 0034): a task list before agents start, as waves, overlaps and claims. The merge order
+  // of lanes that already exist is lanekeeper_merge_plan.
+  server.registerTool(
+    "lanekeeper_plan",
+    {
+      title: "Plan lanes for a task list",
+      description:
+        "Before agents start: which tasks can run in parallel, which must wait for another, and what each lane should claim. Pass the task list as markdown, one task per heading or list item. With claim, writes that task's planned claims for the lane this MCP server runs in (as lanekeeper_claim does), so call it from that task's own worktree. For the merge order of lanes that already exist, use lanekeeper_merge_plan.",
+      inputSchema: {
+        tasks: z.string().min(1).max(20_000).describe("The task list, as markdown"),
+        claim: z
+          .string()
+          .regex(/^[a-z0-9][a-z0-9-]{0,63}$/)
+          .optional()
+          .describe("A task id from the plan: claim what that task is predicted to change, for this lane"),
+      },
+    },
+    ({ tasks, claim }) =>
+      safe(async () => {
+        let list: ReturnType<typeof parseTasks>;
+        try {
+          list = parseTasks(tasks);
+        } catch (err) {
+          if (err instanceof PlanInputError) return fail(err.message);
+          throw err;
+        }
+        const plan = await planLanes(list, {
+          symbols: (q) => call("symbols", { cwd: opts.cwd, ...q }),
+          coChanges: (paths) => call("coChanges", { cwd: opts.cwd, paths }),
+        });
+        if (!claim) return ok(lanePlanText(plan), plan);
+        const task = plan.tasks.find((t) => t.id === claim);
+        if (!task)
+          return fail(
+            `No task ${ident(claim)} in this plan. Its tasks: ${plan.tasks.map((t) => t.id).join(", ")}.`,
+          );
+        if (!task.claims.length)
+          return ok(`Nothing to claim for ${task.id}: Lanekeeper can't tell what it will change.`, {
+            plan,
+            claimed: [],
+          });
+        const claimed: string[] = [];
+        const refused: string[] = [];
+        for (const c of task.claims) {
+          const r = await call("claim", {
+            cwd: opts.cwd,
+            target: c.target,
+            intent: task.title,
+            mode: c.mode,
+          });
+          const what = ident(claimTargetText(c.target));
+          if (r.ok) claimed.push(`${what} (${c.mode})`);
+          else if ("reason" in r) refused.push(`${what}: the team room refused it (${note(r.reason)})`);
+          else
+            refused.push(
+              `${what}: lane ${ident(r.conflict.laneLabel)} holds it exclusively (${note(r.conflict.claim.intent)})`,
+            );
+        }
+        const text = [
+          ...(claimed.length ? [`Claimed for ${task.id}: ${claimed.join(", ")}.`] : []),
+          ...(refused.length ? [`Refused: ${refused.join("; ")}. Work elsewhere or ask the user.`] : []),
+        ].join("\n");
+        return refused.length ? fail(text) : ok(text, { plan, claimed });
       }),
   );
 

@@ -63,6 +63,7 @@ describe("lanekeeper mcp", () => {
       "lanekeeper_claim",
       "lanekeeper_clashes",
       "lanekeeper_merge_plan",
+      "lanekeeper_plan",
       "lanekeeper_release",
       "lanekeeper_repair",
       "lanekeeper_repair_check",
@@ -276,6 +277,43 @@ describe("lanekeeper mcp", () => {
       text: "Fixed: the clash is gone, nothing new clashes, and every build and test that ran passed.",
       outcome: "resolved",
     });
+  });
+
+  it("plans a task list before agents start, and claims one task's area for this lane (M18)", async () => {
+    const { client } = await connect();
+    const tasks = [
+      "# Sprint",
+      "",
+      "- Add a remember-me option to `login`",
+      "- Weekly report that calls login",
+      "- Make it faster",
+    ].join("\n");
+    const r = await client.callTool({ name: "lanekeeper_plan", arguments: { tasks } });
+    const lines = text(r).split("\n");
+    expect(lines).toContain("Wave 1: add-a-remember-me-option-to-login");
+    expect(lines).toContain("Wave 2: weekly-report-that-calls-login");
+    expect(lines).toContain("Wave 3: make-it-faster");
+    expect(text(r)).toContain(
+      "weekly-report-that-calls-login waits for add-a-remember-me-option-to-login: both change ts:src/auth.ts#login",
+    );
+    expect((r as { structuredContent?: { unknown?: string[] } }).structuredContent?.unknown).toEqual([
+      "make-it-faster",
+    ]);
+    const claimed = await client.callTool({
+      name: "lanekeeper_plan",
+      arguments: { tasks, claim: "add-a-remember-me-option-to-login" },
+    });
+    expect(text(claimed)).toBe(
+      "Claimed for add-a-remember-me-option-to-login: `ts:src/auth.ts#login` (exclusive).",
+    );
+    expect(text(await client.callTool({ name: "lanekeeper_status", arguments: {} }))).toContain("login");
+    // A task that isn't in the plan, and a list with no tasks, are refused with the reason.
+    const missing = await client.callTool({ name: "lanekeeper_plan", arguments: { tasks, claim: "nope" } });
+    expect(missing.isError).toBe(true);
+    expect(text(missing)).toContain("No task `nope` in this plan");
+    const empty = await client.callTool({ name: "lanekeeper_plan", arguments: { tasks: "Just prose." } });
+    expect(empty.isError).toBe(true);
+    expect(text(empty)).toContain("No tasks found");
   });
 
   it("rejects invalid arguments with a validation error instead of crashing", async () => {

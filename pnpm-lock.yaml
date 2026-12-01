@@ -556,6 +556,9 @@ importers:
       '@lanekeeper/hooks':
         specifier: workspace:*
         version: link:../hooks
+      '@lanekeeper/planner':
+        specifier: workspace:*
+        version: link:../planner
       '@lanekeeper/protocol':
         specifier: workspace:*
         version: link:../protocol
