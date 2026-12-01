@@ -17,6 +17,8 @@ export const TRIAGE_REASON_TIER = {
   special_change_route: "coordinated",
   special_change_env: "coordinated",
   warn_clash: "coordinated",
+  /** A changed file the engine can't fully see (Tier-2 language, unparsed source, runtime config, deleted asset). */
+  analysis_shallow: "coordinated",
   breaking_api_change_with_users_elsewhere: "needs_human",
   special_change_migration: "needs_human",
   high_clash: "needs_human",

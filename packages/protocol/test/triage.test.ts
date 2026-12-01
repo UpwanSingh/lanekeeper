@@ -67,6 +67,21 @@ describe("TriageReportSchema", () => {
     expect(TriageReportSchema.safeParse({ ...base, tier: "needs_human" }).success).toBe(false);
   });
 
+  it("never lets a change the engine couldn't fully analyze claim contained", () => {
+    expect(TRIAGE_REASON_TIER.analysis_shallow).toBe("coordinated");
+    const shallow = { code: "analysis_shallow" as const, detail: "src/config.yaml" };
+    expect(
+      TriageReportSchema.safeParse({ ...base, reasons: [{ code: "no_api_change" }, shallow] }).success,
+    ).toBe(false);
+    expect(
+      TriageReportSchema.safeParse({
+        ...base,
+        tier: "coordinated",
+        reasons: [{ code: "no_api_change" }, shallow],
+      }).success,
+    ).toBe(true);
+  });
+
   it("refuses a report that counts high clashes without the high_clash reason", () => {
     expect(TriageReportSchema.safeParse({ ...base, clashes: { high: 2, warn: 0 } }).success).toBe(false);
   });
