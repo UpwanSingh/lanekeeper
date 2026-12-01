@@ -40,3 +40,6 @@ lanes:
 expect:
   clashes:
     - { rule: R6, severity: warn, symbols: ["ts:src/models.ts#User"], lanes: [a, b] }
+  triage:
+    a: coordinated
+    b: coordinated

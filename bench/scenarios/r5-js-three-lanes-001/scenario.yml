@@ -45,3 +45,7 @@ expect:
   clashes:
     - { rule: R5, severity: warn, lanes: [a, b] }
     - { rule: R5, severity: warn, lanes: [a, c] }
+  triage:
+    a: coordinated
+    b: coordinated
+    c: coordinated

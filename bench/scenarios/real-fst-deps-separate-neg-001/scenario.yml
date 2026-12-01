@@ -96,3 +96,6 @@ lanes:
           to: '"tenacity<10.0.0,>=8.2.3",'
 expect:
   clashes: []
+  triage:
+    a: coordinated
+    b: coordinated

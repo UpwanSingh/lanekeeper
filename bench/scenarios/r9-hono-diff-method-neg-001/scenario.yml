@@ -35,3 +35,6 @@ lanes:
           }
 expect:
   clashes: []
+  triage:
+    a: coordinated
+    b: coordinated

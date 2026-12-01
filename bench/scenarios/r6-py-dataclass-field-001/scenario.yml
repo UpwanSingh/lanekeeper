@@ -40,3 +40,6 @@ lanes:
 expect:
   clashes:
     - { rule: R6, severity: warn, symbols: ["py:app/models.py#Order"], lanes: [a, b] }
+  triage:
+    a: coordinated
+    b: coordinated

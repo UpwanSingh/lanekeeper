@@ -146,3 +146,6 @@ lanes:
               return {"username": "fakecurrentuser", "full_name": full_name}
 expect:
   clashes: []
+  triage:
+    a: coordinated
+    b: coordinated

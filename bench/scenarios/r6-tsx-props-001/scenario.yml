@@ -40,3 +40,6 @@ lanes:
 expect:
   clashes:
     - { rule: R6, severity: warn, symbols: ["tsx:src/components/Button.tsx#ButtonProps"], lanes: [a, b] }
+  triage:
+    a: coordinated
+    b: coordinated

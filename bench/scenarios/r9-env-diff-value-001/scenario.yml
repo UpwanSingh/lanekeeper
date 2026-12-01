@@ -34,3 +34,6 @@ lanes:
 expect:
   clashes:
     - { rule: R9, severity: warn, symbols: ["env:CACHE_TTL"], lanes: [a, b] }
+  triage:
+    a: coordinated
+    b: coordinated

@@ -35,3 +35,6 @@ lanes:
 expect:
   clashes:
     - { rule: R2, severity: warn, symbols: ["tsx:src/components/Badge.tsx#Badge"], lanes: [a, b] }
+  triage:
+    a: coordinated
+    b: coordinated

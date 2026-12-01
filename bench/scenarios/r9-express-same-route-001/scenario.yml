@@ -39,3 +39,6 @@ lanes:
 expect:
   clashes:
     - { rule: R9, severity: warn, symbols: ["route:POST /reports"], lanes: [a, b] }
+  triage:
+    a: coordinated
+    b: coordinated

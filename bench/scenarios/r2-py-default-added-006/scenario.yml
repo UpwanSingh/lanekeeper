@@ -35,3 +35,6 @@ lanes:
 expect:
   clashes:
     - { rule: R2, severity: warn, symbols: ["py:app/users.py#deactivate_user"], lanes: [a, b] }
+  triage:
+    a: coordinated
+    b: coordinated

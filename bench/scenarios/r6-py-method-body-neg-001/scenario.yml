@@ -35,3 +35,6 @@ lanes:
               return "unknown"
 expect:
   clashes: []
+  triage:
+    a: contained
+    b: contained

@@ -216,3 +216,6 @@ expect:
       lanes:
         - a
         - b
+  triage:
+    a: coordinated
+    b: coordinated

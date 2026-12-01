@@ -37,3 +37,6 @@ expect:
         symbols: ["ts:src/pricing.ts#PriceCalculator.applyDiscount"],
         lanes: [a, b],
       }
+  triage:
+    a: needs_human
+    b: needs_human

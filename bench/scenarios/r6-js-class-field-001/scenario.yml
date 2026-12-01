@@ -38,3 +38,6 @@ lanes:
 expect:
   clashes:
     - { rule: R6, severity: warn, symbols: ["js:src/session.js#Session"], lanes: [a, b] }
+  triage:
+    a: coordinated
+    b: coordinated

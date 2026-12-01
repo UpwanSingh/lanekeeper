@@ -23,3 +23,6 @@ lanes:
           to: "size = 128"
 expect:
   clashes: []
+  triage:
+    a: contained
+    b: contained

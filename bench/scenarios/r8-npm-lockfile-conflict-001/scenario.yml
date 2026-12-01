@@ -74,3 +74,6 @@ expect:
     - { rule: R8, severity: warn, lanes: [a, b] }
     - { rule: R4, severity: high, lanes: [a, b] }
     - { rule: R4, severity: high, lanes: [a, b] }
+  triage:
+    a: needs_human
+    b: needs_human

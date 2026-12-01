@@ -30,3 +30,6 @@ lanes:
 expect:
   clashes:
     - { rule: R2, severity: high, symbols: ["js:lib/dates.js#formatDay"], lanes: [a, b] }
+  triage:
+    a: needs_human
+    b: needs_human

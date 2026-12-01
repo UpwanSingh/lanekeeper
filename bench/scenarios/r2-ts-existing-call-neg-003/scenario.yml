@@ -38,3 +38,6 @@ lanes:
           to: 'return user.name.trim() || "Anonymous";'
 expect:
   clashes: []
+  triage:
+    a: needs_human
+    b: contained

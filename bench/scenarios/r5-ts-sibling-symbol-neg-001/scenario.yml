@@ -28,3 +28,6 @@ lanes:
           to: '  if (!sessions.delete(token)) console.warn("unknown session");'
 expect:
   clashes: []
+  triage:
+    a: contained
+    b: contained

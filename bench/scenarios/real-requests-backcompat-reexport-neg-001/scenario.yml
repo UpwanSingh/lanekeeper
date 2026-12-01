@@ -335,3 +335,6 @@ lanes:
               return None
 expect:
   clashes: []
+  triage:
+    a: contained
+    b: contained

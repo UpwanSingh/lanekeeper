@@ -41,3 +41,6 @@ lanes:
               return line.unit_price * line.quantity
 expect:
   clashes: []
+  triage:
+    a: coordinated
+    b: contained

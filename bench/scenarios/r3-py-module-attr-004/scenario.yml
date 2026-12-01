@@ -48,3 +48,6 @@ lanes:
 expect:
   clashes:
     - { rule: R3, severity: high, symbols: ["py:app/dates.py#business_days_between"], lanes: [a, b] }
+  triage:
+    a: needs_human
+    b: needs_human

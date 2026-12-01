@@ -33,3 +33,6 @@ lanes:
 expect:
   clashes:
     - { rule: R6, severity: warn, symbols: ["js:src/errors.js#AppError"], lanes: [a, b] }
+  triage:
+    a: coordinated
+    b: coordinated

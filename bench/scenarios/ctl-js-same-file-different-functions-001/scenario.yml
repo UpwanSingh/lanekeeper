@@ -36,3 +36,6 @@ lanes:
           to: "  const limit = Math.min(Number(req.query.limit ?? 20), 100);\n  const offset = Number(req.query.offset ?? 0);\n  res.json(users.slice(offset, offset + limit));"
 expect:
   clashes: []
+  triage:
+    a: contained
+    b: contained

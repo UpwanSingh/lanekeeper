@@ -30,3 +30,6 @@ lanes:
 expect:
   clashes:
     - { rule: R1, severity: high, symbols: ["ts:src/billing.ts#issueInvoice"], lanes: [a, b] }
+  triage:
+    a: needs_human
+    b: needs_human

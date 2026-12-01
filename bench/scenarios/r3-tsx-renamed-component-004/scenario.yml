@@ -53,3 +53,6 @@ lanes:
 expect:
   clashes:
     - { rule: R3, severity: high, symbols: ["tsx:src/components/UserCard.tsx#UserCard"], lanes: [a, b] }
+  triage:
+    a: needs_human
+    b: needs_human

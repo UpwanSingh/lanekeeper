@@ -29,3 +29,6 @@ lanes:
           to: 'ADMIN_ACTIONS = {"delete_user", "export_data", "rotate_keys"}'
 expect:
   clashes: []
+  triage:
+    a: contained
+    b: contained

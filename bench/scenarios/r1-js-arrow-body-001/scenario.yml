@@ -28,3 +28,6 @@ lanes:
 expect:
   clashes:
     - { rule: R1, severity: warn, symbols: ["js:lib/cart.js#cartTotal"], lanes: [a, b] }
+  triage:
+    a: coordinated
+    b: coordinated

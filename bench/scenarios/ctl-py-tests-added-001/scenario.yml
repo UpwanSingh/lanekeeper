@@ -36,3 +36,6 @@ lanes:
               return flat_rate(weight_grams) * 2 + 300
 expect:
   clashes: []
+  triage:
+    a: contained
+    b: contained

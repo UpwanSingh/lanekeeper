@@ -36,3 +36,6 @@ lanes:
           to: '<a href="/">Store</a>'
 expect:
   clashes: []
+  triage:
+    a: contained
+    b: contained

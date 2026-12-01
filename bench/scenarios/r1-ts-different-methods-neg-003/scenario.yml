@@ -34,3 +34,6 @@ lanes:
           to: "return now.getTime() - due.getTime() > 86_400_000;"
 expect:
   clashes: []
+  triage:
+    a: contained
+    b: contained

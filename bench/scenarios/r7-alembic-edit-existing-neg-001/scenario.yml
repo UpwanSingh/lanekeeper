@@ -67,3 +67,6 @@ lanes:
               op.drop_column("orders", "currency")
 expect:
   clashes: []
+  triage:
+    a: needs_human
+    b: needs_human

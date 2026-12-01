@@ -33,3 +33,6 @@ lanes:
 expect:
   clashes:
     - { rule: R2, severity: high, symbols: ["py:app/dates.py#parse_day"], lanes: [a, b] }
+  triage:
+    a: needs_human
+    b: needs_human

@@ -29,3 +29,6 @@ lanes:
           to: "const next = new Date(date.getTime());"
 expect:
   clashes: []
+  triage:
+    a: contained
+    b: contained

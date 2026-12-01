@@ -31,3 +31,6 @@ lanes:
 expect:
   clashes:
     - { rule: R1, severity: warn, symbols: ["py:app/cart.py#Cart.total"], lanes: [a, b] }
+  triage:
+    a: coordinated
+    b: coordinated

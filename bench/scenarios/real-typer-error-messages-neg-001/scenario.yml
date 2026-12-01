@@ -220,3 +220,6 @@ lanes:
                         "Cannot specify both `default_factory` and a default value"
 expect:
   clashes: []
+  triage:
+    a: contained
+    b: contained

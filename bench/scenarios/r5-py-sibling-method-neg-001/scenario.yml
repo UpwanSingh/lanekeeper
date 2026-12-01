@@ -37,3 +37,6 @@ lanes:
           to: "        if amount < 0:\n            raise ValueError(\"use a credit note for negative amounts\")\n        self.lines.append(amount)"
 expect:
   clashes: []
+  triage:
+    a: contained
+    b: contained

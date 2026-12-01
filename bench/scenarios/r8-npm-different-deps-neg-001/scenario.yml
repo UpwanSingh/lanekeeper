@@ -35,3 +35,6 @@ lanes:
         replace: { from: '"zod": "^3.23.8"', to: '"zod": "^3.24.1"' }
 expect:
   clashes: []
+  triage:
+    a: coordinated
+    b: coordinated

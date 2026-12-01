@@ -31,3 +31,6 @@ lanes:
 expect:
   clashes:
     - { rule: R6, severity: warn, symbols: ["py:app/metrics.py#Sample"], lanes: [a, b] }
+  triage:
+    a: coordinated
+    b: coordinated

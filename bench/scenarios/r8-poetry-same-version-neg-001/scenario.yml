@@ -33,3 +33,6 @@ lanes:
         replace: { from: 'pydantic = "^2.8.2"', to: 'pydantic = "^2.9.2"' }
 expect:
   clashes: []
+  triage:
+    a: coordinated
+    b: coordinated

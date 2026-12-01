@@ -39,3 +39,6 @@ lanes:
 expect:
   clashes:
     - { rule: R3, severity: high, symbols: ["py:app/models.py#User.from_row"], lanes: [a, b] }
+  triage:
+    a: needs_human
+    b: needs_human

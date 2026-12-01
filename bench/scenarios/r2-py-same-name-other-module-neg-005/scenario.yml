@@ -33,3 +33,6 @@ lanes:
               return charge(tip_cents)
 expect:
   clashes: []
+  triage:
+    a: coordinated
+    b: contained

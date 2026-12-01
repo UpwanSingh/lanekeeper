@@ -269,3 +269,6 @@ lanes:
               return {"name": settings.PROJECT_NAME, "environment": settings.ENVIRONMENT}
 expect:
   clashes: []
+  triage:
+    a: needs_human
+    b: coordinated

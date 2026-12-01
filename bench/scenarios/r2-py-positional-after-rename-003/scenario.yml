@@ -38,3 +38,6 @@ lanes:
 expect:
   clashes:
     - { rule: R2, severity: warn, symbols: ["py:app/geo.py#distance_km"], lanes: [a, b] }
+  triage:
+    a: coordinated
+    b: coordinated

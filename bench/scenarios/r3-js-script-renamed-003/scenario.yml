@@ -31,3 +31,6 @@ lanes:
 expect:
   clashes:
     - { rule: R3, severity: high, symbols: ["js:public/js/phone.js#formatPhone"], lanes: [a, b] }
+  triage:
+    a: needs_human
+    b: needs_human

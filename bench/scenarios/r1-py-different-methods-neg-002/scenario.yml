@@ -33,3 +33,6 @@ lanes:
           to: "account.name = name.strip()"
 expect:
   clashes: []
+  triage:
+    a: contained
+    b: contained

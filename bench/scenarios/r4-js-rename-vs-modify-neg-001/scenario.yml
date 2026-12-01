@@ -27,3 +27,6 @@ lanes:
           to: "  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;\n  return `${(bytes / 1024 ** 3).toFixed(1)} GB`;"
 expect:
   clashes: []
+  triage:
+    a: coordinated
+    b: contained

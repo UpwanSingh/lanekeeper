@@ -29,3 +29,6 @@ lanes:
           to: "    .trim()\n    .toLowerCase()\n"
 expect:
   clashes: []
+  triage:
+    a: contained
+    b: contained

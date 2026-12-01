@@ -34,3 +34,6 @@ lanes:
           to: "© {year} Acme Inc. All rights reserved."
 expect:
   clashes: []
+  triage:
+    a: contained
+    b: contained

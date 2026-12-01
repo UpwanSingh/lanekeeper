@@ -34,3 +34,6 @@ lanes:
 expect:
   clashes:
     - { rule: R5, severity: warn, symbols: ["py:app/billing.py#Invoice.total"], lanes: [a, b] }
+  triage:
+    a: coordinated
+    b: coordinated

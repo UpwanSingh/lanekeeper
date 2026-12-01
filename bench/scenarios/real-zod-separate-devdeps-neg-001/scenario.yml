@@ -122,3 +122,6 @@ lanes:
           to: '"vite": "^7.4.0"'
 expect:
   clashes: []
+  triage:
+    a: coordinated
+    b: coordinated

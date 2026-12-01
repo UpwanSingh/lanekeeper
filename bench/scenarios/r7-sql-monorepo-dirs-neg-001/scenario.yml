@@ -30,3 +30,6 @@ lanes:
           ALTER TABLE accounts ADD COLUMN mfa_secret text;
 expect:
   clashes: []
+  triage:
+    a: needs_human
+    b: needs_human

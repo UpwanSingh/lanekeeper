@@ -36,3 +36,6 @@ lanes:
 expect:
   clashes:
     - { rule: R3, severity: high, symbols: ["ts:src/tokens.ts#legacyHashToken"], lanes: [a, b] }
+  triage:
+    a: needs_human
+    b: needs_human
