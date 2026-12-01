@@ -91,7 +91,12 @@ export function subtractRefs(
   return out;
 }
 
-function resolveAll(laneId: string, path: string, file: ParsedFile, view: IndexView): ReferenceAdded[] {
+export function resolveAll(
+  laneId: string,
+  path: string,
+  file: ParsedFile,
+  view: IndexView,
+): ReferenceAdded[] {
   const resolve = referenceResolver(file, view);
   const out: ReferenceAdded[] = [];
   for (const r of file.refs) {

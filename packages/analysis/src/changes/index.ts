@@ -413,3 +413,5 @@ export async function projectEdit(
   };
   return sortSet(projected);
 }
+
+export { baseUses, MAX_BASE_USE_FILES } from "./base-uses.ts";

@@ -8,6 +8,7 @@ import {
   MAX_TRIAGE_API_CHANGES,
   MAX_TRIAGE_REASONS,
   MAX_TRIAGE_USERS_PER_CHANGE,
+  parseSymbolId,
   type SpecialChange,
   type SymbolChange,
   TRIAGE_REASON_TIER,
@@ -91,7 +92,7 @@ export function triage(input: TriageInput): TriageReport {
   const apiChanges: TriageApiChange[] = [];
   for (const c of lane.symbolChanges) {
     if (!breaks(c)) continue;
-    const file = c.symbolId.slice(c.symbolId.indexOf(":") + 1, c.symbolId.indexOf("#"));
+    const file = parseSymbolId(c.symbolId)?.file ?? "";
     // A use on main in a file this change also edits may have been updated with it; one in an untouched file can't.
     const base: TriageUserRef[] = (input.baseUses?.(c.symbolId) ?? [])
       .filter((u) => !touched.has(u.file))
