@@ -56,10 +56,10 @@ describe("landingMessage", () => {
       link,
     );
     expect(m.text).toBe(
-      "#12 left the landing queue for main in acme/<app>: build failed with #3 ahead of it (exit 1)",
+      "#12 left the landing queue for main in acme/<app>: build failed after #3 landed (exit 1)",
     );
     const s = all(m);
-    expect(s).toContain("Failed when built together with the pull requests ahead of it");
+    expect(s).toContain("Failed to build or test on the base branch as it is now");
     expect(s).toContain("https://github.com/acme/app/actions/runs/9");
   });
 });

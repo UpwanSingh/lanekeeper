@@ -137,12 +137,12 @@ describe("landing wording", () => {
     }
   });
 
-  it("says which step failed, what was ahead of it and the exit code, never any output", () => {
+  it("says which step failed, what landed before it in the run and the exit code, never any output", () => {
     expect(landingFailureText({ step: "build", exitCode: 1, with: [3] })).toBe(
-      "build failed with #3 ahead of it (exit 1)",
+      "build failed after #3 landed (exit 1)",
     );
     expect(landingFailureText({ step: "test", exitCode: 2, with: [3, 8] })).toBe(
-      "tests failed with #3, #8 ahead of it (exit 2)",
+      "tests failed after #3, #8 landed (exit 2)",
     );
     // The first pull request a run checks has nothing ahead of it; no exit code after a timeout or a failed start.
     expect(landingFailureText({ step: "test", exitCode: 1, with: [] })).toBe(
@@ -153,7 +153,7 @@ describe("landing wording", () => {
     );
     expect(landingFailureText({ step: "merge", with: [] })).toBe("didn't merge cleanly onto the base branch");
     expect(landingFailureText({ step: "merge", with: [4] })).toBe(
-      "didn't merge cleanly onto the base branch with #4 ahead of it",
+      "didn't merge cleanly onto the base branch after #4 landed",
     );
   });
 });

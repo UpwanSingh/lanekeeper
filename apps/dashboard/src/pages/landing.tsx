@@ -20,7 +20,7 @@ import { Empty, Load, SkeletonRows } from "../ui/states.tsx";
 type Mark = "stop" | "caution" | "go" | "ring" | "ring-dot";
 // In-progress states aren't signals: a neutral ring (queued) or a ring with a dot (testing), in the text color.
 const STATE: Record<LandingState, { text: string; shape: Mark }> = {
-  testing: { text: "Testing together", shape: "ring-dot" },
+  testing: { text: "Testing on the base branch", shape: "ring-dot" },
   merging: { text: "Merging", shape: "go" },
   queued: { text: "Queued", shape: "ring" },
   waiting_approval: { text: "Waits for approval", shape: "caution" },

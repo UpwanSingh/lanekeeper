@@ -58,7 +58,7 @@ Versions: React 19.3.1, react-dom 19.3.1, Vite 8.3.8, @vitejs/plugin-react 6.3.0
   Amended for M16 (ADR 0032): the landing queue posts when a pull request lands, and when the queue itself takes one
   out (`failed_together`, `conflicts`, `rejected`; not when a person takes it out or closes it), behind the
   `landing` setting (default on). The text comes from the protocol's `LANDING_REMOVED_TEXT` and
-  `landingFailureText`: the step, the exit code and the pull requests ahead of it, never output. Dedupe key
+  `landingFailureText`: the step, the exit code and the pull requests that landed before it in the run, never output. Dedupe key
   `land:<repoId>:<baseRef>:<pr>:<enqueuedAt>:<state>`, so a pull request that rejoins and lands again is announced again.
 - **GitHub Action cloud report (`packages/action/src/cloud.ts`)**: when `cloud-token` (org-scoped, `ci` scope) is set,
   the Action resolves the repository id by matching `repoIdFromRemote(server/owner/repo)` against the token's orgs'

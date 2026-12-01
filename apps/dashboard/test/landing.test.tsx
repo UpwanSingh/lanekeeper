@@ -76,7 +76,7 @@ describe("LandingList", () => {
     const html = renderToStaticMarkup(<LandingList queue={queue} />);
     const order = [...html.matchAll(/data-pr="(\d+)"/g)].map((m) => m[1]);
     expect(order.slice(0, 3)).toEqual(["3", "7", "9"]);
-    expect(html).toContain("Testing together");
+    expect(html).toContain("Testing on the base branch");
     expect(html).toContain("Queued");
     expect(html).toContain("Waits for approval");
     expect(html).toContain("Needs a human");
@@ -88,8 +88,8 @@ describe("LandingList", () => {
     const html = renderToStaticMarkup(<LandingList queue={queue} />);
     expect(html).toContain("Landed");
     expect(html).toContain("approved by @octocat");
-    expect(html).toContain("Failed when built together with the pull requests ahead of it");
-    expect(html).toContain("build failed with #3 ahead of it (exit 1)");
+    expect(html).toContain("Failed to build or test on the base branch as it is now");
+    expect(html).toContain("build failed after #3 landed (exit 1)");
     expect(html).toContain("2 combined runs");
   });
 
