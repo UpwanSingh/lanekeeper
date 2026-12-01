@@ -40,6 +40,10 @@ combination before it lands.
 4. **It checks pull requests together.** The GitHub Action compares each pull request with the other open ones,
    confirms real conflicts with an in-memory merge, suggests a merge order, and, given your build and test
    commands, builds the risky pairs together.
+5. **It sizes each change's blast radius.** Which APIs a lane or pull request changes that other code still uses,
+   and where, plus its migrations, routes, env and dependency changes, ending in one tier: contained, coordinated,
+   or needs a human. In `lk triage`, the Action's comment and check, and the MCP server.
+   [lanekeeper.dev/docs/triage](https://lanekeeper.dev/docs/triage).
 
 Detection is deterministic: the same changes always give the same clashes. Lanekeeper doesn't call a language
 model.
