@@ -9,6 +9,11 @@ export const GENERATED_DOCS: Record<string, { title: string; description: string
     description:
       "Every lk command with its usage, options and exit codes, generated from the CLI itself so it always matches the installed version.",
   },
+  triage: {
+    title: "Blast-radius triage",
+    description:
+      "What a pull request changes that other code can feel, and whether it is contained, coordinated or needs a human.",
+  },
   config: {
     title: "Config reference",
     description: "Every field of .lanekeeper/config.yml, generated from the configuration schema.",

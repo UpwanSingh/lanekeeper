@@ -32,7 +32,10 @@ describe("website data", () => {
     const md = readdirSync(fileURLToPath(new URL("../src/content/docs", import.meta.url))).map((f) =>
       f.replace(/\.md$/, ""),
     );
-    const built = ["cli", "config", "rules"];
+    // Pages built from code and data (cli, config, rules, triage), not Markdown; [slug] renders the Markdown ones.
+    const built = readdirSync(fileURLToPath(new URL("../src/pages/docs", import.meta.url)))
+      .filter((f) => f.endsWith(".astro") && !f.startsWith("["))
+      .map((f) => f.replace(/\.astro$/, ""));
     for (const slug of DOCS_NAV.flatMap((g) => g.items)) expect([...md, ...built], slug).toContain(slug);
   });
 });

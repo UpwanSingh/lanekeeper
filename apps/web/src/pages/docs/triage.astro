@@ -1,0 +1,121 @@
+---
+import {
+  TRIAGE_REASON_TEXT,
+  TRIAGE_REASON_TIER,
+  TRIAGE_TIER_MEANS,
+  TRIAGE_TIER_TEXT,
+  type TriageReasonCode,
+  type TriageTier,
+} from "@lanekeeper/protocol";
+import { GENERATED_DOCS } from "../../data/docs-titles.ts";
+import Docs from "../../layouts/Docs.astro";
+
+const meta = GENERATED_DOCS.triage!;
+const tiers: TriageTier[] = ["contained", "coordinated", "needs_human"];
+const reasons = (Object.keys(TRIAGE_REASON_TIER) as TriageReasonCode[]).sort(
+  (a, b) => tiers.indexOf(TRIAGE_REASON_TIER[a]) - tiers.indexOf(TRIAGE_REASON_TIER[b]),
+);
+const sentence = (t: string) => (t.endsWith(".") ? t : `${t}.`);
+const badge = { contained: "badge-safe", coordinated: "badge-warn", needs_human: "badge-high" } as const;
+---
+<Docs title={meta.title} description={meta.description} slug="triage">
+  <p>
+    Triage answers the reviewer's question for each pull request: does this need my eyes? Lanekeeper reads what
+    the pull request changes as code, finds every known use of the APIs it changes, on the base branch and in the
+    other open pull requests, and gives it one of three tiers. Like the clash rules, it is deterministic: no model
+    is involved, and the same changes always get the same tier.
+  </p>
+  <p>
+    It appears in the <a href="/docs/github-action">GitHub Action</a>'s pull request comment under <strong>Blast radius</strong>,
+    in the dashboard's PR checks on the Team plan, from <code>lk triage</code> on
+    your machine, and from the MCP tool <code>lanekeeper_triage</code>.
+  </p>
+
+  <h2>Tiers</h2>
+  <dl class="tiers">
+    {tiers.map((t) => (
+      <div>
+        <dt><span class={`badge ${badge[t]}`}>{TRIAGE_TIER_TEXT[t]}</span></dt>
+        <dd>{TRIAGE_TIER_MEANS[t]}</dd>
+      </div>
+    ))}
+  </dl>
+  <p>
+    A pull request's tier is the most cautious of its reasons. <strong>Contained</strong> needs all of these:
+    no exported API change that others can feel, no migration, route, environment, dependency or lockfile change,
+    no clash with another open pull request, and every changed file fully analyzed. Files Lanekeeper reads only by
+    name (Go, Rust, Java, Kotlin, Swift, Ruby, C# and PHP), configuration read at runtime and other files the rules
+    don't model make a change at least coordinated, so "contained" never rests on what Lanekeeper can't see.
+  </p>
+
+  <h2>Reasons</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th scope="col">Reason</th><th scope="col">At least</th></tr></thead>
+      <tbody>
+        {reasons.map((r) => (
+          <tr>
+            <td>{sentence(TRIAGE_REASON_TEXT[r])} <code class="muted">{r}</code></td>
+            <td><span class={`badge ${badge[TRIAGE_REASON_TIER[r]]}`}>{TRIAGE_TIER_TEXT[TRIAGE_REASON_TIER[r]]}</span></td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </div>
+
+  <h2>What it looks at</h2>
+  <ul>
+    <li>Exported functions, classes, types and constants whose signature or shape changes, or that are removed,
+      renamed or moved, with the uses this pull request updates and the uses it leaves elsewhere.</li>
+    <li>A use counts as updated only when this pull request edits that line. An existing caller on the base
+      branch that it doesn't touch, even in a file it edits, keeps the change at "needs a human".</li>
+    <li>Added functions and optional fields don't count as API changes: nothing that already exists can break.</li>
+    <li>Paths your <a href="/docs/policies">policies</a> mark for review.</li>
+  </ul>
+
+  <h2>From your machine and your agents</h2>
+  <p>
+    <code>lk triage</code> triages the lane you're in against the base branch and the other lanes. It prints the
+    tier, the reasons, and each changed API with up to five of its uses; <code>--json</code> prints the full report.
+    It exits 0, or 2 outside a lane.
+  </p>
+  <pre tabindex="0"><code>{`$ lk triage
+Blast radius: needs a human  Review this one before it lands.
+  - Breaks an API that other code still uses: ts:src/auth.ts#login
+  - Has a high-severity clash with another lane or pull request: 1 high-severity clash
+
+API changes
+  ts:src/auth.ts#login (signature changed): 0 updated here, 2 elsewhere
+    main: src/profile.ts:4
+    berlin: src/report.ts:4`}</code></pre>
+  <p>
+    Agents get the same answer from the MCP tool <code>lanekeeper_triage</code> (no arguments): the tier, the
+    reasons, and each changed API's uses on the base branch. Uses in other lanes are given as a count, so a
+    teammate's file paths never reach your agent, as with clashes.
+  </p>
+
+  <h2>Privacy</h2>
+  <p>
+    Triage runs on your machine and in your CI, like the rest of the analysis. With Team sync, the report the
+    Action sends to the dashboard holds symbol names, paths and line numbers, never code; in hashed mode those are
+    hashed first.
+  </p>
+</Docs>
+<style>
+  .tiers > div {
+    display: grid;
+    grid-template-columns: 180px 1fr;
+    gap: 16px;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .tiers dd {
+    margin: 0;
+  }
+  @media (max-width: 720px) {
+    .tiers > div {
+      grid-template-columns: 1fr;
+      gap: 6px;
+    }
+  }
+</style>
