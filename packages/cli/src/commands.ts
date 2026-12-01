@@ -29,6 +29,8 @@ import {
   type IpcMethod,
   type IpcParamsOf,
   parseDuration,
+  REPAIR_OUTCOME_TEXT,
+  repairPrompt,
   TRIAGE_REASON_TEXT,
   TRIAGE_TIER_MEANS,
   TRIAGE_TIER_TEXT,
@@ -421,6 +423,62 @@ const triageCommand: CommandDef = {
         );
       if (a.usersElsewhereTotal > 5) print(c.dim(`    and ${a.usersElsewhereTotal - 5} more`));
     }
+    return EXIT.ok;
+  },
+};
+
+/** `--check --build` runs the project's build and tests, each up to the daemon's 20 minutes. */
+const REPAIR_BUILD_TIMEOUT_MS = 45 * 60_000;
+
+const repairCommand: CommandDef = {
+  name: "repair",
+  usage: "lk repair [clashId] [--check] [--build] [--json]",
+  summary:
+    "The exact fix this lane's agent needs for a clash it has to adapt to, and the check that confirms it.",
+  group: "Lanes and clashes",
+  options: [
+    {
+      name: "check",
+      type: "boolean",
+      description: "Re-check the lane after a fix: is the clash gone, with nothing new?",
+    },
+    {
+      name: "build",
+      type: "boolean",
+      description: "With --check, also run the config's build and test commands.",
+    },
+    JSON_OPTION,
+  ],
+  async run(ctx) {
+    const clashId = ctx.positionals[0];
+    if (ctx.values.check) {
+      if (!clashId) {
+        process.stderr.write("Usage: lk repair <clashId> --check [--build]\n");
+        return EXIT.error;
+      }
+      const build = Boolean(ctx.values.build);
+      const outcome = await callDaemon(
+        ctx.cwd,
+        "repairCheck",
+        { cwd: ctx.cwd, clashId, build },
+        { timeoutMs: build ? REPAIR_BUILD_TIMEOUT_MS : 120_000, spawn: spawnDaemonProcess },
+      );
+      if (ctx.json) printJson(outcome);
+      else {
+        const details = [
+          ...(outcome.clashes?.length ? [`new clashes: ${outcome.clashes.join(", ")}`] : []),
+          ...(outcome.step
+            ? [`${outcome.step}${outcome.exitCode !== undefined ? ` exited ${outcome.exitCode}` : ""}`]
+            : []),
+        ];
+        print(`${REPAIR_OUTCOME_TEXT[outcome.outcome]}${details.length ? ` (${details.join("; ")})` : ""}.`);
+      }
+      return outcome.outcome === "resolved" ? EXIT.ok : EXIT.clashes;
+    }
+    const { briefs } = await rpc(ctx, "repair", { cwd: ctx.cwd, ...(clashId ? { clashId } : {}) });
+    if (ctx.json) printJson({ briefs });
+    else if (briefs.length === 0) print("Nothing to repair: no clash breaks this lane's uses.");
+    else print(briefs.map((b) => repairPrompt(b)).join("\n\n---\n\n"));
     return EXIT.ok;
   },
 };
@@ -982,6 +1040,7 @@ export const COMMANDS: CommandDef[] = [
   plan,
   explain,
   triageCommand,
+  repairCommand,
   doctor,
   telemetry,
   mcp,

@@ -1,4 +1,5 @@
 // The daemon's brain, independent of sockets and watchers: lanes, change sets, clashes, claims, sessions.
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -26,6 +27,7 @@ import {
   type ClaimMode,
   type ClaimTarget,
   type Clash,
+  canonicalJson,
   DEFAULT_CONFIG,
   type Decision,
   type Hasher,
@@ -36,6 +38,8 @@ import {
   type MergePlan,
   parseDuration,
   parseSymbolId,
+  type RepairBrief,
+  type RepairOutcome,
   repoIdFromCommonDir,
   repoIdFromRemote,
   SEVERITY_RANK,
@@ -49,6 +53,7 @@ import {
 } from "@lanekeeper/protocol";
 import {
   claimTargetsOverlap,
+  clashUses,
   costOf,
   DEFAULT_PRICING,
   decide,
@@ -61,6 +66,7 @@ import {
   parseCodeowners,
   planItemSize,
   planMerge,
+  repairBrief,
   rulesConfigFrom,
   type TokenUsage,
   triage,
@@ -85,6 +91,35 @@ import {
 } from "@lanekeeper/store";
 import { parse as parseYaml } from "yaml";
 import { parseUsageChunk, parseUsageImport } from "./usage.ts";
+
+/** Most time each of `lk repair --check --build`'s commands may take. */
+const REPAIR_COMMAND_TIMEOUT_MS = 20 * 60_000;
+
+/** Runs one of the project's own commands in the lane's worktree (the developer's machine, their config). */
+function runInLane(
+  command: string,
+  cwd: string,
+  timeoutMs: number,
+): Promise<{ ok: true } | { ok: false; exitCode?: number }> {
+  return new Promise((resolve) => {
+    // shell: true passes the command to cmd.exe verbatim on Windows (spawning cmd /c ourselves re-quotes it, so
+    // node -e "process.exit(3)" ran a string literal and exited 0) and to /bin/sh elsewhere.
+    const child = spawn(command, { cwd, shell: true, stdio: "ignore" });
+    const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
+    child.on("error", () => {
+      clearTimeout(timer);
+      resolve({ ok: false });
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolve(
+        code === 0
+          ? { ok: true }
+          : { ok: false, ...(code !== null && code <= 255 ? { exitCode: code } : {}) },
+      );
+    });
+  });
+}
 
 export interface EngineOptions {
   repoRoot: string;
@@ -310,6 +345,8 @@ export class Engine {
   private ctx: ChangeContext | null = null;
   private readonly lanes = new Map<string, LaneRecord>();
   private readonly changeSets = new Map<string, LaneChangeSet>();
+  /** Per lane, its open clashes and change when `repair` last ran (for `repairCheck`). */
+  private readonly repairBaseline = new Map<string, { clashes: Set<string>; change: string }>();
   private readonly snapshots = new Map<string, string>();
   private readonly now: () => Date;
   private readonly log: (msg: string) => void;
@@ -831,6 +868,87 @@ export class Engine {
   }
 
   /**
+   * Repair briefs for the lane containing cwd (PLAN-V3 F3): its open R2/R3/R6 clashes where it is the side that
+   * adds the broken uses (all of them, or one by id or prefix). Remembers the lane's clashes and change at this
+   * point, so the check after the fix can tell a new clash and an untouched lane apart.
+   */
+  async repair(p: { cwd: string; clashId?: string }): Promise<{ briefs: RepairBrief[] }> {
+    const lane = this.requireLane(p.cwd);
+    await this.refresh([lane.id]);
+    const open = this.selectClashes(lane, {});
+    const wanted = p.clashId ? this.findClash(p.clashId)?.id : undefined;
+    const labels = this.labels();
+    const sets = this.allChangeSets();
+    const baseCommit = this.changeSets.get(lane.id)?.baseCommit ?? lane.baseCommit;
+    const briefs = open
+      .filter((c) => c.lanes[1] === lane.id && (!p.clashId || c.id === wanted))
+      .map((c) =>
+        repairBrief(c, sets, {
+          now: this.iso(),
+          baseCommit,
+          party: (id) => ({ kind: "lane", id, ...(labels[id] ? { label: labels[id] } : {}) }),
+        }),
+      )
+      .filter((b): b is RepairBrief => b !== null);
+    this.repairBaseline.set(lane.id, {
+      clashes: new Set(open.map((c) => c.id)),
+      change: this.changeOf(lane.id),
+    });
+    return { briefs };
+  }
+
+  /**
+   * Re-checks the lane after its agent's fix: `resolved` when the clash no longer breaks any use (it's gone, or an R2
+   * whose calls all fit the new signature now) and no new clash involves the lane.
+   * New means not open when `repair` last ran for the lane; without that (a restarted daemon), every other open
+   * high clash on the lane counts as new, so a fix is never called clean on a guess. With `build`, the config's
+   * build and test commands run in the lane's worktree too.
+   */
+  async repairCheck(p: { cwd: string; clashId: string; build?: boolean }): Promise<RepairOutcome> {
+    const lane = this.requireLane(p.cwd);
+    await this.refresh([lane.id]);
+    const target = this.findClash(p.clashId);
+    const clashId = target?.id ?? p.clashId;
+    const open = this.selectClashes(lane, {});
+    const baseline = this.repairBaseline.get(lane.id);
+    // Still there means it still breaks a use: an R2 whose new calls all fit stays as a warning, but it's fixed.
+    const still = open.find((c) => c.id === clashId);
+    // R6 reports any use of a changed shape: only the project's build or tests can confirm a fix of one.
+    const shapeOnly = still?.rule === "R6";
+    const canConfirm = Boolean(p.build && (this.config.ci.buildCommand || this.config.ci.testCommand));
+    if (still && (shapeOnly ? !canConfirm : clashUses(still, this.allChangeSets())))
+      return {
+        clashId,
+        outcome: baseline && baseline.change === this.changeOf(lane.id) ? "no_change" : "still_clashing",
+      };
+    const fresh = open.filter((c) =>
+      baseline ? !baseline.clashes.has(c.id) : c.severity === "high" && c.id !== clashId,
+    );
+    if (fresh.length) return { clashId, outcome: "new_clash", clashes: fresh.map((c) => c.id).slice(0, 50) };
+    if (p.build) {
+      for (const step of ["build", "test"] as const) {
+        const command = step === "build" ? this.config.ci.buildCommand : this.config.ci.testCommand;
+        if (!command) continue;
+        const r = await runInLane(command, lane.worktreePath, REPAIR_COMMAND_TIMEOUT_MS);
+        if (!r.ok)
+          return {
+            clashId,
+            outcome: step === "build" ? "build_failed" : "test_failed",
+            step,
+            ...(r.exitCode !== undefined ? { exitCode: r.exitCode } : {}),
+          };
+      }
+    }
+    return { clashId, outcome: "resolved" };
+  }
+
+  /** What the lane's change is, as one string: equal before and after means its agent changed nothing. */
+  private changeOf(laneId: string): string {
+    const cs = this.changeSets.get(laneId);
+    return cs ? canonicalJson({ files: cs.files, symbols: cs.symbolChanges, uses: cs.referencesAdded }) : "";
+  }
+
+  /**
    * Blast-radius triage of the lane containing `cwd` (PLAN-V3.md F1): its API changes with their users on main and
    * in the other lanes (team sync included), its special changes, clashes, and files it couldn't fully analyze.
    * Null outside a lane or before the first analysis.
@@ -1178,7 +1296,7 @@ export class Engine {
   async recordEdit(p: {
     cwd: string;
     sessionId?: string;
-  }): Promise<{ clashes: Clash[]; labels: LaneLabels }> {
+  }): Promise<{ laneId: string; clashes: Clash[]; labels: LaneLabels }> {
     const lane = this.requireLane(p.cwd);
     this.touch(lane);
     if (p.sessionId) this.renewClaims(lane.id, p.sessionId);
@@ -1187,7 +1305,7 @@ export class Engine {
     const clashes = p.sessionId
       ? this.unheard(p.sessionId, this.selectClashes(lane, {}))
       : this.lastOpened.filter((c) => c.lanes.includes(lane.id) && c.state === "open");
-    return { clashes, labels: this.labels() };
+    return { laneId: lane.id, clashes, labels: this.labels() };
   }
 
   labels(): LaneLabels {
@@ -1236,12 +1354,14 @@ export class Engine {
    */
   /** Records what the session is doing; unless `quiet`, also hands over high clashes it hasn't heard of. */
   sessionIntent(p: { cwd: string; sessionId: string; intent: string; kind?: AgentKind; quiet?: boolean }): {
+    laneId: string;
     clashes: Clash[];
     labels: LaneLabels;
   } {
     const lane = this.requireLane(p.cwd);
     this.store.setSessionIntent(p.sessionId, lane.id, p.intent, this.iso(), p.kind);
     return {
+      laneId: lane.id,
       clashes: p.quiet ? [] : this.unheard(p.sessionId, this.selectClashes(lane, { severity: "high" })),
       labels: this.labels(),
     };

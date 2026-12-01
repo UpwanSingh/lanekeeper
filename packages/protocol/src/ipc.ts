@@ -88,6 +88,13 @@ export const IpcParams = {
   touching: Where.extend({ file: z.string().min(1), symbol: z.string().optional() }),
   /** Blast-radius triage of the lane containing cwd (PLAN-V3 F1). */
   triage: Where,
+  /** Repair briefs for the lane containing cwd: its R2/R3/R6 clashes where it has to change (PLAN-V3 F3). */
+  repair: Where.extend({ clashId: z.string().min(1).max(100).optional() }),
+  /**
+   * Re-checks the lane after its agent's fix: resolved when the clash is gone and no new one appeared. `build` also
+   * runs the config's build and test commands.
+   */
+  repairCheck: Where.extend({ clashId: z.string().min(1).max(100), build: z.boolean().optional() }),
   suppress: z.object({ clashId: z.string().min(1) }),
   mergePlan: z.object({}).optional(),
   reindex: z.object({}).optional(),
