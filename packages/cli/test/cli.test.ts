@@ -61,6 +61,8 @@ describe("lk triage", () => {
     const out = lk(moscow.dir, "triage").out;
     expect(out).toMatch(/^Blast radius: needs a human {2}Review this one before it lands\./);
     expect(out).toContain("Breaks an API that other code still uses: ts:src/auth.ts#login");
+    // A reason with a detail drops its own full stop before the colon.
+    expect(out).not.toMatch(/\.: /);
     expect(out).toMatch(/main: src\/app\.ts:\d+/);
     expect(out).toMatch(/berlin: src\/report\.ts:3/);
     const json = JSON.parse(lk(moscow.dir, "triage", "--json").out) as {

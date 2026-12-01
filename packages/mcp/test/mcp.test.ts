@@ -227,7 +227,8 @@ describe("lanekeeper mcp", () => {
     await client.callTool({ name: "lanekeeper_clashes", arguments: { refresh: true } });
     const r = await client.callTool({ name: "lanekeeper_triage", arguments: {} });
     expect(text(r)).toMatch(/^Blast radius: needs a human\. Review this one before it lands\./);
-    expect(text(r)).toContain("Breaks another open pull request.");
+    // The reason's full stop gives way to its detail.
+    expect(text(r)).toContain("- Breaks another open pull request: 1 high-severity clash");
     expect((r as { structuredContent?: { tier?: string } }).structuredContent?.tier).toBe("needs_human");
   });
 
