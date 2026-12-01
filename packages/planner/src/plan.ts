@@ -170,7 +170,11 @@ export async function planLanes(
     wave.set(t.id, after.length ? Math.max(...after) + 1 : 0);
   }
   const waves: string[][] = [];
-  for (const [id, w] of wave) (waves[w] ??= []).push(id);
+  for (const [id, w] of wave) {
+    const at = waves[w] ?? [];
+    at.push(id);
+    waves[w] = at;
+  }
   const ordered = [...waves.filter(Boolean), ...unknown.map((id) => [id])];
 
   const planned: PlannedTask[] = tasks.map((t, i) => {
