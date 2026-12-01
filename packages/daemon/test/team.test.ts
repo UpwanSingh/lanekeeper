@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   apiUrl,
+  HOSTED_API_URL,
   NO_SERVER_MESSAGE,
   saveToken,
   shareIntents,
@@ -31,10 +32,10 @@ describe("apiUrl", () => {
     delete process.env.LANEKEEPER_API_URL;
   };
 
-  it("has no default server: without --server, LANEKEEPER_API_URL or a sign-in it refuses", () => {
+  it("uses the hosted service when nothing else is chosen and this machine is signed in nowhere", () => {
     isolated();
-    expect(() => apiUrl()).toThrow(NO_SERVER_MESSAGE);
-    expect(NO_SERVER_MESSAGE).toMatch(/--server <url>.*LANEKEEPER_API_URL/);
+    expect(apiUrl()).toBe(HOSTED_API_URL);
+    expect(HOSTED_API_URL).toBe("https://api.lanekeeper.dev");
   });
 
   it("takes --server, then LANEKEEPER_API_URL, then the one server this machine is signed in to", () => {
@@ -44,10 +45,11 @@ describe("apiUrl", () => {
     process.env.LANEKEEPER_API_URL = "https://env.example/";
     expect(apiUrl()).toBe("https://env.example");
     expect(apiUrl("http://127.0.0.1:8787//")).toBe("http://127.0.0.1:8787");
-    // Signed in to two servers, neither is picked for you.
+    // Signed in to two servers, neither is picked for you, and the hosted service isn't either.
     delete process.env.LANEKEEPER_API_URL;
     saveToken("https://other.example", "t", "sam");
     expect(() => apiUrl()).toThrow(NO_SERVER_MESSAGE);
+    expect(NO_SERVER_MESSAGE).toMatch(/--server <url>.*LANEKEEPER_API_URL/);
   });
 
   it("trims slashes in linear time, whatever the input", () => {
