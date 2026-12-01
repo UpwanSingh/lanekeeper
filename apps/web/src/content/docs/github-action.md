@@ -127,24 +127,26 @@ Each run:
 1. Reads the queue and the open pull requests into the base branch, and works out the
    [blast radius](/docs/triage) of every labeled or queued one against the base branch and the others.
 2. Brings the queue up to date: a closed pull request leaves it, so does one that joined by label and lost it,
-   and a newly labeled one joins. A pull request from a fork is turned away, because the queue would run its code next to a token
-   that can write. Then it orders the queue with the merge plan.
+   and a newly labeled one joins. A pull request from a fork is turned away, because the queue would run its code
+   next to a token that can write. Then it orders the queue with the merge plan.
 3. A pull request whose blast radius needs a human waits for approval: an `APPROVED` review on its current head from
    someone with write or admin access to the repository. A new push drops an earlier approval. Team admins can also
    approve it on the dashboard.
 4. Lands from the front of the line. The first pull request is merged onto the tip of the base branch as a
    throwaway commit, and `build-command` and `test-command` run on it. If it passes, GitHub merges the pull request
    at exactly the commit that was checked. Without build or test commands, Lanekeeper only checks that it still
-   merges cleanly.
-5. If the merge conflicts or a command fails, only that pull request leaves the queue. Lanekeeper comments on it with
-   the step that failed, its exit code and the failing line, and goes on with the next one. The full output stays
-   in your workflow run; the team server only learns the step, the exit code and which pull requests landed before it.
+   merges cleanly. After each landing, the next pull request's blast radius is worked out again on the new base
+   branch; if it now needs a human, it goes back to waiting for approval.
+5. If the merge conflicts or a command fails, only that pull request leaves the queue. Lanekeeper comments on it
+   with the command that failed, its exit code and the line that failed (or that it no longer merges cleanly), and
+   goes on with the next one. The failing line stays on GitHub, in the comment and the run's log; the team server
+   only learns the step, the exit code and which pull requests landed before it.
 
 | Input | Default | Description |
 |---|---|---|
 | `land-label` | `lanekeeper:land` | The label that puts a pull request in the queue. |
 | `merge-method` | `merge` | How pull requests are merged: `merge`, `squash`, or `rebase`. |
-| `land-base` | the pushed branch, else the default branch | The base branch whose queue this run works on. |
+| `land-base` | the event's branch (the pushed branch or the pull request's base), else the default branch | The base branch whose queue this run works on. |
 | `land-max` | `10` | Most pull requests one run lands. |
 | `cloud-token` | none | A `ci`-scoped token from the dashboard. Store it as a repository secret. |
 | `cloud-api-url` | none | Your team server's address. Nothing is sent anywhere without it. |
