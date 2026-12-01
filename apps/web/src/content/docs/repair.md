@@ -15,7 +15,7 @@ Repair covers the three clashes an edit at your own call sites can fix:
 |---|---|---|
 | R2 SIGNATURE_BREAK | A function's or constructor's signature | Your calls, to the new form |
 | R3 REMOVED_DEPENDENCY | A symbol was removed, renamed or moved | Your uses, to the new name, or away from it |
-| R6 TYPE_SHAPE_CHANGE | A type's or class's shape | Your uses of its fields |
+| R6 TYPE_SHAPE_CHANGE | A type's or class's shape | Your uses of its fields (confirmed by your build or tests) |
 
 The other clashes (two lanes editing the same lines, migrations, dependencies and the rest) need people to agree,
 so Lanekeeper keeps telling you what to coordinate instead.
@@ -38,6 +38,10 @@ so Lanekeeper keeps telling you what to coordinate instead.
 | Build failed, tests failed | With `--build`, the configured build or tests fail with the change |
 | Timed out, agent failed, no change | The agent didn't finish, stopped with an error, or changed nothing |
 
+A changed shape (R6) is the exception: Lanekeeper reports every use of a changed type, so it can't tell a fixed use
+from a broken one. Its fix is confirmed only with `--build` and a build or test command in your config that passes;
+without them the check answers Still clashing.
+
 A clash clears when your lane no longer produces it; the check re-analyzes the lane and tells you whether it's
 gone (Fixed). With team sync, the team's room then records it as resolved. Any other outcome means the clash is
 still there, and your agent or you decide what's next.
@@ -51,7 +55,9 @@ $ lk repair --check <clash id>  # re-check after the fix
 $ lk repair --check <clash id> --build   # also run the build and test commands from the config
 ```
 
-Add `--json` to any of them for the structured brief or outcome. In an MCP client, the tools are
+Add `--json` to any of them for the structured brief or outcome. `--build` runs the commands in your lane's worktree
+as it is, without the other lane's change, so a fix that relies on the new types may only build once that change
+has landed. In an MCP client, the tools are
 `lanekeeper_repair` (optional `clashId`) and `lanekeeper_repair_check` (`clashId`, optional `build`).
 
 ## What the agent sees
