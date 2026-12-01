@@ -1,7 +1,7 @@
 ---
 title: Repair
 description: When another change breaks an API your lane uses, Lanekeeper briefs your agent with the exact facts and checks its fix.
-availability: In the CLI and the MCP server
+availability: In the CLI, the MCP server and the GitHub Action
 ---
 
 When another lane or pull request changes an API that your lane has just started using, Lanekeeper already warns
@@ -59,6 +59,66 @@ Add `--json` to any of them for the structured brief or outcome. `--build` runs 
 as it is, without the other lane's change, so a fix that relies on the new types may only build once that change
 has landed. In an MCP client, the tools are
 `lanekeeper_repair` (optional `clashId`) and `lanekeeper_repair_check` (`clashId`, optional `build`).
+
+## In CI
+
+The [GitHub Action](/docs/github-action) can run the same loop on a pull request with `mode: repair`: when the pull
+request adds uses of an API that another open pull request changes, Lanekeeper runs your own agent on the brief and
+pushes its fix only when it checks out.
+
+```yaml
+# .github/workflows/lanekeeper-repair.yml
+name: Lanekeeper repair
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  repair:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: UpwanSingh/lanekeeper-action@v1
+        with:
+          mode: repair
+          repair-command: claude -p "$(cat "$LANEKEEPER_REPAIR_PROMPT_FILE")"
+          repair-env: ANTHROPIC_API_KEY
+          build-command: npm ci && npm run build
+          test-command: npm test
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+```
+
+1. Lanekeeper compares the pull request with the other open ones and writes a brief for each clash where its own
+   uses broke. Pull requests from forks are skipped: their code would run next to your agent's key.
+2. Your agent runs in a throwaway clone of the pull request's head, with the prompt in the file
+   `$LANEKEEPER_REPAIR_PROMPT_FILE`. It gets the build environment plus only the variables `repair-env` names, and
+   never the job's token.
+3. Lanekeeper checks the result itself: the clashes no longer break a use, nothing new clashes, and the build and
+   tests pass on the base branch with the pull requests it adapts to merged in, as it will be when it lands after
+   them. A changed shape (R6) needs a build or test command to be confirmed at all.
+4. Only then is the fix pushed to the pull request's branch. A wrong fix, a timeout or an agent error pushes nothing,
+   and a comment on the pull request says what happened.
+
+| Input | Default | Description |
+|---|---|---|
+| `repair-command` | none | Runs your agent headless on the prompt in `$LANEKEEPER_REPAIR_PROMPT_FILE`. |
+| `repair-env` | none | Comma-separated names of the variables your agent needs, such as its API key. Build and test commands never get them. |
+| `repair-timeout-minutes` | `15` | Time limit for the agent. A timed-out agent pushes nothing. |
+| `repair-push` | `true` | With `false`, Lanekeeper only reports whether the agent's fix would pass. |
+
+The output `repair-outcome` is one of the outcomes above (`resolved`, `still_clashing`, `new_clash`, `build_failed`,
+`test_failed`, `timed_out`, `agent_failed`, `no_change`). The push needs `contents: write` and uses the credentials
+`actions/checkout` saved. A push made with the workflow's own token doesn't start new workflow runs; give
+`actions/checkout` a token of your own (a fine-grained personal access token or a GitHub App token) if you want your
+checks to run again on the fixed commit. Lanekeeper has already run the build and tests on it.
 
 ## What the agent sees
 
