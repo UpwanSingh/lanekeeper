@@ -131,8 +131,9 @@ type Call = <M extends IpcMethod>(m: M, params: IpcParamsOf<M>) => Promise<IpcRe
 /** What a hook has to say, before it is put in the agent's format. */
 type Reply = { deny: string } | { context: string } | null;
 
-function clashContext(heading: string, clashes: Clash[], labels: LaneLabels): Reply {
-  return clashes.length ? { context: `${heading}\n\n${clashMessages(clashes, labels)}` } : null;
+/** `self` is the agent's lane: it gets the repair line for clashes where its own uses broke. */
+function clashContext(heading: string, clashes: Clash[], labels: LaneLabels, self?: string): Reply {
+  return clashes.length ? { context: `${heading}\n\n${clashMessages(clashes, labels, self)}` } : null;
 }
 
 /** How one agent's hooks talk: its payload (in Claude Code's terms) and the JSON it expects back. */
@@ -296,7 +297,7 @@ async function handle(event: string, p: Payload, tool: ToolFiles, call: Call, ag
         kind: agent.kind,
         ...(agent.promptContext ? {} : { quiet: true }),
       });
-      return clashContext("New since your last message:", r.clashes, r.labels);
+      return clashContext("New since your last message:", r.clashes, r.labels, r.laneId);
     }
     case "pre-tool-use": {
       // One tool call can change several files (a Codex patch): each is checked, and the first block wins.
@@ -319,12 +320,19 @@ async function handle(event: string, p: Payload, tool: ToolFiles, call: Call, ag
     case "post-tool-use": {
       const clashes = new Map<string, Clash>();
       let labels: LaneLabels = {};
+      let self: string | undefined;
       for (const file of files) {
         const r = await call("recordEdit", { cwd: dirname(file), ...session, file });
         for (const c of r.clashes) clashes.set(c.id, c);
         labels = { ...labels, ...r.labels };
+        self ??= r.laneId;
       }
-      return clashContext("Your last edit created a clash with another lane:", [...clashes.values()], labels);
+      return clashContext(
+        "Your last edit created a clash with another lane:",
+        [...clashes.values()],
+        labels,
+        self,
+      );
     }
     case "session-end": {
       if (p.session_id)

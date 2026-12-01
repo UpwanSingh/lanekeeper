@@ -20,6 +20,8 @@ import {
   claimTargetText,
   type IpcMethod,
   type IpcParamsOf,
+  REPAIR_OUTCOME_TEXT,
+  repairPrompt,
   TRIAGE_REASON_TEXT,
   TRIAGE_TIER_MEANS,
   TRIAGE_TIER_TEXT,
@@ -370,6 +372,53 @@ function buildServer(opts: McpOptions): { server: McpServer; endSession(): Promi
           })),
         };
         return ok(lines.join("\n"), structured);
+      }),
+  );
+
+  // The repair loop (M17, ADR 0033): briefs for the clashes where this lane's own uses broke, and the engine's
+  // re-check after the agent's fix. Briefs hold only this lane's uses and the changed symbol.
+  server.registerTool(
+    "lanekeeper_repair",
+    {
+      title: "Repair brief",
+      description:
+        "When another change breaks an API this lane uses: exactly what changed and which of this lane's lines to update. Fix only those lines, then call lanekeeper_repair_check.",
+      inputSchema: {
+        clashId: z
+          .string()
+          .min(1)
+          .max(100)
+          .optional()
+          .describe("One clash; without it, every clash this lane can repair"),
+      },
+    },
+    ({ clashId }) =>
+      safe(async () => {
+        const { briefs } = await call("repair", { cwd: opts.cwd, ...(clashId ? { clashId } : {}) });
+        if (!briefs.length) return ok("Nothing to repair: no clash breaks this lane's uses.", { briefs });
+        return ok(briefs.map(repairPrompt).join("\n\n---\n\n"), { briefs });
+      }),
+  );
+
+  server.registerTool(
+    "lanekeeper_repair_check",
+    {
+      title: "Check a repair",
+      description:
+        "After fixing this lane's uses for a clash: re-analyzes the lane and says whether the clash is gone and nothing new clashes.",
+      inputSchema: {
+        clashId: z.string().min(1).max(100).describe("The clash from lanekeeper_repair"),
+        build: z.boolean().optional().describe("Also run the build and test commands from the config"),
+      },
+    },
+    ({ clashId, build }) =>
+      safe(async () => {
+        const o = await call("repairCheck", { cwd: opts.cwd, clashId, ...(build ? { build } : {}) });
+        const details = [
+          ...(o.clashes?.length ? [`new clashes: ${o.clashes.join(", ")}`] : []),
+          ...(o.step ? [`${o.step}${o.exitCode !== undefined ? ` exited ${o.exitCode}` : " failed"}`] : []),
+        ];
+        return ok(`${REPAIR_OUTCOME_TEXT[o.outcome]}${details.length ? ` (${details.join("; ")})` : ""}.`, o);
       }),
   );
 

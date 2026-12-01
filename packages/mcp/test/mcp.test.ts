@@ -64,6 +64,8 @@ describe("lanekeeper mcp", () => {
       "lanekeeper_clashes",
       "lanekeeper_merge_plan",
       "lanekeeper_release",
+      "lanekeeper_repair",
+      "lanekeeper_repair_check",
       "lanekeeper_report_usage",
       "lanekeeper_status",
       "lanekeeper_triage",
@@ -236,6 +238,8 @@ describe("lanekeeper mcp", () => {
 
   it("rejects invalid arguments with a validation error instead of crashing", async () => {
     const { client } = await connect();
+    // A repair check names its clash.
+    expect((await client.callTool({ name: "lanekeeper_repair_check", arguments: {} })).isError).toBe(true);
     const r = await client.callTool({ name: "lanekeeper_claim", arguments: { target: "", intent: "x" } });
     expect(r.isError).toBe(true);
     const again = await client.callTool({ name: "lanekeeper_status", arguments: {} });
