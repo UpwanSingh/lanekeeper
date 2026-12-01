@@ -74,6 +74,32 @@ describe("lk triage", () => {
   });
 });
 
+describe("lk repair", () => {
+  it("prints the brief for the lane that has to adapt, and confirms the fix with --check", () => {
+    const { moscow, berlin } = fixture();
+    expect(lk(moscow.dir, "repair").out.trim()).toBe("Nothing to repair: no clash breaks this lane's uses.");
+    const out = lk(berlin.dir, "repair").out;
+    expect(out).toContain("<facts>");
+    expect(out).toContain("- src/report.ts:3 (a call with 1 argument; it now takes 2)");
+    const clashId = /lk repair --check (\w+)/.exec(out)?.[1] ?? "";
+    expect(clashId).not.toBe("");
+    const json = JSON.parse(lk(berlin.dir, "repair", "--json").out) as { briefs: { clashId: string }[] };
+    expect(json.briefs.map((b) => b.clashId)).toEqual([clashId]);
+    // Not fixed yet: exit 1 and the shared sentence.
+    const before = lk(berlin.dir, "repair", clashId, "--check");
+    expect(before.code).toBe(1);
+    expect(before.out).toMatch(/^Not fixed: the agent didn't change anything\./);
+    berlin.write({
+      "src/report.ts":
+        'import { login } from "./auth";\n\nexport const report = () => login("a", { remember: false });\n',
+    });
+    const after = lk(berlin.dir, "repair", clashId, "--check", "--json");
+    expect(after.code).toBe(0);
+    expect(JSON.parse(after.out)).toEqual({ clashId, outcome: "resolved" });
+    expect(lk(berlin.dir, "repair", "--check").code).toBe(2);
+  });
+});
+
 describe("lk on a three-worktree repository", () => {
   it("shows lanes and the signature-break clash, auto-starting the daemon", async () => {
     const { repo, berlin } = fixture();

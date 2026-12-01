@@ -44,6 +44,70 @@ function breakLogin(engine: Engine, moscow: FixtureRepo | ReturnType<FixtureRepo
   return engine.refresh();
 }
 
+describe("Engine repair (PLAN-V3 F3)", () => {
+  const REPORT = 'import { login } from "./auth";\n\nexport const r = () => login("a");\n';
+
+  it("briefs the lane that has to change, and confirms a fix only when the engine agrees", async () => {
+    const { engine, moscow, berlin } = await setup();
+    berlin.write({ "src/report.ts": REPORT });
+    await breakLogin(engine, moscow);
+    // moscow changes login; it isn't the side that adapts.
+    expect((await engine.repair({ cwd: moscow.dir })).briefs).toEqual([]);
+    const { briefs } = await engine.repair({ cwd: berlin.dir });
+    expect(briefs).toHaveLength(1);
+    const brief = briefs[0]!;
+    expect(brief).toMatchObject({
+      rule: "R2",
+      subject: { kind: "lane", id: engine.laneFor(berlin.dir)?.id },
+      cause: { kind: "lane", id: engine.laneFor(moscow.dir)?.id },
+      symbol: { id: "ts:src/auth.ts#login", arityAfter: { min: 2, max: 2 } },
+      uses: [{ file: "src/report.ts", line: 3, usage: "call", argCount: 1 }],
+    });
+    expect(brief.symbol.signature).toContain("opts: { remember: boolean }");
+    expect(
+      (await engine.repair({ cwd: berlin.dir, clashId: brief.clashId.slice(0, 8) })).briefs,
+    ).toHaveLength(1);
+
+    // Nothing changed yet, then a wrong fix, then the right one.
+    expect(await engine.repairCheck({ cwd: berlin.dir, clashId: brief.clashId })).toEqual({
+      clashId: brief.clashId,
+      outcome: "no_change",
+    });
+    berlin.write({ "src/report.ts": REPORT.replace('login("a")', 'login("b")') });
+    expect((await engine.repairCheck({ cwd: berlin.dir, clashId: brief.clashId })).outcome).toBe(
+      "still_clashing",
+    );
+    berlin.write({ "src/report.ts": REPORT.replace('login("a")', 'login("a", { remember: false })') });
+    expect(await engine.repairCheck({ cwd: berlin.dir, clashId: brief.clashId })).toEqual({
+      clashId: brief.clashId,
+      outcome: "resolved",
+    });
+  });
+
+  it("doesn't call a fix clean when it creates a new clash, or when the tests fail with --build", async () => {
+    const { engine, moscow, berlin } = await setup('ci:\n  testCommand: node -e "process.exit(3)"\n');
+    berlin.write({ "src/report.ts": REPORT });
+    await breakLogin(engine, moscow);
+    const [brief] = (await engine.repair({ cwd: berlin.dir })).briefs;
+    // The "fix" edits login itself, which moscow changes too: the call is gone, a new clash is there.
+    berlin.write({
+      "src/report.ts": "export const r = () => true;\n",
+      "src/auth.ts": AUTH.replace("user.length > 0", "user.length > 1"),
+    });
+    const outcome = await engine.repairCheck({ cwd: berlin.dir, clashId: brief!.clashId });
+    expect(outcome.outcome).toBe("new_clash");
+    expect(outcome.clashes?.length).toBeGreaterThan(0);
+    berlin.write({ "src/auth.ts": AUTH });
+    await engine.repair({ cwd: berlin.dir });
+    expect(await engine.repairCheck({ cwd: berlin.dir, clashId: brief!.clashId, build: true })).toEqual({
+      clashId: brief!.clashId,
+      outcome: "test_failed",
+      step: "test",
+      exitCode: 3,
+    });
+  });
+});
+
 describe("Engine triage", () => {
   it("triages a lane against main and the other lanes (PLAN-V3 F1)", async () => {
     const { engine, moscow, berlin } = await setup();
