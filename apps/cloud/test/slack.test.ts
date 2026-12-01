@@ -1,6 +1,7 @@
 // Slack through the real Worker and room: install (OAuth v2 with a signed state), pick a channel, then a new high
-// clash and a breaking pull request each post one Block Kit message to a mock Slack API.
-import type { ServerMessage } from "@lanekeeper/protocol";
+// clash, a breaking pull request, and the landing queue's landings and removals each post one Block Kit message
+// to a mock Slack API.
+import type { LandingEntry, LandingQueue, ServerMessage } from "@lanekeeper/protocol";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { api, type Cloud, type Session, startCloud } from "./harness.ts";
 import { type MockServer, mockServer } from "./mock-server.ts";
@@ -259,5 +260,55 @@ describe("Slack", () => {
     const posts = slack.requests.filter((r) => r.path === "/chat.postMessage");
     expect(posts).toHaveLength(2);
     expect(JSON.parse(posts[1]!.body).text).toMatch(/^Pull request #7 in acme\/app breaks/);
+  });
+
+  it("announces what the landing queue lands or takes out itself, once each, and not a person's removal", async () => {
+    const posts = () => slack.requests.filter((r) => r.path === "/chat.postMessage");
+    const before = posts().length;
+    const path = `/v1/repos/${repoId}/queue`;
+    const at = "2026-12-01T10:00:00.000Z";
+    const e = (pr: number, over: Partial<LandingEntry> = {}): LandingEntry => ({
+      pr,
+      headSha: "d".repeat(40),
+      state: "queued",
+      via: "label",
+      tier: "contained",
+      enqueuedAt: at,
+      updatedAt: at,
+      attempts: 0,
+      ...over,
+    });
+    let q = (await (await api(cloud, token, "GET", path)).json()) as LandingQueue;
+    const put = async (entries: LandingEntry[]) => {
+      const res = await api(cloud, token, "PUT", path, { ...q, entries });
+      expect(res.status).toBe(200);
+      q = (await res.json()) as LandingQueue;
+    };
+    const landed = e(20, { state: "landed", attempts: 1 });
+    const failed = e(21, {
+      state: "removed",
+      attempts: 1,
+      removedBecause: "failed_together",
+      failure: { step: "test", exitCode: 1, with: [20] },
+      runUrl: "https://github.com/acme/app/actions/runs/5",
+    });
+    await put([e(20), e(21), e(22)]);
+    await put([e(20, { state: "testing", attempts: 1 }), e(21), e(22)]);
+    await put([e(20, { state: "merging", attempts: 1 }), e(21), e(22)]);
+    await put([e(21), e(22), landed]);
+    await put([e(21, { state: "testing", attempts: 1 }), e(22), landed]);
+    await put([e(22), landed, failed]);
+    // Taken out by a person: the channel isn't told.
+    await put([landed, failed, e(22, { state: "removed", removedBecause: "dequeued" })]);
+    await until(() => posts().length === before + 2);
+    await new Promise((r) => setTimeout(r, 300));
+    const sent = posts()
+      .slice(before)
+      .map((p) => JSON.parse(p.body) as { text: string; blocks: unknown[] });
+    expect(sent.map((m) => m.text).sort()).toEqual([
+      "#20 landed on main in acme/app",
+      "#21 left the landing queue for main in acme/app: tests failed after #20 landed (exit 1)",
+    ]);
+    expect(JSON.stringify(sent)).toContain("/landing");
   });
 });
