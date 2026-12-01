@@ -948,6 +948,11 @@ export class Engine {
     return cs ? canonicalJson({ files: cs.files, symbols: cs.symbolChanges, uses: cs.referencesAdded }) : "";
   }
 
+  /** The lane's latest change set as analyzed (read-only; null before its first analysis). For the bench and tools. */
+  changeSetOf(laneId: string): Readonly<LaneChangeSet> | null {
+    return this.changeSets.get(laneId) ?? null;
+  }
+
   /** Most symbol ids one name resolves to: a name that common doesn't point at one thing. */
   private static readonly MAX_IDS_PER_NAME = 20;
 

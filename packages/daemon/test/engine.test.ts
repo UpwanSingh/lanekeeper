@@ -126,6 +126,10 @@ describe("Engine lookups for the lane planner (PLAN-V3 F4)", () => {
     });
     expect(r.files).toEqual(["src/auth.ts"]);
     expect(r.baseCommit).toMatch(/^[0-9a-f]{40}$/);
+    // The bench reads a lane's real change set to score the planner's predictions.
+    const lane = engine.laneFor(berlin.dir)!;
+    expect(engine.changeSetOf(lane.id)).toMatchObject({ laneId: lane.id, files: [] });
+    expect(engine.changeSetOf("no-such-lane")).toBeNull();
   });
 
   it("finds the files that change together with a path on main", async () => {
