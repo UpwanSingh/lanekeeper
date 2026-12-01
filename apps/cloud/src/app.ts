@@ -1,6 +1,12 @@
 // The Lanekeeper API (PLAN.md §18–19), version 1. Inputs are zod-validated; errors are `{ error: { code, message } }`.
 import { zValidator } from "@hono/zod-validator";
-import { AgentKindSchema, TelemetryEventSchema, TriageReportSchema } from "@lanekeeper/protocol";
+import {
+  AgentKindSchema,
+  type LandingQueue,
+  LandingQueueSchema,
+  TelemetryEventSchema,
+  TriageReportSchema,
+} from "@lanekeeper/protocol";
 import { EMPTY_POLICY, evaluateCi, evaluateEdit, type Policy, parsePolicy } from "@lanekeeper/rules/policy";
 import { GitHub, generateState } from "arctic";
 import { type Context, Hono } from "hono";
@@ -52,6 +58,15 @@ import {
 import { d1 } from "./db.ts";
 import { addDomain, type DomainRow, orgForEmail, recordFor, verifyDomain } from "./domains.ts";
 import { inBackground, reportError } from "./errors.ts";
+import {
+  type DashboardAction,
+  dashboardMove,
+  latestBase,
+  listEvents,
+  readQueue,
+  refuseWrite,
+  writeQueue,
+} from "./landing.ts";
 import { clientKey, edgeRateLimit, isLoopback, rateLimit, tokenBucket } from "./ratelimit.ts";
 import { createScimToken, scim, scimUserByEmail } from "./scim.ts";
 import { ciBreakMessage, notify, parseSettings, SLACK_SCOPES, slackApi } from "./slack.ts";
@@ -1353,6 +1368,156 @@ app.get("/repos/:repoId/ci-reports", requireAuth("read"), async (c) => {
     }),
   });
 });
+
+// ---- the landing queue (M16, ADR 0032): the Action runs it in the customer's CI and keeps its state here
+
+/** Which base branch's queue: the one named, else the one written last, else `main` until the Action's first run. */
+const BaseQuery = z.object({ base: z.string().min(1).max(255).optional() });
+
+/** The repository in the route for a queue route: a member's, on the Team plan; otherwise the refusal. */
+async function queueRepo(c: Context<App>) {
+  const repo = await memberRepo(c);
+  if (!repo) return apiError(c, 404, "not_found", "No such repository.");
+  if (!(await orgPlanAllows(c, repo.org_id, "team")))
+    return apiError(
+      c,
+      403,
+      "plan_required",
+      "The landing queue needs the Team plan (the trial has ended). The Action keeps running its checks.",
+    );
+  return repo;
+}
+
+app.get("/repos/:repoId/queue", requireAuth("read", "ci"), valid("query", BaseQuery), async (c) => {
+  const repo = await queueRepo(c);
+  if (repo instanceof Response) return repo;
+  const db = d1(c.env.DB);
+  const base = c.req.valid("query").base ?? (await latestBase(db, repo.id)) ?? "main";
+  return c.json(await readQueue(db, repo.id, base));
+});
+
+/** A refused queue write carries the stored queue, so the Action can read it and start again. */
+const queueConflict = (c: Context<App>, code: string, message: string, queue: LandingQueue) =>
+  c.json({ error: { code, message }, queue }, 409);
+
+app.put("/repos/:repoId/queue", requireAuth("ci"), json(LandingQueueSchema), async (c) => {
+  // People change the queue through the dashboard's moves below, which the server makes itself.
+  if (principal(c).kind === "session")
+    return apiError(
+      c,
+      403,
+      "forbidden",
+      "Use Approve, Land and Remove; the Action writes the queue with a ci token.",
+    );
+  const repo = await queueRepo(c);
+  if (repo instanceof Response) return repo;
+  const next = c.req.valid("json");
+  const db = d1(c.env.DB);
+  const stored = await readQueue(db, repo.id, next.baseRef);
+  if (next.version !== stored.version)
+    return queueConflict(c, "stale_version", "The queue changed since it was read; read it again.", stored);
+  const refused = refuseWrite(stored, next);
+  if (refused) return queueConflict(c, "bad_move", refused, stored);
+  const saved = await writeQueue(db, repo.org_id, principal(c).userId, stored, next);
+  if (!saved)
+    return queueConflict(
+      c,
+      "stale_version",
+      "The queue changed since it was read; read it again.",
+      await readQueue(db, repo.id, next.baseRef),
+    );
+  return c.json(saved);
+});
+
+app.get(
+  "/repos/:repoId/queue/events",
+  requireAuth("read", "ci"),
+  valid("query", z.object({ since: z.iso.datetime().optional() })),
+  async (c) => {
+    const repo = await queueRepo(c);
+    if (repo instanceof Response) return repo;
+    const since = c.req.valid("query").since ?? new Date(Date.now() - 30 * 86_400_000).toISOString();
+    return c.json({ events: await listEvents(d1(c.env.DB), repo.id, since) });
+  },
+);
+
+/**
+ * The dashboard's Approve (owners and admins), Land and Remove (any member): the server makes the move on the stored
+ * queue with the same version check as the Action's writes, so a click and a workflow run can't both win.
+ */
+app.post(
+  "/repos/:repoId/queue/:pr/:action{approve|land|remove}",
+  requireAuth(),
+  valid("query", BaseQuery),
+  async (c) => {
+    const p = principal(c);
+    if (p.kind !== "session")
+      return apiError(
+        c,
+        403,
+        "forbidden",
+        "Approve, land and remove from the dashboard; the Action writes with PUT.",
+      );
+    const pr = Number(c.req.param("pr"));
+    if (!Number.isSafeInteger(pr) || pr <= 0)
+      return apiError(c, 400, "bad_request", "pr: a pull request number.");
+    const action = c.req.param("action") as DashboardAction;
+    const repo = await queueRepo(c);
+    if (repo instanceof Response) return repo;
+    const db = d1(c.env.DB);
+    let login: string | undefined;
+    if (action === "approve") {
+      const role = await roleIn(db, repo.org_id, p.userId);
+      if (!role || !canManage(role))
+        return apiError(
+          c,
+          403,
+          "forbidden",
+          "Only owners and admins approve here; anyone can approve on GitHub.",
+        );
+      const user = await getUser(db, p.userId);
+      // approvedBy is a GitHub login; SSO-only accounts (negative ids) approve with a review on GitHub instead.
+      if (!user || user.github_id <= 0)
+        return apiError(
+          c,
+          403,
+          "forbidden",
+          "Approve with a GitHub account, or with an approving review on GitHub.",
+        );
+      login = user.login;
+    }
+    let checked: { headSha: string; tier?: NonNullable<LandingQueue["entries"][number]["tier"]> } | undefined;
+    if (action === "land") {
+      const row = (await latestCiReports(db, repo.id)).find((r) => r.pr_number === pr);
+      if (row) {
+        const triage = TriageReportSchema.safeParse((JSON.parse(row.json) as { triage?: unknown }).triage);
+        checked = { headSha: row.head_sha, ...(triage.success ? { tier: triage.data.tier } : {}) };
+      }
+    }
+    const base = c.req.valid("query").base ?? (await latestBase(db, repo.id)) ?? "main";
+    // A workflow run may write in between; read and apply again a few times before giving up.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const stored = await readQueue(db, repo.id, base);
+      const moved = dashboardMove(stored, action, pr, {
+        now: new Date().toISOString(),
+        ...(login ? { login } : {}),
+        ...(checked ? { checked } : {}),
+      });
+      if ("status" in moved) return apiError(c, moved.status, moved.code, moved.message);
+      const next = LandingQueueSchema.parse(moved);
+      const saved = await writeQueue(db, repo.org_id, p.userId, stored, next);
+      if (!saved) continue;
+      if (action !== "remove")
+        await appendAudit(db, repo.org_id, action === "land" ? "queue.joined" : "queue.approved", p.userId, {
+          repoId: repo.id,
+          baseRef: base,
+          prNumber: pr,
+        });
+      return c.json(saved);
+    }
+    return apiError(c, 409, "stale_version", "The queue kept changing; try again.");
+  },
+);
 
 app.get(
   "/repos/:repoId/history",

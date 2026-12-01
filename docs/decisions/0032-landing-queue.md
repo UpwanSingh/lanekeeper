@@ -64,21 +64,29 @@ Action reads again (optimistic concurrency, one D1 row per queue).
 ### API (Team plan; ci-scoped token writes, read scope reads)
 
 - `GET /v1/repos/:repoId/queue?base=<ref>` → `LandingQueue` (an empty queue at version 0 when none exists).
-- `PUT /v1/repos/:repoId/queue` body `LandingQueue` with the version read → `200` with the stored queue (version+1)
-  or `409 stale_version` with the current one. The server validates the state machine against the stored queue:
-  every entry's move must pass `canTransition`.
+  Without `base`, the queue written last, else `main` until the Action's first run (the dashboard doesn't know the
+  default branch).
+- `PUT /v1/repos/:repoId/queue` body `LandingQueue` with the version read (ci token only) → `200` with the stored queue
+  (version+1), or `409` with `{ error, queue }` (the stored queue, so the Action reads it and starts again):
+  `stale_version` when another write came first, `bad_move` when an entry's move fails `canTransition`, a new entry
+  joins in any state but `queued` or `waiting_approval`, a live entry disappears without being removed, or a landed
+  or removed entry is rewritten. Final entries may drop off the end. An entry is its pull request plus `enqueuedAt`.
+  Storage: one D1 row per repository and base branch (`landing_queues`, migration 0012), updated only where its
+  version is still the one read.
 - `GET /v1/repos/:repoId/queue/events?since=<iso>` → `{ events: LandingEvent[] }`, landed and removed entries over
   time, for the dashboard's Landing view and the weekly report. Audit: `queue.landed` and `queue.removed` events.
 
 Dashboard (session cookie and CSRF, like every dashboard write):
 
 - `POST /v1/repos/:repoId/queue/:pr/approve`: team admin or owner. `waiting_approval` → `queued`, sets
-  `approvedBy` to the user's GitHub login. Audit `queue.approved`.
-- `POST /v1/repos/:repoId/queue/:pr/land`: any member. Adds the pull request as `via: "dashboard"` (as
-  `waiting_approval` when its last triage says `needs_human` or there is none). Audit `queue.joined`.
+  `approvedBy` to the user's GitHub login. An SSO-only account has no GitHub login and approves with a review on
+  GitHub instead. Audit `queue.approved`.
+- `POST /v1/repos/:repoId/queue/:pr/land`: any member. Adds the pull request as `via: "dashboard"` with the head
+  commit and tier of its latest CI report (`404 not_checked` before the Action has checked it), as `waiting_approval`
+  unless that triage says `contained` or `coordinated`. Audit `queue.joined`.
 - `POST /v1/repos/:repoId/queue/:pr/remove`: any member. → `removed` (`dequeued`). Audit `queue.removed`.
 
-The server makes these moves itself on the stored queue (same version check and `canTransition`), so a dashboard
+All three take `?base=` like the GET. The server makes these moves itself on the stored queue (same version check and `canTransition`), so a dashboard
 click and a workflow run can't both win. The Action picks the change up on its next run.
 
 ## Consequences
