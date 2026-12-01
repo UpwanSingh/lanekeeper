@@ -82,9 +82,11 @@ const badge = { contained: "badge-safe", coordinated: "badge-warn", needs_human:
   <pre tabindex="0"><code>{`$ lk triage
 Blast radius: needs a human  Review this one before it lands.
   - Breaks an API that other code still uses: ts:src/auth.ts#login
+  - Has a high-severity clash with another lane or pull request: 1 high-severity clash
+
 API changes
-  ts:src/auth.ts#login (signature changed): 1 updated here, 2 elsewhere
-    main: src/profile.ts:9
+  ts:src/auth.ts#login (signature changed): 0 updated here, 2 elsewhere
+    main: src/profile.ts:4
     berlin: src/report.ts:4`}</code></pre>
   <p>
     Agents get the same answer from the MCP tool <code>lanekeeper_triage</code> (no arguments): the tier, the
