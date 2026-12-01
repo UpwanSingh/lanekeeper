@@ -21,6 +21,9 @@ export const PLANS: Plan[] = [
       "CLI, daemon and clash rules",
       "Claude Code hooks and plugin, Cursor and Codex hooks, MCP server",
       "Claims and merge plan",
+      "Blast radius of every lane and pull request",
+      "Lane planner: which tasks can run in parallel, before agents start",
+      "Repair briefs your own agent fixes from, checked before they count",
       "GitHub Action on public repositories",
     ],
     cta: { label: "Install", href: "/docs/quick-start" },
@@ -35,6 +38,7 @@ export const PLANS: Plan[] = [
     includes: [
       "Everything in Free",
       "Cross-machine lane sync",
+      "Landing queue: labelled pull requests land in a safe order, each built and tested on the current base",
       "Dashboard and Slack alerts",
       "GitHub Action on private repositories",
       "90 days of history",
