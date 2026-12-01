@@ -55,6 +55,25 @@ export type RemovedBecause = z.infer<typeof RemovedBecauseSchema>;
 
 export const MAX_QUEUE_ENTRIES = 100;
 
+/**
+ * Why a combined run failed, in Lanekeeper's own words: the step, its exit code and the pull requests it ran with.
+ * Never the command's output, which can contain code; that stays in the pull request comment on GitHub.
+ */
+export const LandingFailureSchema = z.strictObject({
+  step: z.enum(["build", "test", "merge"]),
+  exitCode: z.number().int().min(-1).max(255).optional(),
+  /** The other pull requests in the combined run. */
+  with: z.array(z.number().int().positive()).max(MAX_QUEUE_ENTRIES),
+});
+export type LandingFailure = z.infer<typeof LandingFailureSchema>;
+
+/** A GitHub login, as GitHub allows them. */
+const GITHUB_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
+/** The workflow run of a testing or failed entry, on GitHub only. */
+const RUN_URL = /^https:\/\/github\.com\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/actions\/runs\/\d+$/;
+/** States in which a pull request is past the point a person must have agreed to. */
+const PAST_APPROVAL = new Set<LandingState>(["testing", "merging", "landed"]);
+
 export const LandingEntrySchema = z
   .strictObject({
     pr: z.number().int().positive(),
@@ -69,12 +88,43 @@ export const LandingEntrySchema = z
     /** Combined runs it has been part of. */
     attempts: z.number().int().min(0).max(1000),
     removedBecause: RemovedBecauseSchema.optional(),
-    /** One line for people (a failing command's first line, say); never code. */
-    note: z.string().max(300).optional(),
+    /** Set when it failed together with others or didn't merge (removed for failed_together or conflicts). */
+    failure: LandingFailureSchema.optional(),
+    /** Who approved it, for a pull request that needs a human (a GitHub login, from a review or the dashboard). */
+    approvedBy: z.string().regex(GITHUB_LOGIN).optional(),
+    /** The workflow run that tested it or found it failing. */
+    runUrl: z.string().regex(RUN_URL).optional(),
+    /** Pull requests the merge planner puts before it (an API change it uses, an earlier migration). */
+    after: z.array(z.number().int().positive()).max(MAX_QUEUE_ENTRIES).optional(),
   })
-  .refine((e) => (e.state === "removed") === (e.removedBecause !== undefined), {
-    message: "a removed entry says why, and only a removed entry does",
-    path: ["removedBecause"],
+  .superRefine((e, ctx) => {
+    if ((e.state === "removed") !== (e.removedBecause !== undefined))
+      ctx.addIssue({
+        code: "custom",
+        path: ["removedBecause"],
+        message: "a removed entry says why, and only a removed entry does",
+      });
+    const failed = e.removedBecause === "failed_together" || e.removedBecause === "conflicts";
+    if (failed !== (e.failure !== undefined))
+      ctx.addIssue({
+        code: "custom",
+        path: ["failure"],
+        message: "a pull request removed for a failed run says what failed, and only then",
+      });
+    // The safety rule: what needs a person (or wasn't triaged at all) never runs, merges or lands without one.
+    if (PAST_APPROVAL.has(e.state) && (e.tier === undefined || e.tier === "needs_human") && !e.approvedBy)
+      ctx.addIssue({
+        code: "custom",
+        path: ["approvedBy"],
+        message: "a pull request that needs a human, or has no triage, needs an approval before it runs",
+      });
+    // Automatic landing admits only what triage found contained or coordinated.
+    if (e.via === "auto" && e.tier !== "contained" && e.tier !== "coordinated")
+      ctx.addIssue({
+        code: "custom",
+        path: ["via"],
+        message: "only contained or coordinated pull requests join automatically",
+      });
   });
 export type LandingEntry = z.infer<typeof LandingEntrySchema>;
 
@@ -105,3 +155,14 @@ export const LandingQueueSchema = z
       });
   });
 export type LandingQueue = z.infer<typeof LandingQueueSchema>;
+
+/** A pull request that left the queue, for the dashboard's Landing view and the weekly report. */
+export const LandingEventSchema = z.strictObject({
+  pr: z.number().int().positive(),
+  headSha: z.string().regex(/^[0-9a-f]{40}$/),
+  state: z.enum(["landed", "removed"]),
+  at: z.iso.datetime(),
+  removedBecause: RemovedBecauseSchema.optional(),
+  attempts: z.number().int().min(0).max(1000),
+});
+export type LandingEvent = z.infer<typeof LandingEventSchema>;
