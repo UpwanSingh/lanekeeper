@@ -201,7 +201,8 @@ export async function onLand(o: LandOptions): Promise<number> {
   const wanted = open.filter(
     (p) => p.labels.includes(inputs.landLabel) || q.entries.some((e) => !isFinal(e) && e.pr === p.number),
   );
-  let { baseCommit, present } = await o.prepare(base, wanted);
+  // Triage compares each pull request with every open one, queued or not (a clash with any of them counts).
+  let { baseCommit, present } = await o.prepare(base, open);
   const { config, commands } = await o.settings(baseCommit);
   const triage = async (pulls: readonly Pull[]) => {
     const context = await createChangeContext(ctx.workspace, baseCommit, config);
@@ -215,7 +216,7 @@ export async function onLand(o: LandOptions): Promise<number> {
             repoDir: ctx.workspace,
             baseCommit,
             pull,
-            others: present.filter((p) => p !== pull && p.sameRepo),
+            others: present.filter((p) => p !== pull),
             config: config,
             maxPairs: 0,
             timeoutMs: 0,
