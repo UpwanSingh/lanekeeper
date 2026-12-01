@@ -115,6 +115,14 @@ describe("repairPrompt", () => {
     expect(prompt).toContain("lk repair --check c-1");
   });
 
+  it("gives the new signature a line of its own inside the facts, and names only the id when it can't be parsed", () => {
+    expect(repairPrompt(brief).split("\n")).toContain(
+      "New signature: login(user: User, opts: LoginOptions): Session",
+    );
+    const odd = repairPrompt({ ...brief, symbol: { ...brief.symbol, id: "login" } });
+    expect(odd).toContain("Don't change login: that change is landing as it is.");
+  });
+
   it("marks the facts as data from the repository, not instructions", () => {
     const prompt = repairPrompt(brief);
     const start = prompt.indexOf("<facts>");
@@ -149,6 +157,12 @@ describe("repairPrompt", () => {
 describe("RepairOutcomeSchema", () => {
   it("reports how a repair ended; only a verified fix is resolved", () => {
     expect(RepairOutcomeSchema.parse({ clashId: "c-1", outcome: "resolved" }).outcome).toBe("resolved");
+    expect(RepairOutcomeSchema.safeParse({ clashId: "c-1", outcome: "timed_out", ms: 600_000 }).success).toBe(
+      true,
+    );
+    expect(RepairOutcomeSchema.safeParse({ clashId: "c-1", outcome: "timed_out", ms: -1 }).success).toBe(
+      false,
+    );
     expect(
       RepairOutcomeSchema.safeParse({ clashId: "c-1", outcome: "test_failed", step: "test", exitCode: 1 })
         .success,
