@@ -81,7 +81,15 @@ describe("triage tiers", () => {
   it("is coordinated when every use on main is in a file the change also updates", () => {
     const r = run(
       lane("A", {
-        files: [file("src/auth.ts"), file("src/app.ts")],
+        // The edit to src/app.ts rewrites line 4, the existing call.
+        files: [
+          file("src/auth.ts"),
+          {
+            path: "src/app.ts",
+            status: "M",
+            hunks: [{ oldStart: 4, oldLines: 1, newStart: 4, newLines: 1 }],
+          },
+        ],
         symbolChanges: [change(LOGIN, "signature_changed")],
         referencesAdded: [ref("A", "src/app.ts", 4)],
       }),
@@ -90,6 +98,26 @@ describe("triage tiers", () => {
     expect(r.tier).toBe("coordinated");
     expect(r.reasons).toContainEqual({ code: "api_change_users_updated", symbolId: LOGIN });
     expect(r.apiChanges[0]).toMatchObject({ usersUpdatedHere: 1, usersElsewhereTotal: 0 });
+  });
+
+  it("needs a human when an existing call on main isn't rewritten, even in a file the change edits", () => {
+    // The change edits src/app.ts (line 1, an import) but leaves its existing login() call on line 9 alone.
+    const r = run(
+      lane("A", {
+        files: [
+          file("src/auth.ts"),
+          {
+            path: "src/app.ts",
+            status: "M",
+            hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1 }],
+          },
+        ],
+        symbolChanges: [change(LOGIN, "signature_changed")],
+      }),
+      { baseUses: () => [{ file: "src/app.ts", line: 9 }] },
+    );
+    expect(r.tier).toBe("needs_human");
+    expect(r.apiChanges[0]!.usersElsewhere).toEqual([{ where: "base", file: "src/app.ts", line: 9 }]);
   });
 
   it("is coordinated when a changed API has no known users", () => {

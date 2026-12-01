@@ -85,7 +85,18 @@ const SPECIAL_REASON: Record<SpecialChange["kind"], TriageReason["code"]> = {
 
 export function triage(input: TriageInput): TriageReport {
   const { lane } = input;
-  const touched = new Set(lane.files.flatMap((f) => (f.oldPath ? [f.path, f.oldPath] : [f.path])));
+  // Base line ranges the change rewrites, per file (old paths of renames included): a use on main inside one may
+  // have been updated with the change; a use anywhere else in the file is still the old call.
+  const edited = new Map<string, [number, number][]>();
+  for (const f of lane.files) {
+    const ranges: [number, number][] =
+      f.status === "D"
+        ? [[1, Number.POSITIVE_INFINITY]]
+        : f.hunks.map((h) => [h.oldStart, h.oldStart + Math.max(h.oldLines, 1) - 1]);
+    for (const path of f.oldPath ? [f.path, f.oldPath] : [f.path]) edited.set(path, ranges);
+  }
+  const rewritten = (u: { file: string; line: number }) =>
+    (edited.get(u.file) ?? []).some(([from, to]) => u.line >= from && u.line <= to);
   const reasons: TriageReason[] = [];
 
   // Exported API that changed in a way that can break its users, with who uses it outside this change.
@@ -93,9 +104,9 @@ export function triage(input: TriageInput): TriageReport {
   for (const c of lane.symbolChanges) {
     if (!breaks(c)) continue;
     const file = parseSymbolId(c.symbolId)?.file ?? "";
-    // A use on main in a file this change also edits may have been updated with it; one in an untouched file can't.
+    // A use on main on a line this change rewrites may have been updated with it; any other use can't have been.
     const base: TriageUserRef[] = (input.baseUses?.(c.symbolId) ?? [])
-      .filter((u) => !touched.has(u.file))
+      .filter((u) => !rewritten(u))
       .map((u) => ({ where: "base", file: u.file, line: u.line }));
     const lanes: TriageUserRef[] = input.others.flatMap((o) =>
       usesIn(o, c.symbolId).map((r) => ({ where: "lane", laneId: o.laneId, file: r.file, line: r.line })),
