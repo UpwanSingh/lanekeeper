@@ -1,6 +1,7 @@
 // The M11 gate (PLAN.md §33): in Chromium, sign in → create an org → link a repository → the live view updates
 // from a simulated daemon (two machines whose lanes clash), then acknowledge the clash from the panel. Every page
-// is checked with axe in light and dark. LK_SCREENSHOTS=1 also saves screenshots for the DESIGN.md §11 review.
+// is checked with axe in light and dark. Along the way: PR checks with a blast radius (M15) and the landing queue
+// (M16). LK_SCREENSHOTS=1 also saves screenshots for the DESIGN.md §11 review.
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer as createHttpServer, type Server } from "node:http";
 import { createServer } from "node:net";
@@ -349,6 +350,36 @@ describe("dashboard", () => {
     await radius.getByText("Breaks an API that other code still uses").waitFor();
     await radius.getByRole("cell", { name: /src\/profile\.ts:9/ }).waitFor();
     await audit("checks-triage");
+
+    // The landing queue (M16): add the checked pull request, approve it (its blast radius needs a human), take it out.
+    await page.getByRole("link", { name: "Landing" }).click();
+    await page.getByText("No pull request is waiting to land").waitFor();
+    await audit("landing-empty");
+    const prNumber = page.getByLabel("Land a pull request");
+    // A pull request the Action hasn't reported on can't join; the API's reason shows next to the form.
+    await prNumber.fill("13");
+    await page.getByRole("button", { name: "Add to the queue" }).click();
+    await page.getByRole("alert").filter({ hasText: "#13" }).waitFor();
+    await prNumber.fill("12");
+    await page.getByRole("button", { name: "Add to the queue" }).click();
+    const row12 = page.locator('tr[data-pr="12"]');
+    await row12.getByText("Waits for approval").waitFor();
+    expect(await row12.textContent()).toContain("joined from the dashboard");
+    await row12.getByRole("button", { name: "Approve" }).click();
+    await row12.getByText("Queued").waitFor();
+    expect(await row12.textContent()).toContain("approved by @sam");
+    await audit("landing");
+    page.once("dialog", (d) => void d.accept());
+    await row12.getByRole("button", { name: "Take out" }).click();
+    await page
+      .getByRole("table", { name: "Recently landed and removed" })
+      .getByText("Taken out of the queue")
+      .waitFor();
+    await page.reload();
+    await page
+      .getByRole("table", { name: "Recently landed and removed" })
+      .getByText("Taken out of the queue")
+      .waitFor();
     await page.getByRole("link", { name: "History" }).click();
     await page.getByText("mean time to resolve").waitFor();
     await audit("history");
