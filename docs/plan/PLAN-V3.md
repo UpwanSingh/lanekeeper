@@ -66,7 +66,10 @@ public API changes (exported symbols whose signature/shape changed or were remov
 `main` and in the other open lanes/PRs, special changes (migrations, routes, env vars, dependencies), files
 outside the lane's usual area, and clashes. From it, a **risk tier**:
 
-- **Contained** — no exported API change, no special change, no clash: safe to land on green CI.
+- **Contained** — no exported API change, no special change, no clash, **and every changed file fully analyzed**:
+  safe to land on green CI. Files the engine can't fully see (Tier-2 languages analyzed by name only, unparsed or
+  skipped source, non-source files read at runtime such as JSON/YAML/config, deleted assets) make a change at least
+  coordinated (`analysis_shallow`), so the contained-precision gate never rests on what the engine can't see.
 - **Coordinated** — API or special changes whose every known user is updated in the same PR, or no other lane uses them.
 - **Needs a human** — breaking API change with users elsewhere, migration, auth/payment paths (policy-tagged), or any high clash.
 
@@ -78,6 +81,9 @@ under them and labelled as generated. Off by default.
 
 **Where:** `@lanekeeper/rules/triage` (pure TS, one engine everywhere), the Action's PR comment and check, the
 dashboard PR view, `lk triage` locally, MCP `lanekeeper_triage`.
+
+In hashed sync mode (ADR 0019) a report's symbol ids and file paths are names: they go through the same hasher as
+change sets before the report is posted to the team service.
 
 **Gate:** triage tests on the M3 golden scenarios and the bench corpus (each realistic scenario gets an expected
 tier); precision of "contained" ≥ 99% on the corpus (a PR wrongly called contained is the costly error); report
