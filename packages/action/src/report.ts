@@ -6,9 +6,11 @@ import {
   SEVERITY_RANK,
   type Severity,
   type SpecialChange,
+  TRIAGE_REASON_TEXT,
+  TRIAGE_TIER_MEANS,
+  TRIAGE_TIER_TEXT,
   type TriageReasonCode,
   type TriageReport,
-  type TriageTier,
 } from "@lanekeeper/protocol";
 import { hex16 } from "@lanekeeper/protocol/hash";
 import { RULE_NAMES } from "@lanekeeper/protocol/names";
@@ -124,31 +126,6 @@ function headline(a: Analysis, mine: string, checked: number, triage?: TriageRep
   return `✅ **Safe to merge**: no clashes with ${peers} into this base.`;
 }
 
-const TIER_TEXT: Record<TriageTier, string> = {
-  contained: "contained",
-  coordinated: "coordinated",
-  needs_human: "needs a human",
-};
-const TIER_MEANS: Record<TriageTier, string> = {
-  contained: "Safe to land on green CI.",
-  coordinated: "It changes things other code can feel; a quick look is enough.",
-  needs_human: "Review this one before it lands.",
-};
-const REASON_TEXT: Record<TriageReasonCode, string> = {
-  no_api_change: "No API that other code uses changes.",
-  api_change_users_updated: "Changes an API; every known use is updated in this pull request",
-  api_change_unused_elsewhere: "Changes an API that nothing else uses yet",
-  special_change_dependency: "Changes a dependency.",
-  special_change_lockfile: "Changes a lockfile.",
-  special_change_route: "Adds or changes an HTTP route.",
-  special_change_env: "Adds or changes an environment variable.",
-  warn_clash: "Has warn-level clashes with other open pull requests.",
-  analysis_shallow: "Includes files Lanekeeper can't fully analyze",
-  breaking_api_change_with_users_elsewhere: "Breaks an API that other code still uses",
-  special_change_migration: "Adds or edits a database migration.",
-  high_clash: "Breaks another open pull request.",
-  policy_requires_review: "Touches paths your policy marks for review.",
-};
 const CHANGE_TEXT: Record<string, string> = {
   added: "added",
   removed: "removed",
@@ -176,7 +153,7 @@ function specialText(c: SpecialChange): string {
 
 /** The blast radius of this pull request (M15 triage), as markdown lines. Names come from the PR: all escaped. */
 function triageSection(t: TriageReport, labels: Record<string, string>): string[] {
-  const lines = [`**Blast radius: ${TIER_TEXT[t.tier]}**. ${TIER_MEANS[t.tier]}`, ""];
+  const lines = [`**Blast radius: ${TRIAGE_TIER_TEXT[t.tier]}**. ${TRIAGE_TIER_MEANS[t.tier]}`, ""];
   const byCode = new Map<TriageReasonCode, { symbols: string[]; details: string[] }>();
   for (const r of t.reasons) {
     const entry = byCode.get(r.code) ?? { symbols: [], details: [] };
@@ -186,7 +163,7 @@ function triageSection(t: TriageReport, labels: Record<string, string>): string[
   }
   for (const [reason, { symbols, details }] of byCode) {
     const subjects = [...symbols.map((x) => code(x)), ...details.map((x) => cell(x))];
-    const text = REASON_TEXT[reason];
+    const text = TRIAGE_REASON_TEXT[reason];
     lines.push(
       `- ${subjects.length ? `${text.replace(/\.$/, "")}: ${subjects.join(", ")}` : text.endsWith(".") ? text : `${text}.`}`,
     );
