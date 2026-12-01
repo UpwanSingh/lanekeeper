@@ -42,6 +42,18 @@ describe("parseTasks", () => {
     expect(tasks[0]!.text).toBe("Login options\nAdd `opts` to login.\n- also update the docs");
   });
 
+  it("takes the list items under a lone title heading as the tasks", () => {
+    expect(parseTasks("# Sprint\n\n- task one\n- task two\n- task three").map((t) => t.title)).toEqual([
+      "task one",
+      "task two",
+      "task three",
+    ]);
+    // A lone heading with no list under it is the one task.
+    expect(parseTasks("# Make it faster\nProfile the hot path.").map((t) => t.text)).toEqual([
+      "Make it faster\nProfile the hot path.",
+    ]);
+  });
+
   it("gives every task a distinct slug, even when titles repeat or have no letters", () => {
     const tasks = parseTasks("- Refactor auth\n- Refactor auth\n- ???\n");
     expect(tasks.map((t) => t.id)).toEqual(["refactor-auth", "refactor-auth-2", "task-3"]);

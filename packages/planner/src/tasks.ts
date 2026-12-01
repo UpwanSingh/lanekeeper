@@ -40,8 +40,12 @@ function sections(markdown: string): Section[] {
     const m = HEADING.exec(l);
     return m ? [m[1]!.length] : [];
   });
-  // A lone top-level title above deeper headings names the document.
-  const level = levels.length ? Math.min(...levels.filter((n) => n > 1 || levels.every((x) => x === 1))) : 0;
+  // A lone top-level title names the document: the tasks are the headings under it, else its list items, and only
+  // a title with neither is a task itself.
+  const lone = levels.filter((n) => n === 1).length === 1;
+  const below = lone ? levels.filter((n) => n > 1) : levels;
+  const items = lines.some((l) => ITEM.test(l));
+  const level = below.length ? Math.min(...below) : lone && !items ? 1 : 0;
   const out: Section[] = [];
   for (const line of lines) {
     const start = level
