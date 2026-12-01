@@ -6,8 +6,8 @@ import { z } from "zod";
 import { TriageTierSchema } from "./triage.ts";
 
 /**
- * queued → testing (head of the line: built and tested together with everything ahead of it and the base) →
- * merging (green and allowed) → landed. A failed combined run removes only the pull request that broke it.
+ * queued → testing (head of the line: merged onto the base as it is now, then built and tested there) →
+ * merging (green and allowed) → landed. A failed check removes only that pull request, and the line moves on.
  * waiting_approval: a policy or its tier needs a person first. A new head commit sends any live entry back to queued.
  */
 export const LANDING_STATES = [
@@ -40,9 +40,9 @@ export function canTransition(from: LandingState, to: LandingState): boolean {
 
 /** Why a pull request left the queue without landing. */
 export const RemovedBecauseSchema = z.enum([
-  /** Built or tested together with the pull requests ahead of it, it failed (bisected to this one). */
+  /** Its build or tests failed on the base as it is now (with what landed before it in the run). */
   "failed_together",
-  /** It doesn't merge cleanly onto the base plus everything ahead of it. */
+  /** It doesn't merge cleanly onto the base as it is now. */
   "conflicts",
   /** Someone took it out (label removed, closed, or removed on the dashboard). */
   "dequeued",
