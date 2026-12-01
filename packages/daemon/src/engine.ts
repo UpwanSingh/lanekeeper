@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
+  baseUses,
   type ChangeContext,
   computeChangeSet,
   createChangeContext,
@@ -41,6 +42,7 @@ import {
   type SyncedAgent,
   type SyncedLane,
   symbolNamed,
+  type TriageReport,
   tokensIn,
   unhashDeep,
 } from "@lanekeeper/protocol";
@@ -60,6 +62,7 @@ import {
   planMerge,
   rulesConfigFrom,
   type TokenUsage,
+  triage,
   withOverrides,
 } from "@lanekeeper/rules";
 import {
@@ -824,6 +827,30 @@ export class Engine {
           (!p.file || c.files.includes(p.file)),
       )
       .sort((a, b) => SEVERITY_RANK[b.severity] - SEVERITY_RANK[a.severity] || b.confidence - a.confidence);
+  }
+
+  /**
+   * Blast-radius triage of the lane containing `cwd` (PLAN-V3.md F1): its API changes with their users on main and
+   * in the other lanes (team sync included), its special changes, clashes, and files it couldn't fully analyze.
+   * Null outside a lane or before the first analysis.
+   */
+  async triage(p: { cwd: string }): Promise<TriageReport | null> {
+    const lane = this.laneFor(p.cwd);
+    const ctx = this.ctx;
+    if (!lane || !ctx) return null;
+    const changeSet = this.changeSets.get(lane.id) ?? emptyChangeSet(lane.id, ctx.baseCommit);
+    const uses = await baseUses(
+      ctx,
+      changeSet.symbolChanges.map((c) => c.symbolId),
+    );
+    return triage({
+      subject: { kind: "lane", id: lane.id },
+      lane: changeSet,
+      others: this.allChangeSets().filter((cs) => cs.laneId !== lane.id),
+      clashes: this.selectClashes(lane, {}),
+      baseUses: (id) => uses.get(id) ?? [],
+      now: this.iso(),
+    });
   }
 
   /** Accepts a full clash id or a unique prefix (as printed by the CLI). */

@@ -44,6 +44,24 @@ function breakLogin(engine: Engine, moscow: FixtureRepo | ReturnType<FixtureRepo
   return engine.refresh();
 }
 
+describe("Engine triage", () => {
+  it("triages a lane against main and the other lanes (PLAN-V3 F1)", async () => {
+    const { engine, moscow, berlin } = await setup();
+    await breakLogin(engine, moscow);
+    const r = await engine.triage({ cwd: moscow.dir });
+    // login()'s existing caller in src/app.ts on main isn't rewritten by moscow: it would break.
+    expect(r).toMatchObject({ subject: { kind: "lane" }, tier: "needs_human" });
+    expect(r!.apiChanges[0]).toMatchObject({
+      symbolId: "ts:src/auth.ts#login",
+      usersElsewhere: [{ where: "base", file: "src/app.ts", line: 4 }],
+    });
+    berlin.write({ "src/app.ts": APP.replace('login("x")', 'login("x") && true') });
+    await engine.refresh();
+    expect(await engine.triage({ cwd: berlin.dir })).toMatchObject({ tier: "contained" });
+    expect(await engine.triage({ cwd: "/not/a/lane" })).toBeNull();
+  });
+});
+
 describe("Engine", () => {
   it("discovers every worktree as a lane with a readable label", async () => {
     const { engine, moscow } = await setup();
