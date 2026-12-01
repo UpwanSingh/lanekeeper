@@ -73,6 +73,25 @@ const badge = { contained: "badge-safe", coordinated: "badge-warn", needs_human:
     <li>Paths your <a href="/docs/policies">policies</a> mark for review.</li>
   </ul>
 
+  <h2>From your machine and your agents</h2>
+  <p>
+    <code>lk triage</code> triages the lane you're in against the base branch and the other lanes. It prints the
+    tier, the reasons, and each changed API with up to five of its uses; <code>--json</code> prints the full report.
+    It exits 0, or 2 outside a lane.
+  </p>
+  <pre tabindex="0"><code>{`$ lk triage
+Blast radius: needs a human  Review this one before it lands.
+  - Breaks an API that other code still uses: ts:src/auth.ts#login
+API changes
+  ts:src/auth.ts#login (signature changed): 1 updated here, 2 elsewhere
+    main: src/profile.ts:9
+    berlin: src/report.ts:4`}</code></pre>
+  <p>
+    Agents get the same answer from the MCP tool <code>lanekeeper_triage</code> (no arguments): the tier, the
+    reasons, and each changed API's uses on the base branch. Uses in other lanes are given as a count, so a
+    teammate's file paths never reach your agent, as with clashes.
+  </p>
+
   <h2>Privacy</h2>
   <p>
     Triage runs on your machine and in your CI, like the rest of the analysis. With Team sync, the report the
