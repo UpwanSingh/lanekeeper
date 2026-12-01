@@ -9,7 +9,7 @@ import {
   type RunningDaemon,
   startDaemon,
 } from "../src/index.ts";
-import { pidAlive } from "../src/server.ts";
+import { acquireLock, pidAlive } from "../src/server.ts";
 
 const AUTH = "export function login(user: string): boolean {\n  return user.length > 0;\n}\n";
 const APP = 'import { login } from "./auth";\n\nexport function main() {\n  return login("x");\n}\n';
@@ -208,6 +208,53 @@ describe("review regressions", () => {
       ),
     ).rejects.toThrow(/exited/);
     expect(performance.now() - t).toBeLessThan(5000);
+  });
+});
+
+describe("start-up lock", () => {
+  const errno = (code: string) => Object.assign(new Error(code), { code });
+  const fakeFs = (opens: (() => number)[]) => {
+    let calls = 0;
+    return {
+      calls: () => calls,
+      fs: {
+        openSync: () => opens[Math.min(calls++, opens.length - 1)]!(),
+        writeFileSync: () => {},
+        closeSync: () => {},
+        readFileSync: () => "",
+        rmSync: () => {},
+      },
+    };
+  };
+
+  it("retries while Windows still holds the previous daemon's deleted lock file (EPERM, EACCES, EBUSY)", () => {
+    const f = fakeFs([
+      () => {
+        throw errno("EPERM");
+      },
+      () => {
+        throw errno("EBUSY");
+      },
+      () => 3,
+    ]);
+    acquireLock("/x/daemon.lock", "/repo", f.fs, 2000);
+    expect(f.calls()).toBe(3);
+  });
+
+  it("gives up on a transient error after its wait, and at once on any other error", () => {
+    const busy = fakeFs([
+      () => {
+        throw errno("EPERM");
+      },
+    ]);
+    expect(() => acquireLock("/x/daemon.lock", "/repo", busy.fs, 0)).toThrow(/EPERM/);
+    const full = fakeFs([
+      () => {
+        throw errno("ENOSPC");
+      },
+    ]);
+    expect(() => acquireLock("/x/daemon.lock", "/repo", full.fs, 2000)).toThrow(/ENOSPC/);
+    expect(full.calls()).toBe(1);
   });
 });
 

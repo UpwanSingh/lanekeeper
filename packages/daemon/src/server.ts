@@ -53,23 +53,68 @@ export interface RunningDaemon {
   close(): Promise<void>;
 }
 
-/** Exclusive start-up lock holding the owner's pid; a lock left by a dead process is taken over. */
-function acquireLock(lockFile: string, repoRoot: string): void {
-  for (let attempt = 0; attempt < 2; attempt++) {
+/**
+ * Errors Windows gives for a file the previous daemon is still letting go of: deleted while a handle is open, the
+ * name stays taken ("delete pending") for a moment after that process answered. Waited out, not fatal.
+ */
+const TRANSIENT_FILE_ERRORS = new Set(["EPERM", "EACCES", "EBUSY"]);
+/** How long start-up waits out those errors. */
+const LOCK_WAIT_MS = 2000;
+
+/** The file calls the lock makes, narrowed so tests can stand in for them. */
+export interface LockFs {
+  openSync(path: string, flags: string, mode: number): number;
+  writeFileSync(fd: number, data: string): void;
+  closeSync(fd: number): void;
+  readFileSync(path: string, encoding: "utf8"): string;
+  rmSync(path: string, options: { force: boolean }): void;
+}
+
+const lockFs: LockFs = { openSync, writeFileSync, closeSync, readFileSync, rmSync };
+
+/** Blocks this thread for `ms` (start-up only, before anything else runs). */
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/**
+ * Exclusive start-up lock holding the owner's pid; a lock left by a dead process is taken over. Windows' transient
+ * errors on the lock file are retried for up to `waitMs`. `fs` is swapped in tests.
+ */
+export function acquireLock(
+  lockFile: string,
+  repoRoot: string,
+  fs: LockFs = lockFs,
+  waitMs = LOCK_WAIT_MS,
+): void {
+  const deadline = Date.now() + waitMs;
+  const transient = (err: unknown) =>
+    TRANSIENT_FILE_ERRORS.has((err as NodeJS.ErrnoException).code ?? "") && Date.now() < deadline;
+  let takeovers = 0;
+  for (;;) {
     try {
-      const fd = openSync(lockFile, "wx", 0o600);
-      writeFileSync(fd, `${process.pid}\n`);
-      closeSync(fd);
+      const fd = fs.openSync(lockFile, "wx", 0o600);
+      fs.writeFileSync(fd, `${process.pid}\n`);
+      fs.closeSync(fd);
       return;
     } catch (err) {
+      if (transient(err)) {
+        sleepSync(50);
+        continue;
+      }
       if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
-      const pid = Number(readFileSync(lockFile, "utf8").trim());
+      if (takeovers++ >= 2) throw new Error(`could not acquire ${lockFile}`);
+      const pid = Number(fs.readFileSync(lockFile, "utf8").trim());
       if (pid > 0 && pidAlive(pid))
         throw new Error(`a Lanekeeper daemon is already running for ${repoRoot} (pid ${pid})`);
-      rmSync(lockFile, { force: true });
+      try {
+        fs.rmSync(lockFile, { force: true });
+      } catch (rmErr) {
+        if (!transient(rmErr)) throw rmErr;
+        sleepSync(50);
+      }
     }
   }
-  throw new Error(`could not acquire ${lockFile}`);
 }
 
 /**
