@@ -295,6 +295,42 @@ function brokenConstructions(change: SymbolChange, refs: readonly ReferenceAdded
   );
 }
 
+/**
+ * The API change behind an R2/R3/R6 clash and the uses in the other lane it breaks, chosen exactly as detection
+ * chose them (the same index, confidence and silencing), so a repair brief and the clash it fixes always agree.
+ * Calls that still fit a changed signature are left out. Null when the clash isn't one of these between the sets.
+ */
+export function clashUses(
+  clash: Pick<Clash, "rule" | "lanes" | "symbols">,
+  sets: readonly LaneChangeSet[],
+): { change: SymbolChange; changer: string; user: string; uses: ReferenceAdded[] } | null {
+  if (clash.rule !== "R2" && clash.rule !== "R3" && clash.rule !== "R6") return null;
+  const [changer, user] = clash.lanes;
+  const x = sets.find((s) => s.laneId === changer);
+  const y = sets.find((s) => s.laneId === user);
+  const symbolId = clash.symbols[0];
+  if (!x || !y || symbolId === undefined) return null;
+  const xi = laneIndex(x);
+  const yi = laneIndex(y);
+  const api = (xi.apiBySymbol.get(symbolId) ?? []).map((i) => xi.api[i]!)[0];
+  if (!api) return null;
+  const { change, rule, short } = api;
+  const refs = [...(yi.byResolved.get(symbolId) ?? []), ...(yi.byName.get(short) ?? [])].filter(
+    (r) => !(change.renamedTo && r.resolved === change.renamedTo) && !silenced(r, rule),
+  );
+  let uses = refs;
+  if (!GONE.has(change.changeType) && CALLABLE.has(change.kind) && change.arityAfter) {
+    const after = change.arityAfter;
+    const before = change.arityBefore;
+    uses = refs.filter((r) =>
+      r.argCount !== undefined
+        ? !fits(after, r.argCount, r.keywords)
+        : !(before !== undefined && widens(before, after)),
+    );
+  } else if (clash.rule === "R2" && !CALLABLE.has(change.kind)) uses = brokenConstructions(change, refs);
+  return uses.length ? { change, changer, user, uses } : null;
+}
+
 function apiRules(x: LaneChangeSet, y: LaneChangeSet, ctx: Ctx): Draft[] {
   const out: Draft[] = [];
   const xi = laneIndex(x);
