@@ -297,6 +297,58 @@ describe("dashboard", () => {
     await page.getByRole("link", { name: "PR checks" }).click();
     await page.getByText("No pull request has been checked yet").waitFor();
     await audit("checks-empty");
+    // The Action reports a pull request with its blast radius (M15); the checks show its tier and the panel.
+    const ciRes = await fetch(`${cloud.url}/v1/tokens`, {
+      method: "POST",
+      headers: { Cookie: cookie, "X-CSRF-Token": me.csrf, "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "ci", scopes: ["ci"] }),
+    });
+    const ci = ((await ciRes.json()) as { token: string }).token;
+    const triage = {
+      subject: { kind: "pr", id: "12" },
+      baseCommit: "f4436e1",
+      computedAt: new Date().toISOString(),
+      tier: "needs_human",
+      reasons: [{ code: "breaking_api_change_with_users_elsewhere", symbolId: "ts:src/auth.ts#login" }],
+      apiChanges: [
+        {
+          symbolId: "ts:src/auth.ts#login",
+          kind: "function",
+          changeType: "signature_changed",
+          file: "src/auth.ts",
+          usersUpdatedHere: 1,
+          usersElsewhere: [{ where: "base", file: "src/profile.ts", line: 9 }],
+          usersElsewhereTotal: 1,
+        },
+      ],
+      special: [],
+      clashes: { high: 0, warn: 0 },
+      policyTags: [],
+    };
+    const post = (body: unknown) =>
+      fetch(`${cloud.url}/v1/repos/${repoId}/ci-report`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${ci}`, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const report = {
+      prNumber: 12,
+      headSha: "a".repeat(40),
+      verdict: "safe",
+      report: { summary: "No clashes." },
+    };
+    // A tier that hides its reasons is refused; the honest one is stored.
+    expect((await post({ ...report, triage: { ...triage, tier: "contained" } })).status).toBe(400);
+    expect((await post({ ...report, triage })).status).toBe(201);
+    await page.reload();
+    await page.getByRole("cell", { name: "#12" }).waitFor();
+    expect(await page.getByRole("row", { name: /#12/ }).textContent()).toContain("Needs a human");
+    expect(await page.getByRole("row", { name: /#12/ }).textContent()).toContain("No clashes");
+    await page.getByRole("button", { name: "Show blast radius" }).click();
+    const radius = page.getByRole("region", { name: "Blast radius" });
+    await radius.getByText("Breaks an API that other code still uses").waitFor();
+    await radius.getByRole("cell", { name: /src\/profile\.ts:9/ }).waitFor();
+    await audit("checks-triage");
     await page.getByRole("link", { name: "History" }).click();
     await page.getByText("mean time to resolve").waitFor();
     await audit("history");

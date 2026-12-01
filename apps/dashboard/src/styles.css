@@ -547,6 +547,11 @@ tr[aria-selected="true"] td:first-child {
   font-weight: 600;
 }
 
+/* A signal keeps its shape when the words beside it wrap on a narrow screen. */
+.verdict svg {
+  flex-shrink: 0;
+}
+
 .state {
   font-size: 0.875rem;
   color: var(--text-2);
