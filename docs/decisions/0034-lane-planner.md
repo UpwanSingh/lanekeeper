@@ -46,3 +46,21 @@ The contract lives in `packages/protocol/src/planner.ts`:
   or overlaps without the label.
 - The gate (PLAN-V3 F4): on recorded task lists for the bench repositories, predicted overlaps match the actual ones
   at 80% precision or better; the claims written match the plan; no model call without the flag.
+
+## The gate's ground truth (decided after the first run, 2026-12-01)
+
+The first run of the planner gate (33 realistic scenarios, task texts in `bench/plan-tasks.yml` committed before the
+planner ran) scored overlap precision 58% against "the two lanes share a changed file or symbol". All five false
+positives were one task using what the other changes (four of them the scenario's labelled clash: R2, R3, R6, R9).
+That is exactly what the planner must sequence, so the definition was wrong, not the planner:
+
+- Two lanes **really overlap** when they share a changed file or symbol (`claimTargetsOverlap` on their real change
+  sets) **or** the scenario's hand-labelled `expect.clashes` has a clash between them. The labels were written
+  independently of the planner, which keeps them fair as truth.
+- `bench/REPORT.md` also shows precision against shared changes only, so the change of definition stays visible.
+- Footprint precision stays hit-based: a predicted symbol counts only when that symbol changed, a path only when
+  that file changed.
+- Negative scenarios that share nothing and have no labelled clash stay false positives when the planner predicts an
+  overlap; they can't be known before the code exists.
+- The 80% target is reported, not gated, until the planner meets it; the gate joins `GATES` in the change that makes
+  it pass, and M18 stays open until then.

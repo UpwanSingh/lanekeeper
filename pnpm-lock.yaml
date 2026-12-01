@@ -396,9 +396,15 @@ importers:
       '@lanekeeper/daemon':
         specifier: workspace:*
         version: link:../packages/daemon
+      '@lanekeeper/planner':
+        specifier: workspace:*
+        version: link:../packages/planner
       '@lanekeeper/protocol':
         specifier: workspace:*
         version: link:../packages/protocol
+      '@lanekeeper/rules':
+        specifier: workspace:*
+        version: link:../packages/rules
       yaml:
         specifier: 2.9.1
         version: 2.9.1

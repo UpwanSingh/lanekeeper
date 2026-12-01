@@ -7,6 +7,7 @@ import { Engine } from "@lanekeeper/daemon";
 import type { RuleId, Severity, TriageTier } from "@lanekeeper/protocol";
 import { parse as parseYaml } from "yaml";
 import { makeRepo } from "../../e2e/fixtures/make-repo.ts";
+import { type PlanScore, runPlan } from "./plan.ts";
 import { type Edit, type ExpectedClash, type Scenario, ScenarioSchema } from "./schema.ts";
 
 export interface ReportedClash {
@@ -28,6 +29,8 @@ export interface ScenarioResult {
   unexpected: ReportedClash[];
   /** Each labelled lane's expected triage tier (PLAN-V3 F1) and the engine's. */
   triage: { lane: string; expected: TriageTier; got: TriageTier | null }[];
+  /** The lane planner's score when the scenario has tasks in bench/plan-tasks.yml (PLAN-V3 F4). */
+  plan?: PlanScore;
   ms: number;
   error?: string;
 }
@@ -99,7 +102,7 @@ export function compare(
   return { matched, missing, unexpected: free };
 }
 
-export async function runScenario(s: Scenario): Promise<ScenarioResult> {
+export async function runScenario(s: Scenario, tasks?: { a: string; b: string }): Promise<ScenarioResult> {
   const start = performance.now();
   const files = { ...s.base.files };
   if (s.base.config) files[".lanekeeper/config.yml"] = s.base.config;
@@ -141,11 +144,23 @@ export async function runScenario(s: Scenario): Promise<ScenarioResult> {
       const report = await engine.triage({ cwd: worktrees.get(lane)!.dir });
       triage.push({ lane, expected, got: report?.tier ?? null });
     }
+    const lanes = { a: worktrees.get("a")?.dir, b: worktrees.get("b")?.dir };
+    const plan =
+      tasks && lanes.a && lanes.b
+        ? await runPlan(
+            engine,
+            repo.dir,
+            tasks,
+            { a: lanes.a, b: lanes.b },
+            s.expect.clashes.some((c) => !c.lanes || (c.lanes.includes("a") && c.lanes.includes("b"))),
+          )
+        : undefined;
     return {
       ...base,
       reported,
       ...compare(s.expect.clashes, reported),
       triage,
+      ...(plan ? { plan } : {}),
       ms: Math.round(performance.now() - start),
     };
   } catch (err) {

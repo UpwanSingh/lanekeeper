@@ -3,17 +3,19 @@ import { writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { fileURLToPath } from "node:url";
 import { aggregate, gateFailures, renderReport } from "./metrics.ts";
+import { loadPlanTasks } from "./plan.ts";
 import { loadScenarios, runScenario, type ScenarioResult } from "./runner.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const only = process.argv[2];
 const scenarios = loadScenarios(`${root}/scenarios`).filter((s) => !only || s.id.includes(only));
+const planTasks = loadPlanTasks(`${root}/plan-tasks.yml`);
 const results: ScenarioResult[] = [];
 let next = 0;
 const workers = Array.from({ length: Math.max(1, Math.min(8, availableParallelism() - 1)) }, async () => {
   while (next < scenarios.length) {
     const s = scenarios[next++]!;
-    const r = await runScenario(s);
+    const r = await runScenario(s, planTasks[s.id]);
     results.push(r);
     const ok = !r.error && r.missing.length === 0 && r.unexpected.length === 0;
     process.stdout.write(
