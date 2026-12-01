@@ -236,6 +236,47 @@ describe("lanekeeper mcp", () => {
     expect((r as { structuredContent?: { tier?: string } }).structuredContent?.tier).toBe("needs_human");
   });
 
+  it("hands the lane whose call broke a repair brief, and only a real fix checks out (M17)", async () => {
+    const { client, berlin } = await connect();
+    expect(text(await client.callTool({ name: "lanekeeper_repair", arguments: {} }))).toBe(
+      "Nothing to repair: no clash breaks this lane's uses.",
+    );
+    const report = (call: string) =>
+      berlin.write({ "src/report.ts": `import { login } from "./auth";\nexport const r = () => ${call};\n` });
+    // berlin adds an old-form call to login(), which moscow is changing.
+    report('login("a")');
+    await client.callTool({ name: "lanekeeper_clashes", arguments: { refresh: true } });
+    const r = await client.callTool({ name: "lanekeeper_repair", arguments: {} });
+    const { briefs } = (r as { structuredContent: { briefs: { clashId: string; rule: string }[] } })
+      .structuredContent;
+    expect(briefs.map((b) => b.rule)).toEqual(["R2"]);
+    expect(text(r)).toContain("<facts>");
+    expect(text(r)).toContain("- src/report.ts:2 (a call with 1 argument");
+    expect(text(r)).toContain("Don't change src/auth.ts");
+    const check = async () => {
+      const o = await client.callTool({
+        name: "lanekeeper_repair_check",
+        arguments: { clashId: briefs[0]!.clashId },
+      });
+      return {
+        text: text(o),
+        outcome: (o as { structuredContent: { outcome: string } }).structuredContent.outcome,
+      };
+    };
+    // Untouched, then a wrong fix (still one argument): neither counts.
+    expect(await check()).toEqual({
+      text: "Not fixed: the agent didn't change anything.",
+      outcome: "no_change",
+    });
+    report('login("b")');
+    expect((await check()).outcome).toBe("still_clashing");
+    report('login("a", { remember: false })');
+    expect(await check()).toEqual({
+      text: "Fixed: the clash is gone, nothing new clashes, and every build and test that ran passed.",
+      outcome: "resolved",
+    });
+  });
+
   it("rejects invalid arguments with a validation error instead of crashing", async () => {
     const { client } = await connect();
     // A repair check names its clash.
