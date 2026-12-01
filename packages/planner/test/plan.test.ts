@@ -50,10 +50,9 @@ describe("mentionsIn", () => {
   });
 
   it("finds route paths", () => {
-    expect(mentionsIn("Add GET /users/{user_id}/items and DELETE /items/:id, not and/or or page /2").routes).toEqual([
-      "/users/{user_id}/items",
-      "/items/:id",
-    ]);
+    expect(
+      mentionsIn("Add GET /users/{user_id}/items and DELETE /items/:id, not and/or or page /2").routes,
+    ).toEqual(["/users/{user_id}/items", "/items/:id"]);
   });
 
   it("recognises dotfiles, and names paths the way the repository does", () => {
