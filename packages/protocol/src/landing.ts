@@ -53,6 +53,15 @@ export const RemovedBecauseSchema = z.enum([
 ]);
 export type RemovedBecause = z.infer<typeof RemovedBecauseSchema>;
 
+/** Each removal reason as a sentence without a full stop; a failure's details may follow. */
+export const LANDING_REMOVED_TEXT: Record<RemovedBecause, string> = {
+  failed_together: "Failed when built together with the pull requests ahead of it",
+  conflicts: "Doesn't merge onto the base and the pull requests ahead of it",
+  dequeued: "Taken out of the queue",
+  closed: "Closed or merged outside the queue",
+  rejected: "Can't land through the queue: it comes from a fork, or its approval was refused",
+};
+
 export const MAX_QUEUE_ENTRIES = 100;
 
 /**
@@ -66,6 +75,22 @@ export const LandingFailureSchema = z.strictObject({
   with: z.array(z.number().int().positive()).max(MAX_QUEUE_ENTRIES),
 });
 export type LandingFailure = z.infer<typeof LandingFailureSchema>;
+
+const FAILED_STEP: Record<LandingFailure["step"], string> = {
+  build: "build failed",
+  test: "tests failed",
+  merge: "didn't merge cleanly onto the base branch",
+};
+
+/** A failure in Lanekeeper's own words, e.g. "build failed with #3 ahead of it (exit 1)"; never any output. */
+export function landingFailureText(f: LandingFailure): string {
+  const ahead = f.with.length
+    ? ` with ${f.with.map((n) => `#${n}`).join(", ")} ahead of it`
+    : f.step === "merge"
+      ? ""
+      : " on the base branch as it is now";
+  return `${FAILED_STEP[f.step]}${ahead}${f.exitCode !== undefined ? ` (exit ${f.exitCode})` : ""}`;
+}
 
 /** A GitHub login, as GitHub allows them. */
 const GITHUB_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
