@@ -779,7 +779,7 @@ const HISTORY_TOP_ROWS = 5000;
 /** Days of clash history, CI reports and usage an org keeps: the plan's promise (Enterprise 365, otherwise 90). */
 export const historyDays = (plan: Plan) => (plan === "enterprise" ? 365 : 90);
 
-/** Removes an org's clash history, CI reports and usage rows older than `days` (the daily job). */
+/** Removes an org's clash history, CI reports, usage rows and landing events older than `days` (the daily job). */
 export async function pruneHistory(db: Db, orgId: string, days: number, now = Date.now()): Promise<void> {
   const cutoff = iso(now - days * DAY_MS);
   await db.batch([
@@ -792,6 +792,10 @@ export async function pruneHistory(db: Db, orgId: string, days: number, now = Da
       params: [orgId, cutoff],
     },
     { sql: "DELETE FROM usage_daily WHERE org_id = ? AND day < ?", params: [orgId, cutoff.slice(0, 10)] },
+    {
+      sql: "DELETE FROM landing_events WHERE repo_id IN (SELECT id FROM repos WHERE org_id = ?) AND at < ?",
+      params: [orgId, cutoff],
+    },
   ]);
 }
 
