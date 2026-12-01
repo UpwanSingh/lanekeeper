@@ -23,6 +23,7 @@ import { analyze, landCheck, laneOf } from "./analyze.ts";
 import { type CloudLink, queueCall, resolveRepo } from "./cloud.ts";
 import { type GitHub, GitHubError } from "./github.ts";
 import type { Context, Inputs, Pull } from "./inputs.ts";
+import { cell, code } from "./report.ts";
 
 /** Marks the landing queue's own comment on a pull request (kept apart from the check's comment). */
 export const LAND_MARKER = "<!-- lanekeeper:land -->";
@@ -387,11 +388,12 @@ async function explain(
     : "";
   const body = [
     LAND_MARKER,
-    `**Lanekeeper took this pull request out of the landing queue.** Merged onto \`${base}\` as it is now${ahead}, it failed:`,
+    `**Lanekeeper took this pull request out of the landing queue.** Merged onto ${code(base)} as it is now${ahead}, it failed:`,
     "",
-    `> ${failure.replaceAll("\n", " ")}`,
+    // Build output: shown as text, so it can't mention people or render links.
+    `> ${cell(failure)}`,
     "",
-    `Fix it, then add the \`${label}\` label again to put it back in line.`,
+    `Fix it, then add the ${code(label)} label again to put it back in line.`,
   ].join("\n");
   try {
     write(

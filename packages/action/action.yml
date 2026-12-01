@@ -65,7 +65,7 @@ inputs:
     required: false
     default: "10"
   repair-command:
-    description: "mode repair: the command that runs your agent headless on the repair prompt, whose path is in $LANEKEEPER_REPAIR_PROMPT_FILE (for example claude -p \"$(cat $LANEKEEPER_REPAIR_PROMPT_FILE)\"). It runs in a throwaway clone of the pull request's head, never on forks."
+    description: 'mode repair: the command that runs your agent headless on the repair prompt, whose path is in $LANEKEEPER_REPAIR_PROMPT_FILE (for example claude -p "$(cat $LANEKEEPER_REPAIR_PROMPT_FILE)"). It runs in a throwaway clone of the pull request''s head, never on forks.'
     required: false
   repair-env:
     description: "mode repair: comma-separated names of variables the agent needs (its API key, say). Build and test commands never get them, and the agent never gets the job's token."

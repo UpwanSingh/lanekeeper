@@ -59,7 +59,8 @@ async function setup() {
   const gh = await githubFixture(
     repo,
     [
-      { number: 1, title: "Remember me", branch: "remember" },
+      // A hostile title: it must never mention a team or render a link in Lanekeeper's comment.
+      { number: 1, title: "Remember me @acme/everyone see [this](https://evil.example)", branch: "remember" },
       { number: 2, title: "Weekly report", branch: "report" },
       { number: 3, title: "Rename format", branch: "rename" },
       { number: 4, title: "Dates", branch: "dates" },
@@ -144,7 +145,11 @@ describe("Lanekeeper GitHub Action, mode: repair", () => {
     expect(r.output).toContain("repair-outcome=resolved");
     expect(originHead(gh, "report")).not.toBe(before);
     expect(originFile(gh, "report", "src/report.js")).toContain('login("a", { remember: false })');
-    expect(commentOf(gh, 2)).toMatch(/Lanekeeper repair: Fixed/);
+    const comment = commentOf(gh, 2);
+    expect(comment).toMatch(/Lanekeeper repair: Fixed/);
+    // Says what was built, and on what: the base with the change it adapts to.
+    expect(comment).toContain("the build and tests pass on `main` with #1 merged in");
+    expect(comment).not.toMatch(/@acme|\]\(https:/);
     // The prompt holds the engine's facts: the uses to change and the new signature, never the other change's body.
     const prompt = readFileSync(join(root, "fix.prompt"), "utf8");
     expect(prompt).toContain("<facts>");
@@ -166,6 +171,8 @@ describe("Lanekeeper GitHub Action, mode: repair", () => {
     const r3 = await repair(gh, root, 4, { "repair-command": rename });
     expect(r3.output).toContain("repair-outcome=resolved");
     expect(originFile(gh, "dates", "src/dates.js")).toContain("formatDate(1)");
+    // No build or test command: the comment doesn't claim one ran.
+    expect(commentOf(gh, 4)).toContain("(no build or test command is set, so nothing was built)");
     const renamePrompt = readFileSync(join(root, "rename.prompt"), "utf8");
     expect(renamePrompt).toContain("was renamed to js:src/util.js#formatDate");
     expect(renamePrompt).not.toContain("it now takes");

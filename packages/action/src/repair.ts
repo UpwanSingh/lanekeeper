@@ -21,6 +21,7 @@ import type { Policy } from "@lanekeeper/rules/policy";
 import { type Analysis, analyze, buildGit, inClone, landCheck, laneOf, runCommand } from "./analyze.ts";
 import type { GitHub } from "./github.ts";
 import type { Context, Inputs, Pull } from "./inputs.ts";
+import { cell, code } from "./report.ts";
 
 /** Marks the repair job's own comment on a pull request. */
 export const REPAIR_MARKER = "<!-- lanekeeper:repair -->";
@@ -82,18 +83,21 @@ export async function onRepair(o: RepairOptions): Promise<number> {
   }
   write(`Repairing #${pull.number}: ${briefs.length} clash${briefs.length === 1 ? "" : "es"} for the agent.`);
   const agent = await runAgent(o, briefs.map((b) => repairPrompt(b)).join("\n\n---\n\n"));
-  const outcome: RepairOutcome =
+  const { outcome, built } =
     "commit" in agent
       ? await verify(o, context, before, briefs, agent.commit)
       : {
-          clashId: briefs[0]!.clashId,
-          outcome: agent.outcome,
-          ...(agent.exitCode !== undefined ? { exitCode: agent.exitCode } : {}),
+          outcome: {
+            clashId: briefs[0]!.clashId,
+            outcome: agent.outcome,
+            ...(agent.exitCode !== undefined ? { exitCode: agent.exitCode } : {}),
+          } satisfies RepairOutcome,
+          built: null,
         };
   let pushed: string | null = null;
   if (outcome.outcome === "resolved" && "commit" in agent && inputs.repairPush)
     pushed = await push(o, agent.commit);
-  await report(o, briefs, outcome, pushed);
+  await report(o, briefs, outcome, pushed, built);
   return 0;
 }
 
@@ -187,8 +191,9 @@ async function verify(
   before: Analysis,
   briefs: readonly RepairBrief[],
   commit: string,
-): Promise<RepairOutcome> {
+): Promise<{ outcome: RepairOutcome; built: number[] | null }> {
   const after = await analyzeAt(o, commit, context);
+  const done = (outcome: RepairOutcome, built: number[] | null = null) => ({ outcome, built });
   const clashId = briefs[0]!.clashId;
   const still = (b: RepairBrief) => after.clashes.find((c) => c.id === b.clashId);
   // R6 reports any use of a changed shape, so the engine can't tell a fitting use from a broken one: only the
@@ -202,48 +207,60 @@ async function verify(
     o.write(
       "::notice::Lanekeeper repair: a changed shape (R6) is only confirmed by a build or test command, and none is set.",
     );
-    return { clashId: shapes[0]!.clashId, outcome: "still_clashing" };
+    return done({ clashId: shapes[0]!.clashId, outcome: "still_clashing" });
   }
-  if (broken.length) return { clashId: broken[0]!.clashId, outcome: "still_clashing" };
+  if (broken.length) return done({ clashId: broken[0]!.clashId, outcome: "still_clashing" });
   const known = new Set(before.clashes.map((c) => c.id));
   const fresh = after.clashes.filter((c: Clash) => !known.has(c.id)).map((c) => c.id);
-  if (fresh.length) return { clashId, outcome: "new_clash", clashes: fresh.slice(0, 50) };
+  if (fresh.length) return done({ clashId, outcome: "new_clash", clashes: fresh.slice(0, 50) });
+  const base = await withCauses(o, briefs);
+  // What the fix was built with: the cause pull requests merged in, or null when no command ran.
+  const built = o.commands.build || o.commands.test ? base.merged : null;
   const check = await landCheck(
     { repoDir: o.ctx.workspace, env: o.env, timeoutMs: o.inputs.commandTimeoutMinutes * 60_000 },
-    await withCauses(o, briefs),
+    base.tip,
     commit,
     o.commands,
   );
-  if (check.ok) return { clashId, outcome: "resolved" };
+  if (check.ok) return done({ clashId, outcome: "resolved" }, built);
   // A fix that no longer merges onto the base can't be built there either.
   const step = check.step === "test" ? "test" : "build";
   o.write(`::warning::Lanekeeper repair: the fix fails on ${o.pull.baseRef} as it is now: ${check.failure}`);
-  return {
-    clashId,
-    outcome: step === "test" ? "test_failed" : "build_failed",
-    step,
-    ...(check.exitCode !== undefined && check.exitCode >= 0 && check.exitCode <= 255
-      ? { exitCode: check.exitCode }
-      : {}),
-  };
+  return done(
+    {
+      clashId,
+      outcome: step === "test" ? "test_failed" : "build_failed",
+      step,
+      ...(check.exitCode !== undefined && check.exitCode >= 0 && check.exitCode <= 255
+        ? { exitCode: check.exitCode }
+        : {}),
+    },
+    built,
+  );
 }
 
 /**
  * The base the fix is built on: the base branch with the pull requests it adapts to merged in (a dangling commit), as
  * they will be when it lands after them. A cause that doesn't merge is left out, and the job log says so.
  */
-async function withCauses(o: RepairOptions, briefs: readonly RepairBrief[]): Promise<string> {
+async function withCauses(
+  o: RepairOptions,
+  briefs: readonly RepairBrief[],
+): Promise<{ tip: string; merged: number[] }> {
   let tip = o.baseCommit;
+  const merged: number[] = [];
   const causes = new Set(briefs.filter((b) => b.cause.kind === "pr").map((b) => Number(b.cause.id)));
   for (const p of o.others.filter((x) => causes.has(x.number))) {
-    const merged = await mergeCommit(o.ctx.workspace, tip, p.headSha);
-    if (merged) tip = merged;
-    else
+    const next = await mergeCommit(o.ctx.workspace, tip, p.headSha);
+    if (next) {
+      tip = next;
+      merged.push(p.number);
+    } else
       o.write(
         `Lanekeeper repair: #${p.number} doesn't merge onto ${o.pull.baseRef} cleanly; building the fix without it.`,
       );
   }
-  return tip;
+  return { tip, merged };
 }
 
 /** Pushes the verified fix onto the pull request's branch; null when GitHub refused (say, the branch moved). */
@@ -269,8 +286,16 @@ async function report(
   briefs: readonly RepairBrief[],
   outcome: RepairOutcome,
   pushed: string | null,
+  built: number[] | null,
 ): Promise<void> {
   const fixed = outcome.outcome === "resolved";
+  // Only what was checked: the engine always; a build and tests only when a command ran, and on what.
+  const withWhat = built?.length ? ` with ${built.map((n) => `#${n}`).join(", ")} merged in` : "";
+  const checked = `Lanekeeper checked the clashes are gone and nothing new clashes${
+    built
+      ? `, and the build and tests pass on ${code(o.pull.baseRef)}${withWhat}`
+      : " (no build or test command is set, so nothing was built)"
+  }.`;
   const details = [
     ...(outcome.clashes?.length ? [`new clashes: ${outcome.clashes.join(", ")}`] : []),
     ...(outcome.step
@@ -283,15 +308,16 @@ async function report(
     "",
     ...briefs.map(
       (b) =>
-        `- \`${b.symbol.id}\` (${b.rule}, changed by ${b.cause.label ?? b.cause.id}): ${b.uses.length} use${b.uses.length === 1 ? "" : "s"} here`,
+        // Names from pull request titles and symbols render as text, never as mentions, links or code.
+        `- ${cell(b.symbol.id)} (${b.rule}, changed by ${cell(b.cause.label ?? b.cause.id)}): ${b.uses.length} use${b.uses.length === 1 ? "" : "s"} here`,
     ),
     "",
     fixed
       ? pushed
-        ? `The fix is pushed to \`${o.pull.headRef}\` as ${pushed.slice(0, 7)}: Lanekeeper checked the clashes are gone, nothing new clashes, and the build and tests pass on \`${o.pull.baseRef}\` as it is now.`
+        ? `The fix is pushed to ${code(o.pull.headRef)} as ${pushed.slice(0, 7)}. ${checked}`
         : o.inputs.repairPush
-          ? "The fix passed every check, but it couldn't be pushed; see the job log."
-          : "The fix passed every check; it wasn't pushed (`repair-push: false`)."
+          ? `${checked} The fix couldn't be pushed; see the job log.`
+          : `${checked} It wasn't pushed (\`repair-push: false\`).`
       : "Nothing was pushed. A person needs to update these uses (`lk repair` shows the same facts locally).",
   ];
   const body = lines.join("\n");
