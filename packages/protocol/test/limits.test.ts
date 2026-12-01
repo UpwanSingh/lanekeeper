@@ -82,24 +82,27 @@ describe("hunk limits", () => {
     const hunks = many(24_000);
     const synced = SyncedChangeSetSchema.parse(changeSet([{ path: "a.ts", hunks }]));
     // Collapsing must stay linear: eight times the hunks may cost about eight times as long, where a quadratic
-    // collapse costs sixty-four. Each size is timed per run over batches of at least 60 ms (best of three), so a
-    // millisecond-scale single run, a GC pause or a busy runner can't swing the ratio (one 3,000-hunk run once read
-    // 33x); fixed millisecond bounds didn't hold on the Windows and macOS CI runners either.
-    const perRun = (n: number) => {
-      const input = changeSet([{ path: "a.ts", hunks: many(n) }]);
-      let best = Number.POSITIVE_INFINITY;
-      for (let batch = 0; batch < 3; batch++) {
-        let runs = 0;
-        const t = performance.now();
-        do {
-          SyncedChangeSetSchema.parse(input);
-          runs++;
-        } while (performance.now() - t < 60);
-        best = Math.min(best, (performance.now() - t) / runs);
-      }
-      return best;
+    // collapse costs sixty-four. Each size is timed per run over batches of at least 60 ms, small and big batches
+    // taking turns, best of five each: a GC pause or a busy stretch of the runner can't land on one size only (timed
+    // one size after the other, macOS once read 25x and Windows 33x); fixed millisecond bounds didn't hold either.
+    const batch = (input: ReturnType<typeof changeSet>) => {
+      let runs = 0;
+      const t = performance.now();
+      do {
+        SyncedChangeSetSchema.parse(input);
+        runs++;
+      } while (performance.now() - t < 60);
+      return (performance.now() - t) / runs;
     };
-    expect(perRun(24_000) / perRun(3_000)).toBeLessThan(24);
+    const smallInput = changeSet([{ path: "a.ts", hunks: many(3_000) }]);
+    const bigInput = changeSet([{ path: "a.ts", hunks: many(24_000) }]);
+    let small = Number.POSITIVE_INFINITY;
+    let big = Number.POSITIVE_INFINITY;
+    for (let round = 0; round < 5; round++) {
+      small = Math.min(small, batch(smallInput));
+      big = Math.min(big, batch(bigInput));
+    }
+    expect(big / small).toBeLessThan(24);
     const out = synced.files[0]!.hunks;
     expect(out.length).toBeLessThanOrEqual(MAX_HUNKS_PER_FILE);
     for (const h of hunks) expect(covered(out, h)).toBe(true);
