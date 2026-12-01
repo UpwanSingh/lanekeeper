@@ -239,7 +239,18 @@ export async function computeCommitChangeSet(
     after.set(f.path, a.content);
     if (f.oldPath) overlay.set(f.oldPath, null);
     overlay.set(f.path, a.parsed && !a.parsed.skipped ? toIndexed(a.parsed) : null);
-    versions.push({ file: { ...f, hunks: hunks.get(f.path) ?? hunks.get(oldPath) ?? [] }, oldPath, b, a });
+    // The new content's blob id, so lanes (also on other machines) that end with the same file can tell (R4).
+    const contentHash = f.status === "D" ? undefined : blobs.get(`${commit}:${f.path}`)?.oid || undefined;
+    versions.push({
+      file: {
+        ...f,
+        hunks: hunks.get(f.path) ?? hunks.get(oldPath) ?? [],
+        ...(contentHash ? { contentHash } : {}),
+      },
+      oldPath,
+      b,
+      a,
+    });
   }
   const view = ctx.index.overlay(overlay);
   const diffs = versions.map(({ file, oldPath, b, a }) =>
@@ -391,6 +402,7 @@ export async function projectEdit(
     path,
     status: baseBlob ? (oldPath !== path ? "R" : "M") : "A",
     hunks: hunksBetween(baseBlob?.content ?? "", next),
+    contentHash: gitBlobOid(next),
   };
   if (oldPath !== path) file.oldPath = oldPath;
   const projected: LaneChangeSet = {

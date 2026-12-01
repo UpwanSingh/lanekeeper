@@ -5,7 +5,7 @@ Measured in-process (engine without the socket); the hook end-to-end budget is m
 
 | metric | value | budget | |
 |---|---:|---:|---|
-| initialIndexMs | 6338 | 15000 | ok |
-| laneRecomputeMs | 51 | 300 | ok |
-| checkEditP95Ms | 0.3 | 40 | ok |
-| rssMb | 232 | 250 | ok |
+| initialIndexMs | 6573 | 15000 | ok |
+| laneRecomputeMs | 54 | 300 | ok |
+| checkEditP95Ms | 0.9 | 40 | ok |
+| rssMb | 230 | 250 | ok |

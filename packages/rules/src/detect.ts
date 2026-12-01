@@ -463,6 +463,8 @@ function mergedSpans(f: FileChange): Float64Array {
 /** Whether two files' edits touch: one sweep over both sorted span lists, stopping at the first contact. */
 function filesOverlap(fa: FileChange, fb: FileChange): boolean {
   if (fa.status === "D" && fb.status === "D") return false;
+  // Both lanes end with the same file: git merges identical changes without a conflict.
+  if (fa.contentHash !== undefined && fa.contentHash === fb.contentHash) return false;
   if (fa.status === "D" || fb.status === "D" || (fa.status === "A" && fb.status === "A")) return true;
   const a = mergedSpans(fa);
   const b = mergedSpans(fb);

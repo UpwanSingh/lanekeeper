@@ -347,6 +347,20 @@ describe("R4 TEXT_OVERLAP", () => {
     expect(c).toMatchObject({ severity: "warn", confidence: 0.7, files: ["src/auth.ts"] });
   });
 
+  it("stays quiet when both lanes end with the same file (identical edits merge cleanly)", () => {
+    const same = (laneId: string, contentHash: string) =>
+      cs(laneId, { files: [{ ...file([[10, 5]]), contentHash }] });
+    expect(detect([same("A", "c1"), same("B", "c1")])).toEqual([]);
+    expect(only(detect([same("A", "c1"), same("B", "c2")]), "R4").severity).toBe("warn");
+    // Two lanes adding the same new file with the same content: nothing to merge either.
+    const added = (laneId: string, contentHash?: string) =>
+      cs(laneId, {
+        files: [{ path: "src/new.ts", status: "A", hunks: [], ...(contentHash ? { contentHash } : {}) }],
+      });
+    expect(detect([added("A", "c9"), added("B", "c9")])).toEqual([]);
+    expect(detect([added("A"), added("B")])).toHaveLength(1);
+  });
+
   it("treats adjacent hunks as overlapping, like git does", () => {
     expect(
       detect([cs("A", { files: [file([[10, 2]])] }), cs("B", { files: [file([[12, 1]])] })]),

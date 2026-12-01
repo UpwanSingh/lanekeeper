@@ -155,6 +155,8 @@ export function createHasher(keyHex: string): Hasher {
           ...f,
           path: h.path(f.path),
           ...(f.oldPath ? { oldPath: h.path(f.oldPath) } : {}),
+          // Unkeyed, a guessed file could be checked against it; keyed, equal files still compare equal.
+          ...(f.contentHash ? { contentHash: h.token(f.contentHash) } : {}),
         })),
         symbolChanges: cs.symbolChanges.map((c) => ({
           ...c,

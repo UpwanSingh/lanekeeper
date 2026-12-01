@@ -120,6 +120,28 @@ export class HttpError extends Error {
       expect(change(cs, id)?.additive, id).not.toBe(true);
   });
 
+  it("gives each changed file the hash of its new content, equal across lanes that end with the same file", async () => {
+    const { repo, ctx } = await setup({ "src/auth.ts": AUTH });
+    const edit = {
+      "src/auth.ts": AUTH.replace("length > 0", "length > 1"),
+      "src/new.ts": "export const n = 1;\n",
+    };
+    const a = await laneSet(ctx, repo, "a", edit);
+    const b = await laneSet(ctx, repo, "b", edit);
+    const c = await laneSet(ctx, repo, "c", { "src/auth.ts": AUTH.replace("length > 0", "length > 2") });
+    const hash = (cs: LaneChangeSet, path: string) => cs.files.find((f) => f.path === path)?.contentHash;
+    expect(hash(a.cs, "src/auth.ts")).toMatch(/^[0-9a-f]{40}$/);
+    expect(hash(b.cs, "src/auth.ts")).toBe(hash(a.cs, "src/auth.ts"));
+    expect(hash(b.cs, "src/new.ts")).toBe(hash(a.cs, "src/new.ts"));
+    expect(hash(c.cs, "src/auth.ts")).not.toBe(hash(a.cs, "src/auth.ts"));
+    // A projected edit (what the hook checks before writing) hashes the same way as the written file.
+    const projected = await projectEdit(c.cs, c.wt.dir, ctx, {
+      file: "src/auth.ts",
+      edits: [{ oldString: "length > 2", newString: "length > 1" }],
+    });
+    expect(hash(projected, "src/auth.ts")).toBe(hash(a.cs, "src/auth.ts"));
+  });
+
   it("detects body changes, additions and removals, including uncommitted and untracked work", async () => {
     const { repo, ctx } = await setup({ "src/auth.ts": AUTH });
     const { cs } = await laneSet(ctx, repo, "a", {
@@ -363,7 +385,12 @@ describe("caching and projection", () => {
       expect.objectContaining({ resolved: "ts:src/auth.ts#login", line: 4, argCount: 1 }),
     ]);
     expect(projected.files).toEqual([
-      { path: "src/app.ts", status: "M", hunks: [{ oldStart: 4, oldLines: 1, newStart: 4, newLines: 1 }] },
+      {
+        path: "src/app.ts",
+        status: "M",
+        hunks: [{ oldStart: 4, oldLines: 1, newStart: 4, newLines: 1 }],
+        contentHash: expect.stringMatching(/^[0-9a-f]{40}$/),
+      },
     ]);
     expect(change(projected, "ts:src/app.ts#main")?.changeType).toBe("body_changed");
     expect(wt.git("status", "--porcelain")).toBe("");
