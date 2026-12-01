@@ -381,7 +381,8 @@ suggestion allowed only with the model step), overlaps (`high` for a shared symb
 shared file), waves, unknown tasks (exactly those with no footprint, run last and alone) and claims (always part of
 the footprint), plus a deterministic `lanePlanText`. Engine side (release session): the daemon's `symbols` (names to
 symbol ids, which paths exist; #81 adds routes, env vars and dependencies by their files, and `module.name`) and
-`coChanges` (file level: the last 200 non-merge commits, skipping commits that touch more than 50 files) RPCs, and
+`coChanges` (file level: the last 200 non-merge commits, skipping commits that touch more than 50 files; pairs seen
+twice or more, the top 10 per path) RPCs, and
 `Engine.changeSetOf` for the bench (#79). The planner (#83, `packages/planner`, pure TypeScript, 100% coverage):
 `parseTasks` (headings, else list items; a lone title heading over a list makes the items the tasks), `mentionsIn`
 (backticked code and paths, code-shaped names, dotfiles, routes, other words of four letters or more) and
