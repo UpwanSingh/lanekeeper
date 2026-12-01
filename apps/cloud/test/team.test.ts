@@ -152,6 +152,29 @@ describe("team API", () => {
       reports: { pr_number: number; verdict: string }[];
     };
     expect(list.reports).toEqual([expect.objectContaining({ pr_number: 12, verdict: "safe" })]);
+    expect(list.reports[0]).not.toHaveProperty("triage");
+
+    // The Action's blast-radius triage (PLAN-V3 F1) rides along, validated strictly, and comes back on the row.
+    const triage = {
+      subject: { kind: "pr", id: "13" },
+      baseCommit: "c".repeat(40),
+      computedAt: "2026-12-01T00:00:00.000Z",
+      tier: "needs_human",
+      reasons: [{ code: "breaking_api_change_with_users_elsewhere", symbolId: "ts:src/auth.ts#login" }],
+      apiChanges: [],
+      special: [],
+      clashes: { high: 0, warn: 0 },
+      policyTags: [],
+    };
+    const withTriage = { ...report("coordinate", "c"), prNumber: 13, triage };
+    expect((await api(cloud, ci, "POST", `/v1/repos/${repoId}/ci-report`, withTriage)).status).toBe(201);
+    const rows = (await (await owner.call("GET", `/v1/repos/${repoId}/ci-reports`)).json()) as {
+      reports: { pr_number: number; triage?: unknown; report: Record<string, unknown> }[];
+    };
+    expect(rows.reports.find((r) => r.pr_number === 13)?.triage).toEqual(triage);
+    // A report that claims less caution than its reasons is refused, not stored.
+    const lying = { ...withTriage, triage: { ...triage, tier: "contained" } };
+    expect((await api(cloud, ci, "POST", `/v1/repos/${repoId}/ci-report`, lying)).status).toBe(400);
   });
 
   it("serves history, the live overview and billing status (a new org is on a Team trial)", async () => {

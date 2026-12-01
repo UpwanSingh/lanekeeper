@@ -1,6 +1,6 @@
 // The Lanekeeper API (PLAN.md §18–19), version 1. Inputs are zod-validated; errors are `{ error: { code, message } }`.
 import { zValidator } from "@hono/zod-validator";
-import { AgentKindSchema, TelemetryEventSchema } from "@lanekeeper/protocol";
+import { AgentKindSchema, TelemetryEventSchema, TriageReportSchema } from "@lanekeeper/protocol";
 import { EMPTY_POLICY, evaluateCi, evaluateEdit, type Policy, parsePolicy } from "@lanekeeper/rules/policy";
 import { GitHub, generateState } from "arctic";
 import { type Context, Hono } from "hono";
@@ -1290,13 +1290,16 @@ app.post(
       headSha: z.string().regex(/^[0-9a-f]{40}$/),
       verdict: z.enum(["safe", "coordinate", "breaks"]),
       report: z.record(z.string(), z.unknown()),
+      /** The pull request's blast-radius triage (PLAN-V3 F1), strictly validated: a tier that hides its reasons is refused. */
+      triage: TriageReportSchema.optional(),
     }),
   ),
   async (c) => {
     const repo = await memberRepo(c);
     if (!repo) return apiError(c, 404, "not_found", "No such repository.");
     const body = c.req.valid("json");
-    const json = JSON.stringify(body.report);
+    // Stored with the report (no schema change); the list route hands it back as the row's own field.
+    const json = JSON.stringify(body.triage ? { ...body.report, triage: body.triage } : body.report);
     if (json.length > 256_000) return apiError(c, 400, "too_large", "Reports are limited to 256 KB.");
     const db = d1(c.env.DB);
     const before = (await latestCiReports(db, repo.id)).find((r) => r.pr_number === body.prNumber);
@@ -1341,7 +1344,14 @@ app.get("/repos/:repoId/ci-reports", requireAuth("read"), async (c) => {
   const repo = await memberRepo(c);
   if (!repo) return apiError(c, 404, "not_found", "No such repository.");
   const rows = await latestCiReports(d1(c.env.DB), repo.id);
-  return c.json({ reports: rows.map(({ json, ...r }) => ({ ...r, report: JSON.parse(json) as unknown })) });
+  return c.json({
+    reports: rows.map(({ json, ...r }) => {
+      const { triage, ...report } = JSON.parse(json) as Record<string, unknown>;
+      // Reports from Actions before triage (or a stored value that no longer validates) carry none.
+      const parsed = triage === undefined ? undefined : TriageReportSchema.safeParse(triage);
+      return { ...r, report, ...(parsed?.success ? { triage: parsed.data } : {}) };
+    }),
+  });
 });
 
 app.get(
