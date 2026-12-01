@@ -197,7 +197,12 @@ export const Slack = z.object({
   team: z.string().optional(),
   channel: z.object({ id: z.string(), name: z.string().nullable() }).nullable().optional(),
   settings: z
-    .object({ highClashes: z.boolean(), ciBreaks: z.boolean(), budgets: z.boolean().default(true) })
+    .object({
+      highClashes: z.boolean(),
+      ciBreaks: z.boolean(),
+      budgets: z.boolean().default(true),
+      landing: z.boolean().default(true),
+    })
     .optional(),
 });
 export type Slack = z.infer<typeof Slack>;

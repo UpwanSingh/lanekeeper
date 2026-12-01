@@ -824,7 +824,7 @@ function SlackConnected({
       setError(errorText(err));
     }
   };
-  const settings = s.settings ?? { highClashes: true, ciBreaks: true, budgets: true };
+  const settings = s.settings ?? { highClashes: true, ciBreaks: true, budgets: true, landing: true };
   return (
     <div style={{ display: "grid", gap: 16, maxWidth: "var(--measure)" }}>
       <p role={justConnected ? "status" : undefined}>
@@ -892,6 +892,15 @@ function SlackConnected({
             onChange={(e) => void patch({ settings: { ...settings, budgets: e.target.checked } })}
           />
           A monthly budget passes 80% or 100%
+        </label>
+        <label className="check">
+          <input
+            type="checkbox"
+            disabled={!manage}
+            checked={settings.landing}
+            onChange={(e) => void patch({ settings: { ...settings, landing: e.target.checked } })}
+          />
+          A pull request lands, or the landing queue takes one out
         </label>
       </fieldset>
       {error ? (

@@ -1828,7 +1828,12 @@ app.patch(
     z.object({
       channel: z.object({ id: z.string().regex(/^[A-Z0-9]+$/), name: z.string().max(80) }).optional(),
       settings: z
-        .object({ highClashes: z.boolean(), ciBreaks: z.boolean(), budgets: z.boolean().default(true) })
+        .object({
+          highClashes: z.boolean(),
+          ciBreaks: z.boolean(),
+          budgets: z.boolean().default(true),
+          landing: z.boolean().default(true),
+        })
         .optional(),
     }),
   ),
