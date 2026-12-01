@@ -8,7 +8,7 @@ exports[`Lanekeeper GitHub Action > comments, annotates and fails a pull request
 
 **Blast radius: needs a human**. Review this one before it lands.
 
-- Breaks another open pull request: 1 high-severity clash
+- Has a high-severity clash with another lane or pull request: 1 high-severity clash
 
 | Severity | Clash | With | Where |
 |---|---|---|---|
@@ -38,7 +38,7 @@ exports[`Lanekeeper GitHub Action > reports R10 when two pull requests fail toge
 
 **Blast radius: needs a human**. Review this one before it lands.
 
-- Breaks another open pull request: 1 high-severity clash
+- Has a high-severity clash with another lane or pull request: 1 high-severity clash
 
 | Severity | Clash | With | Where |
 |---|---|---|---|

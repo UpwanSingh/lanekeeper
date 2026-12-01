@@ -118,16 +118,16 @@ export const TRIAGE_TIER_MEANS: Record<TriageTier, string> = {
 /** Each reason as a sentence; a symbol or detail may follow after a colon. */
 export const TRIAGE_REASON_TEXT: Record<TriageReasonCode, string> = {
   no_api_change: "No API that other code uses changes.",
-  api_change_users_updated: "Changes an API; every known use is updated in this pull request",
+  api_change_users_updated: "Changes an API; every known use is updated in the same change",
   api_change_unused_elsewhere: "Changes an API that nothing else uses yet",
   special_change_dependency: "Changes a dependency.",
   special_change_lockfile: "Changes a lockfile.",
   special_change_route: "Adds or changes an HTTP route.",
   special_change_env: "Adds or changes an environment variable.",
-  warn_clash: "Has warn-level clashes with other open pull requests.",
+  warn_clash: "Has warn-level clashes with other lanes or pull requests.",
   analysis_shallow: "Includes files Lanekeeper can't fully analyze",
   breaking_api_change_with_users_elsewhere: "Breaks an API that other code still uses",
   special_change_migration: "Adds or edits a database migration.",
-  high_clash: "Breaks another open pull request.",
+  high_clash: "Has a high-severity clash with another lane or pull request.",
   policy_requires_review: "Touches paths your policy marks for review.",
 };
