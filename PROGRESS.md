@@ -313,6 +313,28 @@ Landing tab (#56), the shared wording and Slack messages (#60) and the docs (#59
 Not built yet: `land: auto`, batching several pull requests into one combined run, `rejected` on a refused approval.
 The land-mode changeset ships in the next release.
 
+Web side. Dashboard Landing tab (#56): the queue in the planner's order (state, blast-radius tier, how it joined,
+what it waits for, who approved, the workflow run, combined runs), recent landings and removals in Lanekeeper's own
+words, and the moves: owners and admins Approve, anyone adds a pull request by number or takes one out until it
+starts merging. The saved queue the API returns replaces the one on screen, and `plan_required` shows the Team
+notice. The flow test (#65) runs it in Chromium against the real Worker (a refused join, add, approve, take out,
+reload) with axe in both themes; the separator is drawn in CSS because Overpass sets its middle dot off-centre (#66).
+Shared wording (#60): `LANDING_REMOVED_TEXT` and `landingFailureText` in protocol ("build failed after #3 landed
+(exit 1)", "… on the base branch as it is now"), used by the dashboard and Slack, reviewed by the release session.
+Slack (#60): every landing, and removals the queue made itself (failed run, conflict, fork) post to the channel
+behind a new `landing` setting; a person's removal stays quiet. `announceLanding` runs after the response from both
+the Action's write and the dashboard moves, deduped per entry (`land:<repo>:<base>:<pr>:<enqueuedAt>:<state>`);
+ADR 0012 amended; a workerd test checks exactly two posts for one landing, one failure and one manual removal. Docs
+(#59): "Landing queue (`mode: land`)" in /docs/github-action and `ci.requireApproval` in /docs/policies, to deploy
+with 0.5.0 at the paid launch.
+
+Gate (PLAN-V3 F2, #67): `packages/action/test/land-gate.test.ts` lands six pull requests (an R2 pair numbered so only
+the planner puts the API change first, a migration pair, a policy-protected one, a plain one) in the planner's order
+with main green after each, holding the policy-protected one for approval; a run cancelled while testing puts the
+pull request back in line and it lands; a pull request GitHub merged before a cancelled run could say so is
+recorded as landed without merging twice. Culprit-only removal: `land.test.ts`. A mutation check confirmed the
+gate fails when the planner's clashes are ignored.
+
 ## Environment (build machine)
 
 - macOS 26.7 arm64, Node 26.12.1, pnpm 12.23 (installed globally via npm; no corepack in Node 26), git 2.56.
