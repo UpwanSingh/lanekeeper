@@ -11,7 +11,7 @@ inputs:
     required: false
     default: ${{ github.token }}
   mode:
-    description: "comment, check, or both: a sticky pull request comment, a check run with annotations, or both."
+    description: "comment, check, or both: a sticky pull request comment, a check run with annotations, or both. land: run the landing queue instead (needs cloud-token and cloud-api-url; see land-label)."
     required: false
     default: both
   build-command:
@@ -48,6 +48,22 @@ inputs:
   cloud-api-url:
     description: Base URL of your Lanekeeper team server (for example a self-hosted one). No default - there is no hosted service yet - and without it nothing is sent anywhere, even when cloud-token is set.
     required: false
+
+  land-label:
+    description: "mode land: the label that puts a pull request in the landing queue."
+    required: false
+    default: lanekeeper:land
+  merge-method:
+    description: "mode land: how pull requests are merged - merge, squash, or rebase."
+    required: false
+    default: merge
+  land-base:
+    description: "mode land: the base branch whose queue to run. Defaults to the pushed branch, else the repository's default branch."
+    required: false
+  land-max:
+    description: "mode land: most pull requests one run lands."
+    required: false
+    default: "10"
 
 outputs:
   verdict:

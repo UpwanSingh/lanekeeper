@@ -89,6 +89,49 @@ Dashboard (session cookie and CSRF, like every dashboard write):
 All three take `?base=` like the GET. The server makes these moves itself on the stored queue (same version check and `canTransition`), so a dashboard
 click and a workflow run can't both win. The Action picks the change up on its next run.
 
+### The Action, `mode: land` (as built)
+
+Inputs: `land-label` (default `lanekeeper:land`), `merge-method` (`merge`, `squash`, `rebase`), `land-base` (default:
+the pushed branch, else the repository's default branch) and `land-max` (most landings per run, default 10). Every run
+of the queue:
+
+1. Reads the queue and the open pull requests into the base, then triages each labeled or queued one against the base
+   and the others (the M15 engine; combined builds off). One that needs a human, or has no triage, needs an approval:
+   the latest decisive review of someone whose permission is `write` or `admin` (`maintain` reads as `write`) is
+   `APPROVED` on the current head. A new head drops an earlier approval.
+2. Syncs: closed → `removed/closed`; label gone (joined by label) → `removed/dequeued`; a fork → `removed/rejected`
+   (the queue would run its code next to a write token); left `testing` or `merging` by an interrupted run →
+   `queued`; labeled and not queued → joins. Orders the live entries with `planMerge` (ties by join time) and records
+   each entry's `after`. Writes the queue if anything changed.
+3. Lands from the head of the line: `testing` (attempts + 1, `runUrl` on github.com), then `landCheck`, which merges
+   the head onto the base tip as a dangling commit and runs the build and test commands there. A merge conflict →
+   `removed/conflicts` with `failure.step = merge`; a failed command → `removed/failed_together` with the step, exit
+   code and `with` (what this run landed before it), and a comment on the pull request with the failing line. Passing
+   → `merging`, GitHub's merge at exactly the checked head, `landed`, fetch the new base. After a landing the next head
+   is triaged again on the new base and goes back to waiting if it now needs a human.
+4. A write that comes back `409` stops the run (another run is active; the next one continues). Lanekeeper's own
+   problems never fail the job.
+
+GitHub contract (docs read 2026-12-01; API version 2022-11-28, as ADR 0009):
+
+- `PUT /repos/{o}/{r}/pulls/{n}/merge` with `sha` and `merge_method`: `200` merged; `405` "if merge cannot be
+  performed" (a required check or review, branch protection); `409` "if sha was provided and pull request head did
+  not match"; `403`/`404` the token can't. 405 and 409 put the entry back to `queued` and stop the run; 403/404 too,
+  with a notice that the queue only suggests an order until the job has `contents: write` and `pull-requests: write`.
+  GitHub now recommends `merge-async`, which doesn't fit a run that must know the result before the next check; the
+  synchronous endpoint stays until that changes.
+- `GET /repos/{o}/{r}/pulls/{n}/reviews`: chronological; `state` uppercase (`APPROVED`, `CHANGES_REQUESTED`,
+  `COMMENTED`, `DISMISSED`, `PENDING`); `commit_id` is the reviewed head.
+- `GET /repos/{o}/{r}/collaborators/{login}/permission`: `permission` is `admin`, `write`, `read` or `none`.
+- Merges made with `GITHUB_TOKEN` create no new workflow runs ("events triggered by the GITHUB_TOKEN will not create a
+  new workflow run", except `workflow_dispatch` and `repository_dispatch`), so a run keeps landing until the queue is
+  empty or `land-max`. The workflow triggers on `pull_request: [labeled, unlabeled]`, `pull_request_review:
+  [submitted]`, `push` to the base and a `schedule` (at most every 5 minutes, default branch only), with a
+  `concurrency` group per base so runs queue rather than overlap.
+
+Not built yet: `land: auto` in the repository config, batching several pull requests into one combined run, and
+`rejected` on a refused approval (a `CHANGES_REQUESTED` review leaves the entry waiting).
+
 ## Consequences
 
 - The queue needs a cloud token; without one the Action runs the M15 checks only.
