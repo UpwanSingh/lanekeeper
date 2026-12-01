@@ -18,6 +18,7 @@ import {
   type TriageUserRef,
   tierOfReasons,
 } from "@lanekeeper/protocol";
+import { callersStillFit } from "./detect.ts";
 
 export interface TriageInput {
   subject: TriageReport["subject"];
@@ -31,6 +32,11 @@ export interface TriageInput {
   baseUses?: (symbolId: string) => readonly { file: string; line: number }[];
   /** Files the caller couldn't fully analyze (skipped as too large, say), on top of the ones triage can tell itself. */
   shallow?: (file: string) => boolean;
+  /**
+   * Whether a path holds a database migration (the caller's analysis knows the layouts: SQL migration folders,
+   * Django, Alembic, Rails). Any change to one, not only a new one, needs a human.
+   */
+  migration?: (file: string) => boolean;
   /** Policy tags on paths the subject touches that require review ("auth", "payments", …). */
   policyTags?: readonly string[];
   /** The report's timestamp; passed in so the result stays deterministic. */
@@ -43,7 +49,12 @@ const DEEP = /\.(?:[cm]?[jt]sx?|py)$/i;
 const PROSE =
   /(?:\.(?:md|mdx|markdown|txt|rst|adoc)|(?:^|\/)(?:LICENSE|LICENCE|NOTICE|AUTHORS|CHANGELOG)[^/]*)$/i;
 
-/** Symbol changes that can break code using the symbol. Additive shape changes keep every old use working. */
+const CALLABLES = new Set<SymbolChange["kind"]>(["function", "method"]);
+
+/**
+ * Symbol changes that can break code using the symbol. A callable's signature change that every old call still fits
+ * (a new parameter with a default, a renamed positional parameter in JS/TS) and an additive shape change don't.
+ */
 function breaks(c: SymbolChange): boolean {
   if (!c.exported) return false;
   switch (c.changeType) {
@@ -52,7 +63,7 @@ function breaks(c: SymbolChange): boolean {
     case "moved":
       return true;
     case "signature_changed":
-      return c.additive !== true;
+      return CALLABLES.has(c.kind) ? !callersStillFit(c) : c.additive !== true;
     default:
       return false;
   }
@@ -134,6 +145,11 @@ export function triage(input: TriageInput): TriageReport {
   }
 
   for (const s of lane.special) reasons.push({ code: SPECIAL_REASON[s.kind], detail: s.file.slice(0, 300) });
+  // Edits to or removals of existing migrations: R7 only looks at new ones, but changing applied history needs a human.
+  const newMigrations = new Set(lane.special.filter((s) => s.kind === "migration").map((s) => s.file));
+  for (const f of lane.files)
+    if (!newMigrations.has(f.path) && input.migration?.(f.path))
+      reasons.push({ code: "special_change_migration", detail: f.path.slice(0, 300) });
 
   const high = input.clashes.filter((c) => c.severity === "high").length;
   const warn = input.clashes.filter((c) => c.severity === "warn").length;
@@ -146,7 +162,10 @@ export function triage(input: TriageInput): TriageReport {
 
   // Files the engine couldn't see into: by-name languages, config and data read at run time, deleted assets, and
   // whatever the caller skipped. A special change (manifest, migration, lockfile) is modelled by its own reason.
-  const modelled = new Set(lane.special.map((s) => s.file));
+  const modelled = new Set([
+    ...lane.special.map((s) => s.file),
+    ...lane.files.filter((f) => input.migration?.(f.path)).map((f) => f.path),
+  ]);
   const shallow = lane.files
     .filter((f) => {
       if (modelled.has(f.path)) return false;

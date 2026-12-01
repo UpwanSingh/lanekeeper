@@ -1,4 +1,4 @@
-import type { Severity } from "@lanekeeper/protocol";
+import type { Severity, TriageTier } from "@lanekeeper/protocol";
 import type { ScenarioResult } from "./runner.ts";
 
 export interface Counts {
@@ -13,9 +13,23 @@ export interface Metrics {
   scenarios: number;
   realistic: number;
   errors: string[];
+  /** Triage (PLAN-V3 F1): expected tier → engine tier → lanes; and "contained" as a prediction. */
+  triage: {
+    matrix: Record<TriageTier, Record<TriageTier | "none", number>>;
+    contained: Counts;
+    labelled: number;
+  };
 }
 
-export const GATES = { highPrecision: 0.95, highRecall: 0.85, warnPrecision: 0.85 } as const;
+/** A lane wrongly called contained could land unreviewed, so that precision is gated (PLAN-V3 F1). */
+export const GATES = {
+  highPrecision: 0.95,
+  highRecall: 0.85,
+  warnPrecision: 0.85,
+  containedPrecision: 0.99,
+} as const;
+
+export const TIERS: TriageTier[] = ["contained", "coordinated", "needs_human"];
 
 const empty = (): Counts => ({ tp: 0, fp: 0, fn: 0 });
 
@@ -35,6 +49,18 @@ export function aggregate(results: readonly ScenarioResult[]): Metrics {
     byRule[`${rule}/${severity}`] ??= empty();
     byRule[`${rule}/${severity}`]![key]++;
   };
+  const row = () => ({ contained: 0, coordinated: 0, needs_human: 0, none: 0 });
+  const matrix = { contained: row(), coordinated: row(), needs_human: row() };
+  const contained = empty();
+  let labelled = 0;
+  for (const r of results)
+    for (const t of r.triage) {
+      labelled++;
+      matrix[t.expected][t.got ?? "none"]++;
+      if (t.got === "contained" && t.expected === "contained") contained.tp++;
+      else if (t.got === "contained") contained.fp++;
+      else if (t.expected === "contained") contained.fn++;
+    }
   for (const r of results) {
     for (const m of r.matched) bump(m.reported.rule, m.reported.severity, "tp");
     for (const u of r.unexpected) bump(u.rule, u.severity, "fp");
@@ -46,6 +72,7 @@ export function aggregate(results: readonly ScenarioResult[]): Metrics {
     scenarios: results.length,
     realistic: results.filter((r) => r.realistic).length,
     errors: results.filter((r) => r.error).map((r) => `${r.id}: ${r.error}`),
+    triage: { matrix, contained, labelled },
   };
 }
 
@@ -57,6 +84,9 @@ export function gateFailures(m: Metrics): string[] {
   if (hp < GATES.highPrecision) out.push(`high precision ${hp.toFixed(3)} < ${GATES.highPrecision}`);
   if (hr < GATES.highRecall) out.push(`high recall ${hr.toFixed(3)} < ${GATES.highRecall}`);
   if (wp < GATES.warnPrecision) out.push(`warn precision ${wp.toFixed(3)} < ${GATES.warnPrecision}`);
+  const cp = precision(m.triage.contained);
+  if (m.triage.labelled > 0 && cp < GATES.containedPrecision)
+    out.push(`triage contained precision ${cp.toFixed(3)} < ${GATES.containedPrecision}`);
   if (m.errors.length) out.push(`${m.errors.length} scenario(s) failed to run`);
   return out;
 }
@@ -73,7 +103,7 @@ export function renderReport(m: Metrics, results: readonly ScenarioResult[], whe
     "",
     `Generated ${when} by \`pnpm bench\`. ${m.scenarios} scenarios (${m.realistic} realistic, from open-source snapshots).`,
     "",
-    `**Gates:** high precision ≥ ${GATES.highPrecision}, high recall ≥ ${GATES.highRecall}, warn precision ≥ ${GATES.warnPrecision} — ${failures.length ? `**FAILED**: ${failures.join("; ")}` : "**passed**"}.`,
+    `**Gates:** high precision ≥ ${GATES.highPrecision}, high recall ≥ ${GATES.highRecall}, warn precision ≥ ${GATES.warnPrecision}, triage contained precision ≥ ${GATES.containedPrecision} — ${failures.length ? `**FAILED**: ${failures.join("; ")}` : "**passed**"}.`,
     "",
     "## By severity",
     "",
@@ -96,7 +126,26 @@ export function renderReport(m: Metrics, results: readonly ScenarioResult[], whe
       .map((k) => row(k, m.byRule[k]!)),
     "",
   ];
-  const off = results.filter((r) => r.missing.length || r.unexpected.length || r.error);
+  if (m.triage.labelled > 0) {
+    const t = m.triage;
+    lines.push(
+      "## Triage tiers (PLAN-V3 F1)",
+      "",
+      `${t.labelled} labelled lanes. "contained" precision ${pct(precision(t.contained))}, recall ${pct(recall(t.contained))}: a lane wrongly called contained is the costly error.`,
+      "",
+      "| expected \\ engine | contained | coordinated | needs_human | none |",
+      "|---|---:|---:|---:|---:|",
+      ...TIERS.map(
+        (e) =>
+          `| ${e} | ${t.matrix[e].contained} | ${t.matrix[e].coordinated} | ${t.matrix[e].needs_human} | ${t.matrix[e].none} |`,
+      ),
+      "",
+    );
+  }
+  const wrongTier = (r: ScenarioResult) => r.triage.filter((t) => t.got !== t.expected);
+  const off = results.filter(
+    (r) => r.missing.length || r.unexpected.length || r.error || wrongTier(r).length,
+  );
   if (off.length) {
     lines.push("## Scenarios that differ from expectations", "");
     for (const r of off) {
@@ -104,6 +153,8 @@ export function renderReport(m: Metrics, results: readonly ScenarioResult[], whe
       for (const e of r.missing)
         lines.push(`  - missed ${e.rule}/${e.severity}${e.symbols ? ` ${e.symbols.join(", ")}` : ""}`);
       for (const u of r.unexpected) lines.push(`  - unexpected ${u.rule}/${u.severity}: ${u.summary}`);
+      for (const t of wrongTier(r))
+        lines.push(`  - triage ${t.lane}: expected ${t.expected}, engine ${t.got ?? "none"}`);
     }
     lines.push("");
   }

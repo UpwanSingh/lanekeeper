@@ -272,6 +272,19 @@ and R4 doesn't report a pair of lanes that end with the same file. Tests first: 
 warn, identical added files), protocol (the hash is keyed in hashed mode), analysis (equal across lanes, a projected
 edit hashes like the written file). Bench unchanged (R4 100%, the same two known misses), perf budgets met.
 
+## M15: blast-radius triage, engine and bench (2026-12-01)
+
+PLAN-V3 F1. `@lanekeeper/rules` `triage()` (pure, deterministic), analysis `baseUses()` (only files that import the
+changed module, barrels followed) and `Engine.triage({cwd})`. Scored against the web session's independent answer key
+(PR #44, 375 lane labels): "contained" precision **100%** (gate ≥ 99%), recall 99.1%; needs_human 149/149 caught.
+Fixed along the way, each found by the key: a use on main counts as updated only on a line the change rewrites
+(r2-ts-existing-call-neg-003, r2-tsx-existing-jsx-neg-004); a callable's signature change that every old call still
+fits isn't breaking (callersStillFit, shared with R2's arity logic); edits to existing migrations need a human
+(r7-alembic-edit-existing-neg-001; R7 only sees new ones). Known over-caution (safe side): 12 lanes labelled
+coordinated get needs_human: type/class shape changes (a required field) whose users only read the type; telling
+reads from constructions needs a reference "usage" for type positions, not built yet. Next: the Action, CLI and MCP
+surfaces (rendering by the web session).
+
 ## Environment (build machine)
 
 - macOS 26.7 arm64, Node 26.12.1, pnpm 12.23 (installed globally via npm; no corepack in Node 26), git 2.56.
