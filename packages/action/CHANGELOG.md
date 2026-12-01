@@ -1,5 +1,14 @@
 # @lanekeeper/action
 
+## 0.5.0
+
+### Patch Changes
+
+- @lanekeeper/analysis@0.5.0
+  - @lanekeeper/daemon@0.5.0
+  - @lanekeeper/protocol@0.5.0
+  - @lanekeeper/rules@0.5.0
+
 ## 0.4.0
 
 ### Patch Changes

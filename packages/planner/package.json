@@ -1,6 +1,6 @@
 {
   "name": "@lanekeeper/planner",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "description": "Lane planner for Lanekeeper: predicts what each task will change and plans waves and claims before agents start (pure TypeScript)",
   "license": "Apache-2.0",

@@ -1,6 +1,6 @@
 {
   "name": "@lanekeeper/action",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "description": "Lanekeeper GitHub Action: checks a pull request against the other open pull requests",
   "license": "Apache-2.0",
