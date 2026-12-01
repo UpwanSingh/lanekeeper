@@ -98,6 +98,19 @@ a:hover {
   color: var(--text-2);
 }
 
+/* Details in a line, separated by a dot drawn here: Overpass sets its middle dot off-centre, and a drawn one has
+   nothing for a screen reader to announce. */
+.sep::before {
+  content: "";
+  display: inline-block;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--text-2);
+  vertical-align: middle;
+  margin: 0 0.5em;
+}
+
 .small {
   font-size: 0.875rem;
 }
