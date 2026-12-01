@@ -6,6 +6,7 @@ export * from "./ids.ts";
 export * from "./ipc.ts";
 export * from "./landing.ts";
 export * from "./model.ts";
+export * from "./planner.ts";
 export * from "./repair.ts";
 export * from "./report.ts";
 export * from "./sync.ts";
