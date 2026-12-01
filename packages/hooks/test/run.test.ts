@@ -169,6 +169,10 @@ describe("lanekeeper hook", () => {
       },
     });
     expect(r.json?.hookSpecificOutput?.additionalContext).toMatch(/R2/);
+    // berlin's own call broke, so berlin is told how to get a checked repair (M17).
+    expect(r.json?.hookSpecificOutput?.additionalContext).toMatch(
+      /Repair: call `lanekeeper_repair` \(or run `lk repair \w+`\)/,
+    );
   });
 
   it("feeds clashes created by an edit back after it lands", async () => {
@@ -199,6 +203,7 @@ describe("lanekeeper hook", () => {
       prompt: "Add a weekly report of logins",
     });
     expect(first.json?.hookSpecificOutput?.additionalContext).toMatch(/R2/);
+    expect(first.json?.hookSpecificOutput?.additionalContext).toContain("lanekeeper_repair");
     const second = await hook("user-prompt-submit", {
       ...base(berlin.dir, "UserPromptSubmit"),
       prompt: "Now add tests",

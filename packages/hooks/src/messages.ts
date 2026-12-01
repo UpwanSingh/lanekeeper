@@ -260,8 +260,14 @@ export function suggestionFor(clash: Clash, labels: Readonly<Record<string, stri
   }
 }
 
-/** One clash as an agent should see it. `labels` maps lane ids to lane labels. */
-export function clashMessage(clash: Clash, labels: Readonly<Record<string, string>>): string {
+/** Clashes a repair can fix (ADR 0033); their lanes are [the lane that changed the API, the lane that uses it]. */
+const REPAIRABLE = new Set<Clash["rule"]>(["R2", "R3", "R6"]);
+
+/**
+ * One clash as an agent should see it. `labels` maps lane ids to lane labels; `self` is the agent's own lane, which
+ * gets the repair line when its own uses are what broke.
+ */
+export function clashMessage(clash: Clash, labels: Readonly<Record<string, string>>, self?: string): string {
   const label = (id: string) => ident(labels[id] ?? id);
   const intent = claimIntent(clash);
   const lines = [
@@ -276,11 +282,19 @@ export function clashMessage(clash: Clash, labels: Readonly<Record<string, strin
   const details = detailFor(clash, labels);
   if (details) lines.push(`Details: ${details}`);
   lines.push(`Do this: ${suggestionFor(clash, labels)}`);
+  if (self !== undefined && REPAIRABLE.has(clash.rule) && clash.lanes[1] === self)
+    lines.push(
+      `Repair: call \`lanekeeper_repair\` (or run \`lk repair ${clash.id}\`) for the exact fix, and Lanekeeper checks it.`,
+    );
   return lines.join("\n");
 }
 
-export function clashMessages(clashes: readonly Clash[], labels: Readonly<Record<string, string>>): string {
-  return clashes.map((c) => clashMessage(c, labels)).join("\n\n");
+export function clashMessages(
+  clashes: readonly Clash[],
+  labels: Readonly<Record<string, string>>,
+  self?: string,
+): string {
+  return clashes.map((c) => clashMessage(c, labels, self)).join("\n\n");
 }
 
 /** What a pre-edit check found, in the daemon's checkEdit shape. */
@@ -292,6 +306,8 @@ export interface CheckEditOutcome {
   introduced: readonly Clash[];
   policy: readonly { effect: "deny" | "warn"; message: string }[];
   labels: Readonly<Record<string, string>>;
+  /** The lane the edit is in. */
+  laneId?: string;
 }
 
 const bullets = (decisions: readonly { message: string }[]) =>
@@ -313,13 +329,13 @@ export function checkEditReply(
       parts.push(`This edit is blocked by repository policy:\n${bullets(policyDenies)}`);
     if (r.decision.clashes.length)
       parts.push(
-        `${clashMessages(r.decision.clashes, r.labels)}\n\nThis repository runs Lanekeeper in block mode. Change your approach instead of retrying the same edit.`,
+        `${clashMessages(r.decision.clashes, r.labels, r.laneId)}\n\nThis repository runs Lanekeeper in block mode. Change your approach instead of retrying the same edit.`,
       );
     return { deny: parts.join("\n\n") || r.decision.reason };
   }
   // Warn mode: no permission decision, just what the agent should know (clashes and any policy warnings).
   const parts: string[] = [];
-  if (r.introduced.length) parts.push(`${heading}\n\n${clashMessages(r.introduced, r.labels)}`);
+  if (r.introduced.length) parts.push(`${heading}\n\n${clashMessages(r.introduced, r.labels, r.laneId)}`);
   if (policyWarns.length) parts.push(`Repository policy flags this edit:\n${bullets(policyWarns)}`);
   return parts.length ? { context: parts.join("\n\n") } : null;
 }

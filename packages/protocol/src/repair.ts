@@ -132,8 +132,15 @@ export function repairPrompt(b: RepairBrief): string {
     "</facts>",
     "",
     `Change only your own uses. Don't change ${file ? `${file} or ` : ""}${b.symbol.id}: that change is landing as it is.`,
-    `When you're done, run \`lk repair --check ${b.clashId}\`. The fix counts only when Lanekeeper confirms the clash`,
-    "is gone and no new one appeared.",
+    ...(b.rule === "R6"
+      ? [
+          `When you're done, run \`lk repair --check ${b.clashId} --build\`. A changed shape is confirmed only by the`,
+          "project's build or tests, and no new clash may appear.",
+        ]
+      : [
+          `When you're done, run \`lk repair --check ${b.clashId}\`. The fix counts only when Lanekeeper confirms the clash`,
+          "is gone and no new one appeared.",
+        ]),
   ].join("\n");
 }
 

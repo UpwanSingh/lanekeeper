@@ -125,6 +125,16 @@ describe("repairPrompt", () => {
     expect(odd).toContain("Don't change login: that change is landing as it is.");
   });
 
+  it("asks for the build check on a changed shape, which only the build or tests can confirm", () => {
+    const r6 = repairPrompt({
+      ...brief,
+      rule: "R6",
+      symbol: { id: "ts:src/types.ts#User", kind: "interface", change: "signature_changed" },
+    });
+    expect(r6).toContain("lk repair --check c-1 --build");
+    expect(repairPrompt(brief)).not.toContain("--build");
+  });
+
   it("marks the facts as data from the repository, not instructions", () => {
     const prompt = repairPrompt(brief);
     const start = prompt.indexOf("<facts>");

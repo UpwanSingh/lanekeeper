@@ -2,6 +2,7 @@ import { type Clash, DEFAULT_CONFIG, type LaneChangeSet } from "@lanekeeper/prot
 import { describe, expect, it } from "vitest";
 import { combinedFailureClash, detectClashes, rulesConfigFrom } from "../../rules/src/index.ts";
 import {
+  checkEditReply,
   clashForAgent,
   clashMessage,
   DATA_NOTICE,
@@ -53,6 +54,28 @@ describe("agent messages", () => {
       "Do this: Update the use of `login` at `src/report.ts:3` to its new signature, or coordinate with lane `moscow` before merging.",
     );
     expect(text).not.toMatch(/\p{Extended_Pictographic}|\|/u);
+  });
+
+  it("tells the lane whose use broke how to get a checked repair, and nobody else (M17)", () => {
+    const labels = { A: "moscow", B: "berlin" };
+    const hint =
+      "Repair: call `lanekeeper_repair` (or run `lk repair abcdef1234567890`) for the exact fix, and Lanekeeper checks it.";
+    // R2/R3/R6 clashes list [changer, user]: only the user's lane (B) can repair its own uses.
+    expect(clashMessage(clash, labels, "B").split("\n").at(-1)).toBe(hint);
+    expect(clashMessage(clash, labels, "A")).not.toContain("lanekeeper_repair");
+    expect(clashMessage(clash, labels)).not.toContain("lanekeeper_repair");
+    for (const rule of ["R3", "R6"] as const)
+      expect(clashMessage({ ...clash, rule }, labels, "B")).toContain(hint);
+    expect(clashMessage({ ...clash, rule: "R1" }, labels, "B")).not.toContain("lanekeeper_repair");
+    // The pre-edit check knows its lane.
+    const reply = checkEditReply({
+      decision: { kind: "warn", clashes: [clash] },
+      introduced: [clash],
+      policy: [],
+      labels,
+      laneId: "B",
+    });
+    expect(reply && "context" in reply ? reply.context : "").toContain(hint);
   });
 
   it("writes a session brief under 1,500 characters with other lanes, clashes, claims and the three rules", () => {

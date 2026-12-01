@@ -32,6 +32,30 @@ The contract lives in `packages/protocol/src/repair.ts`:
   `new_clash` (names the new clashes), `build_failed` and `test_failed` (name their step), `timed_out`, `agent_failed`
   and `no_change` fail open: nothing lands and a human is told. `ms` records how long the agent ran.
 
+## Engine (as built, M17)
+
+- `repair` (`lk repair`, `lanekeeper_repair`) returns briefs for the open R2, R3 and R6 clashes in which this lane is
+  `lanes[1]`, the lane that uses the changed API; a clash id or a unique prefix picks one. It records the lane's open
+  clashes and its change as the baseline for the check. A brief whose facts don't validate after invalid parts are
+  dropped is skipped, never sent partial. Only a signature change carries the new signature and arity; a removed,
+  renamed or moved symbol's brief names the replacement (or none).
+- `repairCheck` (`lk repair --check`, `lanekeeper_repair_check`) re-analyzes the lane and answers, in this order:
+  1. `no_change` when the lane hasn't changed since `repair`, else `still_clashing` when the clash still breaks a
+     use. An R2 whose new calls all fit counts as fixed even though detection keeps it as a warning with the same
+     id: "gone" is judged by broken uses, not by the id.
+  2. `new_clash`, with the ids, for a clash that wasn't open at `repair`; without a baseline, any other open high
+     clash on the lane counts as new.
+  3. With `build`, the config's build and test commands run in the worktree: `build_failed` or `test_failed` with
+     the step and exit code.
+  4. Otherwise `resolved`.
+- R6 (a changed shape) can't be judged by uses: detection reports any use of the type. Its fix is confirmed only by
+  the project's build or tests: `resolved` needs `build` and a configured command that passes; otherwise the check
+  answers `still_clashing` (or `no_change`). The CI job behaves the same when no build or test command is set.
+- Locally `build` runs in the lane's worktree as it is, without the cause's change, so a typed R2 fix may only build
+  once the cause has landed. The CI job builds the fix together with the cause (base, then the causes, then the fix).
+- Nothing is marked: the daemon recomputes clashes on every refresh, so a fixed clash simply stops being produced.
+  With team sync the room records it as resolved once the lane syncs.
+
 ## Consequences
 
 - Briefs and prompts stay on the developer's machine and in the customer's CI; the team service may store an
