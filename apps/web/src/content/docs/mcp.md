@@ -19,6 +19,7 @@ package `lanekeeper`.
 | `lanekeeper_release` | optional `claimId` | How many claims were released. |
 | `lanekeeper_clashes` | optional `severity`, `refresh` | Open clashes with this lane, each with what to do. |
 | `lanekeeper_merge_plan` | none | The suggested merge order and why. |
+| `lanekeeper_plan` | `tasks` (markdown), optional `claim` | For a task list before agents start: waves, overlaps and claims ([lane planner](/docs/plan)); with `claim`, writes that task's claims for this lane. |
 | `lanekeeper_repair` | optional `clashId` | When another change breaks an API this lane uses: what changed and which of this lane's lines to update ([repair](/docs/repair)). |
 | `lanekeeper_repair_check` | `clashId`, optional `build` | Whether the clash is gone and nothing new clashes after the fix; with `build`, also the build and test commands. |
 | `lanekeeper_triage` | none | This lane's [blast radius](/docs/triage): the APIs it changes that other code uses, its special changes and clashes, and its tier. Other lanes' paths are given as counts. |
