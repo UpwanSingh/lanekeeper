@@ -52,7 +52,7 @@ $ lk repair --check <clash id> --build   # also run the build and test commands 
 ```
 
 Add `--json` to any of them for the structured brief or outcome. In an MCP client, the tools are
-`lanekeeper_repair` (optional `clashId`) and `lanekeeper_repair_check` (`clashId`).
+`lanekeeper_repair` (optional `clashId`) and `lanekeeper_repair_check` (`clashId`, optional `build`).
 
 ## What the agent sees
 
