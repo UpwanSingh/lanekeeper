@@ -213,11 +213,60 @@ function LandForm({ move }: { move: MoveFn }) {
   );
 }
 
+const DOING: Record<LandingState, string> = {
+  testing: "is being tested on the base branch",
+  merging: "is merging",
+  queued: "is queued",
+  waiting_approval: "is waiting for an approval",
+  landed: "has landed",
+  removed: "was taken out",
+};
+
+/** "a and b"; items that have commas of their own get one before the "and" too, so the list stays readable. */
+const andList = (items: string[]) =>
+  items.length < 2
+    ? (items[0] ?? "")
+    : `${items.slice(0, -1).join(", ")}${items.some((i) => i.includes(",")) ? ", and " : " and "}${items.at(-1)}`;
+
+/**
+ * Who is blocked by whom, in sentences: the pull requests that hold up the most first, then what each live pull
+ * request waits for (an earlier pull request the merge planner put first, or an approval).
+ */
+export function holdUps(queue: LandingQueue): string[] {
+  const live = queue.entries.filter((e) => LIVE.has(e.state));
+  const byPr = new Map(live.map((e) => [e.pr, e]));
+  const waiting = new Map<number, number[]>();
+  for (const e of live) for (const n of e.after ?? []) waiting.set(n, [...(waiting.get(n) ?? []), e.pr]);
+  const lines = [...waiting]
+    .filter(([, prs]) => prs.length > 1)
+    .sort(([a, x], [b, y]) => y.length - x.length || a - b)
+    .map(([n, prs]) => `#${n} holds up ${prs.length} pull requests: ${prs.map((p) => `#${p}`).join(", ")}`);
+  for (const e of live) {
+    if (e.after?.length)
+      lines.push(
+        `#${e.pr} waits for ${andList(
+          e.after.map((n) => {
+            const ahead = byPr.get(n);
+            return ahead
+              ? `#${n}, which ${DOING[ahead.state]}`
+              : `#${n}, which isn't in the queue: it lands after #${n} merges`;
+          }),
+        )}`,
+      );
+    if (e.state === "waiting_approval")
+      lines.push(
+        `#${e.pr} waits for an approval: ${e.tier === "needs_human" ? "its blast radius needs a human" : "its blast radius hasn't been worked out yet"}. Anyone with write access can approve its current head on GitHub, or an admin here`,
+      );
+  }
+  return lines;
+}
+
 /** The queue itself; a pure function of its state, so it renders the same in tests and in the app. */
 export function LandingList({ queue, move, canApprove }: { queue: LandingQueue } & Moves) {
   const live = queue.entries.filter((e) => LIVE.has(e.state));
   const done = queue.entries.filter((e) => !LIVE.has(e.state));
   const form = move ? <LandForm move={move} /> : null;
+  const held = holdUps(queue);
   if (!queue.entries.length)
     return (
       <div style={{ display: "grid", gap: 24 }}>
@@ -232,6 +281,18 @@ export function LandingList({ queue, move, canApprove }: { queue: LandingQueue }
     );
   return (
     <div style={{ display: "grid", gap: 32 }}>
+      {held.length ? (
+        <section aria-labelledby="landing-held">
+          <h2 id="landing-held" className="h3">
+            What's holding things up
+          </h2>
+          <ul className="held">
+            {held.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
       <section aria-labelledby="landing-live">
         <h2 id="landing-live" className="h3">
           Waiting to land on <code>{queue.baseRef}</code>
