@@ -42,3 +42,6 @@ lanes:
           to: '    <span aria-label="Items in cart">{count}</span>'
 expect:
   clashes: []
+  triage:
+    a: needs_human
+    b: contained

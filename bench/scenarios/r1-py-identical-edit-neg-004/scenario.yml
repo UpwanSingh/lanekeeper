@@ -27,3 +27,6 @@ lanes:
           to: 'return f"{local.strip()}@{domain.strip().lower()}"'
 expect:
   clashes: []
+  triage:
+    a: contained
+    b: contained

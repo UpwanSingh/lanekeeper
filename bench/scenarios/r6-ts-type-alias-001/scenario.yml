@@ -26,3 +26,6 @@ lanes:
 expect:
   clashes:
     - { rule: R6, severity: warn, symbols: ["ts:src/orders/status.ts#OrderStatus"], lanes: [a, b] }
+  triage:
+    a: coordinated
+    b: coordinated

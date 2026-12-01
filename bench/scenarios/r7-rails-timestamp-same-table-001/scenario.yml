@@ -34,3 +34,6 @@ lanes:
 expect:
   clashes:
     - { rule: R7, severity: warn, symbols: ["table:users"], lanes: [a, b] }
+  triage:
+    a: needs_human
+    b: needs_human

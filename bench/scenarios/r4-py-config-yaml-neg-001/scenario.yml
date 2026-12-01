@@ -33,3 +33,6 @@ lanes:
           to: "retention_days: 90"
 expect:
   clashes: []
+  triage:
+    a: coordinated
+    b: coordinated

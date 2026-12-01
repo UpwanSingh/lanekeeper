@@ -28,3 +28,6 @@ lanes:
           to: "if (count <= 0) return null;"
 expect:
   clashes: []
+  triage:
+    a: contained
+    b: contained

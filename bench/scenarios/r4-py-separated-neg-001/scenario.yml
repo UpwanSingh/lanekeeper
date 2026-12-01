@@ -36,3 +36,6 @@ lanes:
           to: "for part in name.split()[:2] if part)"
 expect:
   clashes: []
+  triage:
+    a: contained
+    b: contained

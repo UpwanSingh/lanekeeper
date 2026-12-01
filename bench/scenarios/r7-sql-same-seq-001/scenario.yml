@@ -33,3 +33,6 @@ lanes:
 expect:
   clashes:
     - { rule: R7, severity: high, symbols: ["migration:db/migrations#0042"], lanes: [a, b] }
+  triage:
+    a: needs_human
+    b: needs_human

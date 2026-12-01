@@ -38,3 +38,6 @@ lanes:
 expect:
   clashes:
     - { rule: R2, severity: high, symbols: ["tsx:src/components/Money.tsx#formatMoney"], lanes: [a, b] }
+  triage:
+    a: needs_human
+    b: needs_human

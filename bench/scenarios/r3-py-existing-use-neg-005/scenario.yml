@@ -56,3 +56,6 @@ lanes:
           to: 'lines.append(f"{o.id},{o.amount},{o.status}")'
 expect:
   clashes: []
+  triage:
+    a: coordinated
+    b: contained

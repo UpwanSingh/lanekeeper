@@ -36,3 +36,6 @@ lanes:
         replace: { from: "return day === 6;", to: "return day === 0 || day === 6;" }
 expect:
   clashes: []
+  triage:
+    a: contained
+    b: contained

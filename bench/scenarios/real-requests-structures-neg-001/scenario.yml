@@ -131,3 +131,6 @@ lanes:
                     return self.__dict__.get(key)
 expect:
   clashes: []
+  triage:
+    a: contained
+    b: contained

@@ -29,3 +29,6 @@ lanes:
 expect:
   clashes:
     - { rule: R1, severity: warn, symbols: ["ts:src/users.ts#findActiveUsers"], lanes: [a, b] }
+  triage:
+    a: coordinated
+    b: coordinated

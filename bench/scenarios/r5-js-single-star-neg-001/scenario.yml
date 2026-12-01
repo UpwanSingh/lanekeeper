@@ -23,3 +23,6 @@ lanes:
           to: '"Notification"'
 expect:
   clashes: []
+  triage:
+    a: contained
+    b: contained

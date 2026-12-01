@@ -27,3 +27,6 @@ lanes:
           CREATE INDEX orders_user_id_idx ON orders (user_id);
 expect:
   clashes: []
+  triage:
+    a: needs_human
+    b: needs_human

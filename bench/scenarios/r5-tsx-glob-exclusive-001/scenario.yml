@@ -38,3 +38,6 @@ lanes:
 expect:
   clashes:
     - { rule: R5, severity: high, lanes: [a, b] }
+  triage:
+    a: needs_human
+    b: needs_human

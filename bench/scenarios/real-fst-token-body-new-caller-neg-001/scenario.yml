@@ -181,3 +181,6 @@ lanes:
             api_router.include_router(impersonate.router)
 expect:
   clashes: []
+  triage:
+    a: contained
+    b: coordinated

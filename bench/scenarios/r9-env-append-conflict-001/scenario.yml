@@ -31,3 +31,6 @@ expect:
   clashes:
     - { rule: R9, severity: warn, symbols: ["env:QUEUE_URL"], lanes: [a, b] }
     - { rule: R4, severity: high, lanes: [a, b] }
+  triage:
+    a: needs_human
+    b: needs_human

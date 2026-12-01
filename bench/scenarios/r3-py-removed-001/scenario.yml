@@ -38,3 +38,6 @@ lanes:
 expect:
   clashes:
     - { rule: R3, severity: high, symbols: ["py:app/tokens.py#legacy_token"], lanes: [a, b] }
+  triage:
+    a: needs_human
+    b: needs_human

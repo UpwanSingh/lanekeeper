@@ -38,3 +38,6 @@ expect:
   clashes:
     - { rule: R4, severity: high, lanes: [a, b] }
     - { rule: R1, severity: warn, symbols: ["ts:src/pricing.ts#applyDiscount"], lanes: [a, b] }
+  triage:
+    a: needs_human
+    b: needs_human

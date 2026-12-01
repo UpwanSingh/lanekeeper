@@ -37,3 +37,6 @@ lanes:
           end
 expect:
   clashes: []
+  triage:
+    a: needs_human
+    b: needs_human

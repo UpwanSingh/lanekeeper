@@ -148,3 +148,6 @@ lanes:
           }
 expect:
   clashes: []
+  triage:
+    a: contained
+    b: contained

@@ -31,3 +31,6 @@ lanes:
           export const REPORT_TITLE = "Invoice totals";
 expect:
   clashes: []
+  triage:
+    a: coordinated
+    b: contained

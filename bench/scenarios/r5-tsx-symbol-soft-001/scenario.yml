@@ -26,3 +26,6 @@ lanes:
 expect:
   clashes:
     - { rule: R5, severity: warn, symbols: ["tsx:src/components/Avatar.tsx#Avatar"], lanes: [a, b] }
+  triage:
+    a: coordinated
+    b: coordinated

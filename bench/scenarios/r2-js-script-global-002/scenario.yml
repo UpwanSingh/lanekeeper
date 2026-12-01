@@ -40,3 +40,6 @@ lanes:
 expect:
   clashes:
     - { rule: R2, severity: high, symbols: ["js:public/js/cart.js#addToCart"], lanes: [a, b] }
+  triage:
+    a: needs_human
+    b: needs_human

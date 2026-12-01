@@ -34,3 +34,6 @@ lanes:
 expect:
   clashes:
     - { rule: R3, severity: high, symbols: ["js:lib/strings.js#titleCase"], lanes: [a, b] }
+  triage:
+    a: needs_human
+    b: needs_human

@@ -41,3 +41,6 @@ lanes:
           to: "return status === 408 || status === 429 || status >= 500;"
 expect:
   clashes: []
+  triage:
+    a: contained
+    b: contained

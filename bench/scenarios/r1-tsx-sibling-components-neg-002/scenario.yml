@@ -33,3 +33,6 @@ lanes:
           to: '<h2 className="profile-name">{user.name}</h2>'
 expect:
   clashes: []
+  triage:
+    a: contained
+    b: contained

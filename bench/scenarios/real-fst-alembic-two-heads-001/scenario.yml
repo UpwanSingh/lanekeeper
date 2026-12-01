@@ -358,3 +358,6 @@ expect:
       lanes:
         - a
         - b
+  triage:
+    a: needs_human
+    b: needs_human

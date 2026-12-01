@@ -47,3 +47,6 @@ lanes:
               return 0 if order.subtotal_cents >= 5000 else 599
 expect:
   clashes: []
+  triage:
+    a: contained
+    b: contained

@@ -35,3 +35,6 @@ lanes:
           to: "  const seconds = Math.floor(ms / 1000);\n  if (seconds < 60) return `${seconds}s`;\n  return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;"
 expect:
   clashes: []
+  triage:
+    a: contained
+    b: contained

@@ -30,3 +30,6 @@ lanes:
 expect:
   clashes:
     - { rule: R1, severity: high, symbols: ["tsx:src/components/PriceTag.tsx#PriceTag"], lanes: [a, b] }
+  triage:
+    a: needs_human
+    b: needs_human

@@ -35,3 +35,6 @@ lanes:
               return f"/blog/{slugify(title)}"
 expect:
   clashes: []
+  triage:
+    a: coordinated
+    b: contained

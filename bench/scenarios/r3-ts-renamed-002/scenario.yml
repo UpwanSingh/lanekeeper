@@ -46,3 +46,6 @@ lanes:
 expect:
   clashes:
     - { rule: R3, severity: high, symbols: ["ts:src/users.ts#getUser"], lanes: [a, b] }
+  triage:
+    a: needs_human
+    b: needs_human

@@ -69,3 +69,6 @@ lanes:
                     if callable(hooks):
 expect:
   clashes: []
+  triage:
+    a: contained
+    b: contained

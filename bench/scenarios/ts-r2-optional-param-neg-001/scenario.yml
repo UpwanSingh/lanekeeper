@@ -21,3 +21,6 @@ lanes:
 expect:
   clashes:
     - { rule: R2, severity: warn, symbols: ["ts:src/auth.ts#login"] }
+  triage:
+    a: coordinated
+    b: coordinated

@@ -28,3 +28,6 @@ lanes:
 expect:
   clashes:
     - { rule: R1, severity: high, symbols: ["py:app/refunds.py#issue_refund"], lanes: [a, b] }
+  triage:
+    a: needs_human
+    b: needs_human

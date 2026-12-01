@@ -264,3 +264,6 @@ lanes:
                   seed_items(session)
 expect:
   clashes: []
+  triage:
+    a: coordinated
+    b: contained

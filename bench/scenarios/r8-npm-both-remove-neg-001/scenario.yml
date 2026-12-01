@@ -35,3 +35,6 @@ lanes:
         replace: { from: "    \"moment\": \"^2.29.4\",\n", to: "" }
 expect:
   clashes: []
+  triage:
+    a: coordinated
+    b: coordinated

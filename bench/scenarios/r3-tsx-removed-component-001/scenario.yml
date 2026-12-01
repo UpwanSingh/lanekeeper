@@ -39,3 +39,6 @@ lanes:
 expect:
   clashes:
     - { rule: R3, severity: high, symbols: ["tsx:src/components/Banners.tsx#LegacyBanner"], lanes: [a, b] }
+  triage:
+    a: needs_human
+    b: needs_human

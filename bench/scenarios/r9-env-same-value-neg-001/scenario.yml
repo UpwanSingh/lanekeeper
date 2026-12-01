@@ -29,3 +29,6 @@ lanes:
         replace: { from: "SMTP_PORT=1025\n", to: "SMTP_PORT=1025\nSENTRY_DSN=\n" }
 expect:
   clashes: []
+  triage:
+    a: coordinated
+    b: coordinated
