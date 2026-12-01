@@ -1,5 +1,5 @@
 // Signal marks (DESIGN.md §6): severity badges and verdict shapes, never emoji and never color alone.
-import { RULE_NAMES, type RuleId } from "@lanekeeper/protocol";
+import { RULE_NAMES, type RuleId, TRIAGE_TIER_TEXT, type TriageTier } from "@lanekeeper/protocol";
 import type { Severity, Verdict } from "../api.ts";
 
 export const SEVERITY_TEXT: Record<Severity, string> = { high: "High", warn: "Warn", info: "Info" };
@@ -61,11 +61,30 @@ const VERDICT_TEXT: Record<Verdict, string> = {
   breaks: "Breaks with another PR",
 };
 
-export function VerdictLine({ verdict }: { verdict: Verdict }) {
+/** With triage, "safe" only means no clashes with other PRs unless the blast radius is contained too. */
+export function VerdictLine({ verdict, tier }: { verdict: Verdict; tier?: TriageTier | undefined }) {
+  const text = verdict === "safe" && tier && tier !== "contained" ? "No clashes" : VERDICT_TEXT[verdict];
   return (
     <span className="verdict">
       <SignalShape kind={verdict === "breaks" ? "stop" : verdict === "coordinate" ? "caution" : "go"} />
-      {VERDICT_TEXT[verdict]}
+      {text}
+    </span>
+  );
+}
+
+const TIER_SHAPE: Record<TriageTier, "stop" | "caution" | "go"> = {
+  needs_human: "stop",
+  coordinated: "caution",
+  contained: "go",
+};
+
+/** A pull request's blast-radius tier (M15): shape and words, never color alone. */
+export function TierLine({ tier }: { tier: TriageTier }) {
+  const text = TRIAGE_TIER_TEXT[tier];
+  return (
+    <span className="verdict">
+      <SignalShape kind={TIER_SHAPE[tier]} />
+      {text.charAt(0).toUpperCase() + text.slice(1)}
     </span>
   );
 }

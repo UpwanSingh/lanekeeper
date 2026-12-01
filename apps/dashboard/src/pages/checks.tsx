@@ -3,8 +3,9 @@ import { useState } from "react";
 import { z } from "zod";
 import { api, CiReport } from "../api.ts";
 import { useResource } from "../data.ts";
-import { Ago, RuleBadge, VerdictLine } from "../ui/marks.tsx";
+import { Ago, RuleBadge, TierLine, VerdictLine } from "../ui/marks.tsx";
 import { Empty, Load, SkeletonRows } from "../ui/states.tsx";
+import { TriagePanel } from "../ui/triage.tsx";
 
 export function ChecksTab({ repoId }: { repoId: string }) {
   const reports = useResource(
@@ -13,7 +14,7 @@ export function ChecksTab({ repoId }: { repoId: string }) {
   );
   const [open, setOpen] = useState<number | null>(null);
   return (
-    <Load resource={reports} skeleton={<SkeletonRows rows={4} cols={4} />}>
+    <Load resource={reports} skeleton={<SkeletonRows rows={4} cols={6} />}>
       {({ reports }) =>
         reports.length === 0 ? (
           <Empty command="lk init --ci">
@@ -28,6 +29,7 @@ export function ChecksTab({ repoId }: { repoId: string }) {
                 <tr>
                   <th scope="col">Pull request</th>
                   <th scope="col">Verdict</th>
+                  <th scope="col">Review</th>
                   <th scope="col">Summary</th>
                   <th scope="col">Commit</th>
                   <th scope="col">Checked</th>
@@ -53,20 +55,25 @@ export function ChecksTab({ repoId }: { repoId: string }) {
 
 function Row({ r, open, toggle }: { r: CiReport; open: boolean; toggle: () => void }) {
   const clashes = r.report.clashes ?? [];
+  const details = [
+    r.triage ? "blast radius" : "",
+    clashes.length ? `${clashes.length} ${clashes.length === 1 ? "clash" : "clashes"}` : "",
+  ].filter(Boolean);
   return (
     <>
       <tr>
         <td className="mono">#{r.pr_number}</td>
         <td>
-          <VerdictLine verdict={r.verdict} />
+          <VerdictLine verdict={r.verdict} tier={r.triage?.tier} />
         </td>
+        <td>{r.triage ? <TierLine tier={r.triage.tier} /> : <span className="muted">—</span>}</td>
         <td>
           {r.report.summary ?? ""}
-          {clashes.length ? (
+          {details.length ? (
             <>
               {" "}
               <button type="button" className="btn-link small" aria-expanded={open} onClick={toggle}>
-                {open ? "Hide" : "Show"} {clashes.length} {clashes.length === 1 ? "clash" : "clashes"}
+                {open ? "Hide" : "Show"} {details.join(" and ")}
               </button>
             </>
           ) : null}
@@ -79,8 +86,17 @@ function Row({ r, open, toggle }: { r: CiReport; open: boolean; toggle: () => vo
       {open ? (
         <tr>
           <td />
-          <td colSpan={4}>
-            <ul style={{ margin: 0, paddingLeft: 0, listStyle: "none", display: "grid", gap: 8 }}>
+          <td colSpan={5}>
+            {r.triage ? <TriagePanel triage={r.triage} /> : null}
+            <ul
+              style={{
+                margin: r.triage && clashes.length ? "12px 0 0" : 0,
+                paddingLeft: 0,
+                listStyle: "none",
+                display: "grid",
+                gap: 8,
+              }}
+            >
               {clashes.map((c) => (
                 <li
                   key={`${c.rule}-${c.summary}`}

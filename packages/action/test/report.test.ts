@@ -1,9 +1,9 @@
 // Paths and names in the sticky comment come from pull requests (forks included): they must render as text.
-import type { Clash } from "@lanekeeper/protocol";
+import type { Clash, TriageReport } from "@lanekeeper/protocol";
 import { describe, expect, it } from "vitest";
 import type { Analysis } from "../src/analyze.ts";
 import type { Pull } from "../src/inputs.ts";
-import { cell, code, commentBody } from "../src/report.ts";
+import { cell, code, commentBody, stateOf } from "../src/report.ts";
 
 const EVIL = "a`b[x](https://evil)!<img src=x>";
 
@@ -74,5 +74,89 @@ describe("cell", () => {
     expect(cell("*a* _b_ ~c~ &amp; www.evil.example")).toBe(
       "\\*a\\* \\_b\\_ \\~c\\~ &amp;amp; www\\.evil.example",
     );
+  });
+});
+
+describe("the blast-radius section (M15 triage)", () => {
+  const safe: Analysis = { ...analysis, clashes: [] };
+  const contained: TriageReport = {
+    subject: { kind: "pr", id: "7" },
+    baseCommit: "f4436e1",
+    computedAt: "2026-12-01T10:00:00.000Z",
+    tier: "contained",
+    reasons: [{ code: "no_api_change" }],
+    apiChanges: [],
+    special: [],
+    clashes: { high: 0, warn: 0 },
+    policyTags: [],
+  };
+  const human: TriageReport = {
+    ...contained,
+    tier: "needs_human",
+    reasons: [
+      { code: "breaking_api_change_with_users_elsewhere", symbolId: `ts:${EVIL}#login` },
+      { code: "special_change_migration" },
+    ],
+    apiChanges: [
+      {
+        symbolId: `ts:${EVIL}#login`,
+        kind: "function",
+        changeType: "signature_changed",
+        file: EVIL,
+        usersUpdatedHere: 1,
+        usersElsewhere: [
+          { where: "base", file: "src/profile.ts", line: 9 },
+          { where: "lane", laneId: "pr-8", file: "src/report.ts", line: 4 },
+        ],
+        usersElsewhereTotal: 7,
+      },
+    ],
+    special: [
+      { kind: "migration", file: "db/0042_add.sql", seq: "0042", seqType: "number", tables: ["orders"] },
+    ],
+  };
+
+  it("says a contained pull request can land on green CI", () => {
+    const body = commentBody(safe, pull, 1, { triage: contained });
+    expect(body).toContain("**Blast radius: contained**");
+    expect(body).toContain("No API that other code uses changes.");
+  });
+
+  it("lists why it needs a human, the API's users elsewhere and the special changes, all as text", () => {
+    const body = commentBody(safe, pull, 1, { triage: human });
+    expect(body).toContain("**Blast radius: needs a human**");
+    expect(body).toContain("Breaks an API that other code still uses");
+    expect(body).toContain("Adds or edits a database migration.");
+    expect(body).toContain("| Symbol | Change | Updated here | Still used in |");
+    expect(body).toContain("`src/profile.ts:9` (base)");
+    expect(body).toContain("`src/report.ts:4` (#8)");
+    expect(body).toContain("and 5 more");
+    expect(body).toContain("migration `db/0042_add.sql`");
+    const prose = body.replace(/``[^\n]*?``|`[^`\n]*`/g, "");
+    expect(prose).not.toMatch(/(^|[^\\])\]\(|<img|https:\/\//);
+  });
+
+  it("never says safe to merge above a blast radius that needs a human or a look", () => {
+    expect(commentBody(safe, pull, 1, { triage: human })).toContain(
+      "⚠️ **Needs review**: no clashes with the 1 other open pull request, but its blast radius needs a human.",
+    );
+    const coordinated: TriageReport = {
+      ...contained,
+      tier: "coordinated",
+      reasons: [{ code: "special_change_route" }],
+    };
+    expect(commentBody(safe, pull, 1, { triage: coordinated })).toContain(
+      "✅ **No clashes** with the 1 other open pull request into this base; its blast radius is coordinated.",
+    );
+    expect(commentBody(safe, pull, 1, { triage: contained })).toContain("✅ **Safe to merge**");
+    expect(commentBody(safe, pull, 1)).toContain("✅ **Safe to merge**");
+  });
+
+  it("leaves the comment and its fingerprint as before when there is no triage", () => {
+    const before = commentBody(safe, pull, 1);
+    expect(before).not.toContain("Blast radius");
+    expect(stateOf(safe, undefined)).toBe(stateOf(safe));
+    expect(stateOf(safe, contained)).not.toBe(stateOf(safe));
+    expect(stateOf(safe, contained)).not.toBe(stateOf(safe, human));
   });
 });
