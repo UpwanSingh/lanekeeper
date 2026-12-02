@@ -2,6 +2,15 @@
 
 Running log for the build. Read this first every session. Plan: `docs/plan/PLAN.md`. Design: `docs/plan/DESIGN.md`.
 
+## Where we stopped (2026-12-02, paused by the owner)
+
+M15–M18 are done on master (v0.4.0 released with M15; M16–M18 ship as 0.5.0 on flip day). M19 (PLAN-V3 F5) is in
+progress. Open: #93 `lk init --team`, #94 weekly report API, #89–#92 and #95 (web), drafts #34 #36 #59 #72 #86 for
+flip day only. Pushed branches without a PR: `UpwanSingh/m19-budgets` (budget rules done in `rules`; daemon wiring,
+ADR 0035 and a changeset next) and `UpwanSingh/m19-slack-approval` (WIP, untested: Slack "waits for approval" message).
+Flip day needs the owner's Slack app, Paddle, production GitHub OAuth app and Workers Paid first. The local
+`.context/launch/HANDOFF.md` has the full checklist; keep the laptop cool (single test files locally, suites in CI).
+
 ## Milestones (PLAN.md §33)
 
 | #   | Milestone                         | Status      | Evidence |
