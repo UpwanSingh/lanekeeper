@@ -65,6 +65,7 @@ import {
   latestBase,
   listEvents,
   newlyFinal,
+  newlyWaiting,
   readQueue,
   refuseWrite,
   writeQueue,
@@ -72,6 +73,7 @@ import {
 import { clientKey, edgeRateLimit, isLoopback, rateLimit, tokenBucket } from "./ratelimit.ts";
 import { createScimToken, scim, scimUserByEmail } from "./scim.ts";
 import {
+  approvalMessage,
   ciBreakMessage,
   landingMessage,
   landingNotifies,
@@ -1385,7 +1387,8 @@ app.get("/repos/:repoId/ci-reports", requireAuth("read"), async (c) => {
 const BaseQuery = z.object({ base: z.string().min(1).max(255).optional() });
 
 /**
- * Tells the org's Slack channel what one queue write landed or took out (ADR 0012, amended for M16). Runs after the
+ * Tells the org's Slack channel what one queue write landed, took out, or left waiting for an approval (ADR 0012,
+ * amended for M16 and M19). Runs after the
  * response; a failure is logged and changes nothing (notify itself never throws).
  */
 async function announceLanding(
@@ -1396,7 +1399,8 @@ async function announceLanding(
 ): Promise<void> {
   try {
     const told = newlyFinal(stored, saved).filter(landingNotifies);
-    if (!told.length) return;
+    const waiting = newlyWaiting(stored, saved);
+    if (!told.length && !waiting.length) return;
     const org = await d1(env.DB).first<{ slug: string }>("SELECT slug FROM orgs WHERE id = ?", repo.org_id);
     const link = `${env.APP_URL}/${org?.slug ?? ""}/repos/${repo.id}/landing`;
     for (const e of told)
@@ -1406,6 +1410,14 @@ async function announceLanding(
         "landing",
         `land:${repo.id}:${saved.baseRef}:${e.pr}:${e.enqueuedAt}:${e.state}`,
         landingMessage({ displayName: repo.display_name }, saved.baseRef, e, link),
+      );
+    for (const e of waiting)
+      await notify(
+        env,
+        repo.org_id,
+        "landing",
+        `land:${repo.id}:${saved.baseRef}:${e.pr}:${e.enqueuedAt}:waiting_approval`,
+        approvalMessage({ displayName: repo.display_name }, saved.baseRef, e, link),
       );
   } catch (err) {
     console.error(`slack: landing for repo ${repo.id}: ${err instanceof Error ? err.message : String(err)}`);

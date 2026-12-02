@@ -185,6 +185,66 @@ export function landingMessage(
   };
 }
 
+/**
+ * A pull request waits for an approval before it can land. The button opens the dashboard's approve step (a URL
+ * button: Slack users aren't linked to Lanekeeper accounts, so the dashboard, not the channel, decides who may approve).
+ */
+export function approvalMessage(
+  repo: { displayName: string },
+  baseRef: string,
+  e: LandingEntry,
+  link: string,
+): SlackMessage {
+  const why =
+    e.tier === "needs_human"
+      ? "its blast radius needs a human"
+      : "its blast radius hasn't been worked out yet";
+  return {
+    text: `#${e.pr} waits for an approval to land on ${baseRef} in ${repo.displayName}: ${why}`.slice(
+      0,
+      3000,
+    ),
+    blocks: [
+      {
+        type: "section",
+        text: {
+          type: "mrkdwn",
+          text: `*#${e.pr}* waits for an approval to land on \`${mrkdwn(baseRef)}\` in *${mrkdwn(repo.displayName)}*: ${why}.`.slice(
+            0,
+            3000,
+          ),
+        },
+      },
+      {
+        type: "context",
+        elements: [
+          {
+            type: "mrkdwn",
+            text: "Anyone with write access can approve its current head on GitHub; owners and admins can approve on the dashboard.",
+          },
+        ],
+      },
+      {
+        type: "actions",
+        elements: [
+          {
+            type: "button",
+            text: { type: "plain_text", text: `Approve #${e.pr}` },
+            url: `${link}?pr=${e.pr}&action=approve`,
+            action_id: "open_approve",
+          },
+          {
+            type: "button",
+            text: { type: "plain_text", text: "Open the landing queue" },
+            url: link,
+            action_id: "open_landing",
+          },
+        ],
+      },
+    ],
+  };
+}
+
 const SlackOk = z.looseObject({ ok: z.boolean(), error: z.string().optional() });
 
 /** Calls a Slack Web API method with the bot token; throws on `ok: false`. */

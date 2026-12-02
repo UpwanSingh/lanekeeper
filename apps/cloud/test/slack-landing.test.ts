@@ -1,7 +1,7 @@
 // The landing queue's Slack messages (M16): who landed and who left, in Lanekeeper's own words, never code or output.
 import type { LandingEntry } from "@lanekeeper/protocol";
 import { describe, expect, it } from "vitest";
-import { landingMessage, landingNotifies } from "../src/slack.ts";
+import { approvalMessage, landingMessage, landingNotifies } from "../src/slack.ts";
 
 const at = "2026-12-01T10:00:00.000Z";
 const entry = (extra: Partial<LandingEntry>): LandingEntry => ({
@@ -61,5 +61,25 @@ describe("landingMessage", () => {
     const s = all(m);
     expect(s).toContain("Failed to build or test on the base branch as it is now");
     expect(s).toContain("https://github.com/acme/app/actions/runs/9");
+  });
+});
+
+describe("approvalMessage", () => {
+  it("says a pull request waits for an approval, who can give it, and links straight to the approve step", () => {
+    const m = approvalMessage(
+      repo,
+      "main",
+      entry({ pr: 9, state: "waiting_approval", tier: "needs_human" }),
+      link,
+    );
+    expect(m.text).toBe(
+      "#9 waits for an approval to land on main in acme/<app>: its blast radius needs a human",
+    );
+    const s = all(m);
+    expect(s).toContain("*#9* waits for an approval to land on `main` in *acme/&lt;app&gt;*");
+    expect(s).toContain("Anyone with write access can approve its current head on GitHub");
+    expect(s).toContain(`${link}?pr=9&action=approve`);
+    expect(s).toContain('"Approve #9"');
+    expect(s).toContain('"Open the landing queue"');
   });
 });
