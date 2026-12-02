@@ -3,6 +3,7 @@ import {
   approvalRules,
   evaluateCi,
   evaluateEdit,
+  evaluateSpend,
   type PolicyEditContext,
   parsePolicy,
 } from "../src/policy/index.ts";
@@ -39,9 +40,9 @@ describe("parsePolicy", () => {
     expect(error).toMatch(/id/);
   });
 
-  it("rejects a rule that says nothing (no effect, require, limit or ci)", () => {
+  it("rejects a rule that says nothing (no effect, require, limit, ci or budget)", () => {
     const { error } = parsePolicy({ rules: [{ id: "empty", match: { paths: ["x/**"] } }] });
-    expect(error).toMatch(/a rule needs an effect, require, limit or ci/);
+    expect(error).toMatch(/a rule needs an effect, require, limit, ci or budget/);
   });
 });
 
@@ -357,5 +358,65 @@ describe("parsePolicy inputs", () => {
   it("reads an absent policy as empty, and names the root when the whole file is the wrong shape", () => {
     expect(parsePolicy(undefined)).toEqual({ policy: { version: 1, rules: [] }, error: null });
     expect(parsePolicy("just a string").error).toMatch(/^\(root\): /);
+  });
+});
+
+describe("evaluateSpend (budgets that act)", () => {
+  const p = policy({
+    rules: [
+      { id: "session-cap", budget: { session: 5 }, message: "Stop and ask: this session is over budget." },
+      {
+        id: "daily-claude",
+        agents: { kinds: ["claude-code"] },
+        budget: { laneDay: 20, agentDay: 50 },
+        effect: "deny",
+      },
+      { id: "no-secrets", match: { paths: ["**/.env*"] }, effect: "deny" },
+    ],
+  });
+  const spent = (session: number, laneDay = 0, agentDay = 0) => ({ session, laneDay, agentDay });
+
+  it("warns when a session goes over its cap, with the rule's own message", () => {
+    expect(evaluateSpend(p, { agentKind: "cursor", spent: spent(4.99) })).toEqual([]);
+    expect(evaluateSpend(p, { agentKind: "cursor", spent: spent(5.01) })).toEqual([
+      { ruleId: "session-cap", effect: "warn", message: "Stop and ask: this session is over budget." },
+    ]);
+  });
+
+  it("applies daily caps per lane and per agent kind, to the listed agents only, with the rule's effect", () => {
+    expect(evaluateSpend(p, { agentKind: "cursor", spent: spent(0, 25, 60) })).toEqual([]);
+    expect(evaluateSpend(p, { agentKind: "claude-code", spent: spent(0, 21, 0) })).toEqual([
+      {
+        ruleId: "daily-claude",
+        effect: "deny",
+        message: "This lane has spent $21.00 today; the policy allows $20.00 a day.",
+      },
+    ]);
+    expect(evaluateSpend(p, { agentKind: "claude-code", spent: spent(0, 1, 51) })).toEqual([
+      {
+        ruleId: "daily-claude",
+        effect: "deny",
+        message:
+          "claude-code agents have spent $51.00 today in this repository; the policy allows $50.00 a day.",
+      },
+    ]);
+    expect(evaluateSpend(p, { agentKind: "cursor", spent: spent(6) })[0]?.message).toBe(
+      "Stop and ask: this session is over budget.",
+    );
+  });
+
+  it("explains a session cap without a message, and leaves budget rules out of edit decisions", () => {
+    const bare = policy({ rules: [{ id: "cap", budget: { session: 1 } }] });
+    expect(evaluateSpend(bare, { agentKind: "codex", spent: spent(2) })).toEqual([
+      {
+        ruleId: "cap",
+        effect: "warn",
+        message: "This session has spent $2.00; the policy allows $1.00 a session.",
+      },
+    ]);
+    expect(evaluateEdit(bare, { ...base, file: "src/app.ts" })).toEqual([]);
+    expect(parsePolicy({ rules: [{ id: "empty-budget", budget: {} }] }).error).toMatch(
+      /a budget names a cap/,
+    );
   });
 });
