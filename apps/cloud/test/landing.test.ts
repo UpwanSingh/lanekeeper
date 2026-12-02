@@ -1,6 +1,6 @@
 import type { LandingEntry, LandingQueue } from "@lanekeeper/protocol";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { newlyFinal, refuseWrite } from "../src/landing.ts";
+import { newlyFinal, newlyWaiting, refuseWrite } from "../src/landing.ts";
 import { api, type Cloud, type Session, startCloud } from "./harness.ts";
 
 const T0 = "2026-12-01T10:00:00.000Z";
@@ -74,6 +74,19 @@ describe("which queue writes the team service accepts", () => {
     const stored = queue([entry(1, { state: "merging" }), entry(2, { state: "landed" })]);
     const next = queue([entry(1, { state: "landed" }), entry(2, { state: "landed" })]);
     expect(newlyFinal(stored, next).map((e) => e.pr)).toEqual([1]);
+  });
+
+  it("finds the entries that started waiting for an approval in this write, joining or moved there", () => {
+    const stored = queue([entry(1), entry(2, { state: "waiting_approval", tier: "needs_human" })]);
+    const next = queue([
+      entry(1, { state: "waiting_approval", tier: "needs_human" }),
+      entry(2, { state: "waiting_approval", tier: "needs_human" }),
+      entry(3, { state: "waiting_approval", tier: "needs_human" }),
+    ]);
+    expect(newlyWaiting(stored, next).map((e) => e.pr)).toEqual([1, 3]);
+    // The same pull request back in the queue later is a new entry.
+    const again = queue([entry(2, { state: "waiting_approval", tier: "needs_human", enqueuedAt: T1 })]);
+    expect(newlyWaiting(stored, again).map((e) => e.pr)).toEqual([2]);
   });
 });
 
