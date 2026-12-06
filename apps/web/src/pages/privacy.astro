@@ -116,11 +116,20 @@ import Page from "../layouts/Page.astro";
     <li>Billing records: as long as tax law requires (typically 7 years).</li>
   </ul>
   <p>
-    To delete your account or an organization, or to get a copy of your data, email
-    <a href={`mailto:${SITE.email.privacy}`}>{SITE.email.privacy}</a>. Deleting an organization removes its
-    data from active systems within 30 days. Backups are purged within
-    90 days.
+    You can download a copy of your data or delete your account on the dashboard's account page (select your
+    username at the top), and an owner can delete an organization under Settings. You can also ask by email at
+    <a href={`mailto:${SITE.email.privacy}`}>{SITE.email.privacy}</a>. Deleting removes the data from our
+    active systems right away; it leaves our database backups within 30 days. Two things stay:
   </p>
+  <ul>
+    <li>
+      a keyed hash of your GitHub account id (not the id, and nothing else), so that deleting and signing up
+      again doesn't start another free trial;
+    </li>
+    <li>
+      entries you made in other organizations' audit logs, for those organizations' retention period.
+    </li>
+  </ul>
 
   <h2>7. Your rights</h2>
   <p>Depending on where you live, you may have the right to:</p>
@@ -128,7 +137,7 @@ import Page from "../layouts/Page.astro";
     <li><strong>Access</strong> the personal data we hold about you;</li>
     <li><strong>Correct</strong> inaccurate data;</li>
     <li><strong>Delete</strong> your data ("right to be forgotten");</li>
-    <li><strong>Export</strong> your data in a portable format;</li>
+    <li><strong>Export</strong> your data in a portable format (JSON, from the account page);</li>
     <li><strong>Object to</strong> or <strong>restrict</strong> processing based on legitimate interest;</li>
     <li><strong>Withdraw consent</strong> at any time, where processing is based on consent;</li>
     <li><strong>Lodge a complaint</strong> with your local data protection authority.</li>
