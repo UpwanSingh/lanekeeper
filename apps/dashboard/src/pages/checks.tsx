@@ -2,12 +2,13 @@
 import { useState } from "react";
 import { z } from "zod";
 import { api, CiReport } from "../api.ts";
+import { link } from "../app.tsx";
 import { useResource } from "../data.ts";
 import { Ago, RuleBadge, TierLine, VerdictLine } from "../ui/marks.tsx";
 import { Empty, Load, SkeletonRows } from "../ui/states.tsx";
 import { TriagePanel } from "../ui/triage.tsx";
 
-export function ChecksTab({ repoId }: { repoId: string }) {
+export function ChecksTab({ repoId, orgSlug }: { repoId: string; orgSlug: string }) {
   const reports = useResource(
     () => api(z.object({ reports: z.array(CiReport) }), `/repos/${repoId}/ci-reports`),
     [repoId],
@@ -42,6 +43,7 @@ export function ChecksTab({ repoId }: { repoId: string }) {
                     r={r}
                     open={open === r.pr_number}
                     toggle={() => setOpen(open === r.pr_number ? null : r.pr_number)}
+                    prBase={`/${orgSlug}/repos/${repoId}`}
                   />
                 ))}
               </tbody>
@@ -53,7 +55,17 @@ export function ChecksTab({ repoId }: { repoId: string }) {
   );
 }
 
-function Row({ r, open, toggle }: { r: CiReport; open: boolean; toggle: () => void }) {
+function Row({
+  r,
+  open,
+  toggle,
+  prBase,
+}: {
+  r: CiReport;
+  open: boolean;
+  toggle: () => void;
+  prBase: string;
+}) {
   const clashes = r.report.clashes ?? [];
   const details = [
     r.triage ? "blast radius" : "",
@@ -62,7 +74,11 @@ function Row({ r, open, toggle }: { r: CiReport; open: boolean; toggle: () => vo
   return (
     <>
       <tr>
-        <td className="mono">#{r.pr_number}</td>
+        <td className="mono">
+          <a href={`${prBase}/pr/${r.pr_number}`} onClick={link(`${prBase}/pr/${r.pr_number}`)}>
+            #{r.pr_number}
+          </a>
+        </td>
         <td>
           <VerdictLine verdict={r.verdict} tier={r.triage?.tier} />
         </td>

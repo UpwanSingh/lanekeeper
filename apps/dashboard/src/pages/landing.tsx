@@ -35,7 +35,8 @@ const VIA: Record<LandingEntry["via"], string> = {
   dashboard: "joined from the dashboard",
 };
 
-const LIVE = new Set<LandingState>(["testing", "merging", "queued", "waiting_approval"]);
+/** States of a pull request still waiting to land. */
+export const LIVE = new Set<LandingState>(["testing", "merging", "queued", "waiting_approval"]);
 // A pull request can be taken out until its merge starts.
 const REMOVABLE = new Set<LandingState>(["testing", "queued", "waiting_approval"]);
 
