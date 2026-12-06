@@ -63,8 +63,9 @@ import Page from "../layouts/Page.astro";
   <h2>6. Your data</h2>
   <p>
     You own your data. We use it only to provide and improve the service, as described in the
-    <a href="/privacy">privacy policy</a>. You can export your data (<code>lk audit export</code>) or delete
-    your organization at any time. On deletion, your data is removed from active systems within 30 days and
+    <a href="/privacy">privacy policy</a>. You can export your data (<code>lk audit export</code>, or by email to
+    <a href={`mailto:${SITE.email.privacy}`}>{SITE.email.privacy}</a>) or have your organization deleted at
+    any time. On deletion, your data is removed from active systems within 30 days and
     from backups within 90 days. We don't sell your data.
   </p>
 
@@ -80,7 +81,8 @@ import Page from "../layouts/Page.astro";
 
   <h2>8. Termination</h2>
   <p>
-    You may close your account or leave an organization at any time from the dashboard. We may terminate your
+    You may leave an organization at any time from the dashboard, and close your account at any time by
+    emailing <a href={`mailto:${SITE.email.privacy}`}>{SITE.email.privacy}</a>. We may terminate your
     access with 30 days' notice, or immediately if you violate these terms. On termination:
   </p>
   <ul>
