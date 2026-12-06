@@ -40,6 +40,8 @@ const MIGRATIONS = [
   // v3: parse results and change sets now carry shape members and `additive` (R6 precision); drop the cached ones
   // so they are computed again rather than read without it.
   "DELETE FROM parse_cache; DELETE FROM change_sets;",
+  // v4: budget checks sum spend per session on every edit; keep that an index walk, not a table scan.
+  "CREATE INDEX usage_session ON usage (session_id, at);",
 ];
 
 export interface LaneRecord {
@@ -467,6 +469,16 @@ export class Store {
       costUsd: Number(r.cost_usd),
       at: String(r.at),
     }));
+  }
+
+  /** Spend in USD per session: all of it, and the part recorded at or after `since` (an ISO time or day). */
+  spendBySession(since: string): { sessionId: string; total: number; since: number }[] {
+    return this.db
+      .all<{ session_id: string; total: number; since: number }>(
+        "SELECT session_id, SUM(cost_usd) AS total, SUM(CASE WHEN at >= ? THEN cost_usd ELSE 0 END) AS since FROM usage GROUP BY session_id",
+        [since],
+      )
+      .map((r) => ({ sessionId: String(r.session_id), total: Number(r.total), since: Number(r.since) }));
   }
 
   /** How far transcript parsing has consumed `path` (0 when new). */
