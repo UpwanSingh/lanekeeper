@@ -4,6 +4,7 @@ import { useState } from "react";
 import { ApiError, api, type Org, type WeeklyReport, WeeklyReportSchema } from "../api.ts";
 import { A, link } from "../app.tsx";
 import { useResource } from "../data.ts";
+import { useLocation } from "../router.ts";
 import { Empty, Load, Skeleton } from "../ui/states.tsx";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -119,7 +120,11 @@ export function ReportView({ report: r, orgSlug }: { report: WeeklyReport; orgSl
 }
 
 export function ReportPage({ org }: { org: Org }) {
-  const [week, setWeek] = useState<string | undefined>(undefined);
+  // The digest links to its week (`?week=2026-W48`); without one, the API picks the last full week.
+  const linked = useLocation().searchParams.get("week");
+  const [week, setWeek] = useState<string | undefined>(
+    linked && /^\d{4}-W(0[1-9]|[1-4]\d|5[0-3])$/.test(linked) ? linked : undefined,
+  );
   const report = useResource(
     () => api(WeeklyReportSchema, `/orgs/${org.slug}/report${week ? `?week=${week}` : ""}`),
     [org.slug, week],
