@@ -5,6 +5,14 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Cloud, type Session, startCloud } from "./harness.ts";
 import { type MockServer, mockServer } from "./mock-server.ts";
 
+// The events below were written for late November 2026, and the billing state compares grace periods and renewals
+// with the real clock, so fixed dates age out (the past-due grace of 2026-12-02 did). They are moved by whole days so
+// the past-due event lands about a day before now, keeping its seven-day grace ahead; times of day and the order and
+// spacing of events stay as written.
+const DAY = 24 * 60 * 60 * 1000;
+const SHIFT = Math.max(0, Math.floor((Date.now() - Date.parse("2026-11-25T12:00:00Z")) / DAY) - 1) * DAY;
+const at = (iso: string) => new Date(Date.parse(iso) + SHIFT).toISOString();
+
 const SECRET = "pdl_ntfset_test_secret";
 let cloud: Cloud;
 let paddleApi: MockServer;
@@ -74,7 +82,7 @@ const subscription = (status: string, quantity = 3) => ({
   customer_id: "ctm_1",
   custom_data: { org_id: orgId },
   items: [{ quantity, price: { id: "pri_team_month" } }],
-  current_billing_period: { ends_at: "2026-12-25T00:00:00Z" },
+  current_billing_period: { ends_at: at("2026-12-25T00:00:00Z") },
 });
 const billing = async () =>
   (
@@ -87,7 +95,7 @@ describe("billing", () => {
   it("rejects webhooks with a bad signature", async () => {
     expect(
       (
-        await webhook("subscription.created", "2026-11-25T10:00:00Z", subscription("active"), {
+        await webhook("subscription.created", at("2026-11-25T10:00:00Z"), subscription("active"), {
           secret: "wrong",
         })
       ).status,
@@ -103,7 +111,7 @@ describe("billing", () => {
       (
         await webhook(
           "subscription.created",
-          "2026-11-25T10:00:00Z",
+          at("2026-11-25T10:00:00Z"),
           { ...subscription("active"), transaction_id: "txn_1" },
           { eventId: "evt_created" },
         )
@@ -115,15 +123,15 @@ describe("billing", () => {
       await (
         await webhook(
           "subscription.created",
-          "2026-11-25T10:00:00Z",
+          at("2026-11-25T10:00:00Z"),
           { ...subscription("active"), transaction_id: "txn_1" },
           { eventId: "evt_created" },
         )
       ).json(),
     ).toMatchObject({ duplicate: true });
-    await webhook("subscription.updated", "2026-11-25T12:00:00Z", subscription("past_due"));
+    await webhook("subscription.updated", at("2026-11-25T12:00:00Z"), subscription("past_due"));
     // An older update (different price) is stale: it must not revert status, seats, or the stored price id.
-    const stale = await webhook("subscription.updated", "2026-11-25T11:00:00Z", {
+    const stale = await webhook("subscription.updated", at("2026-11-25T11:00:00Z"), {
       ...subscription("active", 9),
       items: [{ quantity: 9, price: { id: "pri_team_year" } }],
     });
@@ -135,14 +143,14 @@ describe("billing", () => {
     expect(row).toMatchObject({ price_id: "pri_team_month" });
     const pastDue = await billing();
     expect(pastDue).toMatchObject({ status: "past_due", effectivePlan: "team", seats: 3 });
-    expect(pastDue.graceUntil).toBe("2026-12-02T12:00:00.000Z");
-    await webhook("transaction.completed", "2026-11-26T09:00:00Z", {
+    expect(pastDue.graceUntil).toBe(at("2026-12-02T12:00:00.000Z"));
+    await webhook("transaction.completed", at("2026-11-26T09:00:00Z"), {
       id: "txn_2",
       subscription_id: "sub_1",
       custom_data: { org_id: orgId },
     });
     expect(await billing()).toMatchObject({ status: "active", graceUntil: null });
-    await webhook("subscription.canceled", "2026-11-27T09:00:00Z", subscription("canceled"));
+    await webhook("subscription.canceled", at("2026-11-27T09:00:00Z"), subscription("canceled"));
     expect(await billing()).toMatchObject({ status: "canceled", effectivePlan: "free" });
   });
 
@@ -151,7 +159,7 @@ describe("billing", () => {
     // Make the billing write fail once: the subscriptions table is briefly missing.
     await db.prepare("ALTER TABLE subscriptions RENAME TO subscriptions_off").run();
     const send = () =>
-      webhook("subscription.updated", "2026-11-28T09:00:00Z", subscription("active", 5), {
+      webhook("subscription.updated", at("2026-11-28T09:00:00Z"), subscription("active", 5), {
         eventId: "evt_retried",
       });
     try {
@@ -165,7 +173,7 @@ describe("billing", () => {
   });
 
   it("ignores events that aren't about an org", async () => {
-    const r = await webhook("subscription.created", "2026-11-25T10:00:00Z", {
+    const r = await webhook("subscription.created", at("2026-11-25T10:00:00Z"), {
       ...subscription("active"),
       custom_data: null,
     });
@@ -194,19 +202,19 @@ describe("billing", () => {
     // A subscription paid for outside this server's checkout (no transaction of ours) can't attach to the org...
     const foreign = await webhook(
       "subscription.created",
-      "2026-11-29T10:00:00Z",
+      at("2026-11-29T10:00:00Z"),
       named("sub_foreign", "active", { transaction_id: "txn_elsewhere" }),
     );
     expect(await foreign.json()).toMatchObject({ ignored: true });
     // ...and its later events (say, a cancellation meant to downgrade the org) aren't applied either.
     expect(
-      (await webhook("subscription.canceled", "2026-11-30T10:00:00Z", named("sub_foreign", "canceled")))
+      (await webhook("subscription.canceled", at("2026-11-30T10:00:00Z"), named("sub_foreign", "canceled")))
         .status,
     ).toBe(409);
     // Another org's subscription can't be redirected at it.
     const redirected = await webhook(
       "subscription.canceled",
-      "2026-11-30T11:00:00Z",
+      at("2026-11-30T11:00:00Z"),
       named("sub_1", "canceled"),
     );
     expect(await redirected.json()).toMatchObject({ ignored: true });
@@ -215,7 +223,7 @@ describe("billing", () => {
   });
 
   it("never turns a price it doesn't know into a paid plan", async () => {
-    const r = await webhook("subscription.updated", "2026-12-01T10:00:00Z", {
+    const r = await webhook("subscription.updated", at("2026-12-01T10:00:00Z"), {
       ...subscription("active"),
       items: [{ quantity: 1, price: { id: "pri_some_addon" } }],
     });
@@ -258,7 +266,7 @@ describe("billing without full configuration", () => {
     const body = JSON.stringify({
       event_id: "evt_bare",
       event_type: "subscription.created",
-      occurred_at: "2026-11-25T10:00:00Z",
+      occurred_at: at("2026-11-25T10:00:00Z"),
       data: { ...subscription("active"), custom_data: { org_id: "anything" } },
     });
     const ts = Math.floor(Date.now() / 1000);
