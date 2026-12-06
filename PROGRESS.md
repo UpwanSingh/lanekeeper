@@ -437,6 +437,28 @@ happened). Keeping over-budget lanes out of the landing queue is deferred (ADR 0
 digest goes out at 03:17 UTC from the existing daily cron, because the free Workers plan caps cron triggers; it can
 move to a later hour on Workers Paid.
 
+## Paddle site review and legal pass (2026-12-06)
+
+The owner is staying on Paddle; the two sessions closed what Paddle's domain review and a legal check would flag.
+Web session: a refund policy at /refunds, linked from every footer (#108); Terms with Paddle's reseller wording and
+the refund policy; a grievance officer in Terms and Privacy (48 hours to acknowledge, one month to resolve, India's
+2020 e-commerce rules); Privacy with Paddle as an independent controller, an India DPDP rights paragraph, Slack and
+WorkOS disclosed as the org's own choices, "our logs record no IP addresses", and, once the product had them,
+self-service deletion and export, the trial hash and backups gone within 30 days (#112); the account page and the
+org delete section in the dashboard (#111). Release session: a license audit (the proprietary LICENSE matches the
+Terms; package.json license fields and NOTICE are right) that found the open bundles shipped about a hundred
+inlined npm packages without their notices, now `THIRD-PARTY-NOTICES.md` in the npm package, the Action bundle and
+the release assets (#107); the terms and refund links beside the dashboard's billing buttons (#109); and the
+privacy promises built into the product (#110): `DELETE /v1/orgs/:org` (owners, typed name, refused while a
+subscription bills; rows, rooms and the audit archive purged), `DELETE /v1/me` (refused while the only owner of a
+shared org), `GET /v1/me/export`, and `trial_claims` (an HMAC of the GitHub id) so deleting can't renew the trial.
+Staging is deployed with all of it (manual deploys: `CLOUD_DEPLOY` is unset) and the site is live.
+
+Not verified: the signed-in click-through of /account and org deletion on staging (GitHub sign-in only; covered by
+the Playwright flow against the local Worker). For the owner: whether to publish a postal address (India's
+e-commerce rules ask sellers for one), and an Enterprise pricing sheet if Paddle's review asks (Enterprise is
+"Custom").
+
 ## Environment (build machine)
 
 - macOS 26.7 arm64, Node 26.12.1, pnpm 12.23 (installed globally via npm; no corepack in Node 26), git 2.56.
