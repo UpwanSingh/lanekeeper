@@ -2,14 +2,13 @@
 
 Running log for the build. Read this first every session. Plan: `docs/plan/PLAN.md`. Design: `docs/plan/DESIGN.md`.
 
-## Where we stopped (2026-12-02, paused by the owner)
+## Where we are (2026-12-06)
 
-M15–M18 are done on master (v0.4.0 released with M15; M16–M18 ship as 0.5.0 on flip day). M19 (PLAN-V3 F5) is in
-progress. Open: #93 `lk init --team`, #94 weekly report API, #89–#92 and #95 (web), drafts #34 #36 #59 #72 #86 for
-flip day only. Pushed branches without a PR: `UpwanSingh/m19-budgets` (budget rules done in `rules`; daemon wiring,
-ADR 0035 and a changeset next) and `UpwanSingh/m19-slack-approval` (WIP, untested: Slack "waits for approval" message).
-Flip day needs the owner's Slack app, Paddle, production GitHub OAuth app and Workers Paid first. The local
-`.context/launch/HANDOFF.md` has the full checklist; keep the laptop cool (single test files locally, suites in CI).
+M15–M19 are done on master (v0.4.0 released with M15; M16–M19 ship as 0.5.0 on flip day). The paid launch waits on
+the owner's accounts: Slack app, Paddle (sandbox, then live), the production GitHub OAuth app and Workers Paid. Then:
+production secrets and deploy, smoke and real-account E2E, merge #36, cut 0.5.0, merge the docs drafts #34 #59 #72
+#86 and deploy the site. The local `.context/launch/HANDOFF.md` has the checklist; keep the laptop cool (single test
+files locally, suites in CI).
 
 ## Milestones (PLAN.md §33)
 
@@ -413,6 +412,30 @@ footprint 72% of predicted targets really changed, 11 of 66 tasks unknown. `GATE
 
 Not covered yet: co-change adds nothing on the single-commit bench repositories, so the gate measures mentions only;
 no model step is built (the contract allows it, labelled); no recorded task lists from real teams yet.
+
+## M19: polish what's paid (2026-12-06)
+
+PLAN-V3 F5. Release session: `lk init --team` (#93: sign in, pick or create a team, link the repository, start the
+trial, print the dashboard link); the weekly team report API (#94, `GET /v1/orgs/:org/report?week=`, Team plan:
+clashes caught, high and resolved, landings and removals with why, PRs checked and breaks, and "hours saved" as an
+estimate shown with its formula and inputs: high clashes × 30 min + landings × 10 min); budgets that act (#99,
+ADR 0035: a policy rule's `budget: { session, laneDay, agentDay }` in USD, checked by the daemon on every edit
+from local usage, so the hook warns past a cap or blocks with `effect: deny`; organization policies set budgets
+for every machine; store v4 indexes usage by session); and the Monday Slack digest (#103: the daily cron, on
+Mondays, sends each org with Slack and the Team plan last week's report, once per org and week, none for a quiet
+week). Web session: who is blocked by whom on Landing (#92), Slack "waits for an approval" messages with link
+buttons (#97) and Landing opening the move a link asked for (#95), the weekly report page (#100), a page per pull
+request (#101) and the digest message with its setting (#102). Slack buttons are links into the dashboard, which
+decides who may act; there is no Slack interactions endpoint (Slack users aren't linked to accounts, and a "land
+first" button would fight the merge planner).
+
+Also: master went red on 2026-12-06 because a billing test's past-due grace (fixed dates, 2026-12-02) aged out
+against the real clock; #104 moves its dates relative to now. No other test compares a fixed date with the clock.
+
+Not covered yet: PLAN.md says M19 is driven by trial feedback, and there is none yet (the paid launch hasn't
+happened). Keeping over-budget lanes out of the landing queue is deferred (ADR 0035: CI can't see local spend). The
+digest goes out at 03:17 UTC from the existing daily cron, because the free Workers plan caps cron triggers; it can
+move to a later hour on Workers Paid.
 
 ## Environment (build machine)
 
