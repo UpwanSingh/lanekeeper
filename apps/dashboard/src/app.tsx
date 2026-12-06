@@ -3,6 +3,7 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { ApiError, api, Me, type Me as MeT, Ok, ReposList, setCsrf } from "./api.ts";
 import { useResource } from "./data.ts";
+import { AccountPage } from "./pages/account.tsx";
 import { AuditPage } from "./pages/audit.tsx";
 import { DevicePage } from "./pages/device.tsx";
 import { InvitePage } from "./pages/invite.tsx";
@@ -89,6 +90,7 @@ function Routes() {
   if (path === "/") return null;
   if (path === "/device") return <DevicePage />;
   if (path === "/new") return <NewOrgPage />;
+  if (path === "/account") return <AccountPage />;
   const invite = match("/invite/:token", path);
   if (invite) return <InvitePage token={invite.token!} />;
 
@@ -241,7 +243,9 @@ function Shell({ orgSlug, title, children }: { orgSlug: string; title: string; c
         <button type="button" className="btn btn-small hint" onClick={() => setDialog("search")}>
           Search <kbd>/</kbd>
         </button>
-        <span className="who">{me.user.login}</span>
+        <A to="/account" className="who" title="Your account">
+          {me.user.login}
+        </A>
         <SignOut />
       </header>
       {online ? null : (
