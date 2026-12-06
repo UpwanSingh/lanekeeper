@@ -6,8 +6,9 @@ import { hmacHex, secretsKey } from "./crypto.ts";
 import type { Db } from "./db.ts";
 import { deleteOrgData, deleteUserData, soleOwnedOrgs } from "./store.ts";
 
+// Without a SECRETS_KEY (local development) the hash is keyed by a fixed string: WebCrypto refuses an empty key.
 const trialHash = (env: AppEnv, githubId: number) =>
-  hmacHex(secretsKey(env.SECRETS_KEY) ?? "", `trial:${githubId}`);
+  hmacHex(secretsKey(env.SECRETS_KEY) ?? "lanekeeper-no-secrets-key", `trial:${githubId}`);
 
 /** Whether this GitHub account had a Team trial in an org or account that has since been deleted. */
 export async function trialClaimed(env: AppEnv, db: Db, githubId: number): Promise<boolean> {
