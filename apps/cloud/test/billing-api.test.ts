@@ -3,7 +3,6 @@
 import { createHmac } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Cloud, type Session, startCloud } from "./harness.ts";
-
 import { type MockServer, mockServer } from "./mock-server.ts";
 
 // The events below were written for late November 2026, and the billing state compares grace periods and renewals
