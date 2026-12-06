@@ -111,6 +111,7 @@ describe("digestMessage", () => {
 
   it("sums the week up in one line, with the hours shown as an estimate next to its formula", () => {
     const m = digestMessage(week, reportLink);
+    if (!m) throw new Error("a busy week has a digest");
     expect(m.text).toBe(
       "Lanekeeper, week of 23 Nov: 3 clashes caught (2 high), 2 pull requests landed, about 1.3 hours saved",
     );
