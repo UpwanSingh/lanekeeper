@@ -871,6 +871,15 @@ tr[aria-selected="true"] td:first-child {
   padding-left: 18px;
 }
 
+/* Landing: who is blocked by whom, one sentence each. */
+.held {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+  max-width: 80ch;
+}
+
 .sides {
   display: grid;
   grid-template-columns: 1fr 1fr;
