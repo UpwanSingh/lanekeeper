@@ -300,7 +300,14 @@ describe("Slack", () => {
     await put([e(22), landed, failed]);
     // Taken out by a person: the channel isn't told.
     await put([landed, failed, e(22, { state: "removed", removedBecause: "dequeued" })]);
-    await until(() => posts().length === before + 2);
+    // One that needs a human joins waiting for an approval: the channel gets a link to the approve step.
+    await put([
+      e(23, { state: "waiting_approval", tier: "needs_human" }),
+      landed,
+      failed,
+      e(22, { state: "removed", removedBecause: "dequeued" }),
+    ]);
+    await until(() => posts().length === before + 3);
     await new Promise((r) => setTimeout(r, 300));
     const sent = posts()
       .slice(before)
@@ -308,7 +315,9 @@ describe("Slack", () => {
     expect(sent.map((m) => m.text).sort()).toEqual([
       "#20 landed on main in acme/app",
       "#21 left the landing queue for main in acme/app: tests failed after #20 landed (exit 1)",
+      "#23 waits for an approval to land on main in acme/app: its blast radius needs a human",
     ]);
+    expect(JSON.stringify(sent)).toContain("/landing?pr=23&action=approve");
     expect(JSON.stringify(sent)).toContain("/landing");
   });
 });

@@ -54,6 +54,12 @@ export function newlyFinal(stored: LandingQueue, next: LandingQueue): LandingEnt
   return next.entries.filter((e) => isFinal(e) && !wasFinal.has(keyOf(e)));
 }
 
+/** The entries that started waiting for an approval in this write: moved there, or joined waiting. */
+export function newlyWaiting(stored: LandingQueue, next: LandingQueue): LandingEntry[] {
+  const wasWaiting = new Set(stored.entries.filter((e) => e.state === "waiting_approval").map(keyOf));
+  return next.entries.filter((e) => e.state === "waiting_approval" && !wasWaiting.has(keyOf(e)));
+}
+
 /** The queue as stored, or an empty one at version 0. */
 export async function readQueue(db: Db, repoId: string, baseRef: string): Promise<LandingQueue> {
   const row = await db.first<{ json: string }>(
