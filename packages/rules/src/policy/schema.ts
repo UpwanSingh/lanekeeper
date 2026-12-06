@@ -19,6 +19,20 @@ export const PolicyRuleSchema = z
     limit: z.strictObject({ concurrentLanes: z.number().int().positive() }).optional(),
     effect: z.enum(["deny", "warn"]).optional(),
     message: z.string().max(500).optional(),
+    /**
+     * Spending caps in USD (Enterprise budgets that act): per agent session, per lane per day, per agent kind per day.
+     * Going over warns the agent through its hook (or blocks its edits with `effect: deny`). Paths don't apply.
+     */
+    budget: z
+      .strictObject({
+        session: z.number().positive().max(1_000_000).optional(),
+        laneDay: z.number().positive().max(1_000_000).optional(),
+        agentDay: z.number().positive().max(1_000_000).optional(),
+      })
+      .refine((b) => b.session !== undefined || b.laneDay !== undefined || b.agentDay !== undefined, {
+        message: "a budget names a cap: session, laneDay or agentDay",
+      })
+      .optional(),
     ci: z
       .strictObject({
         requireCombinedCheck: z.boolean().optional(),
@@ -28,8 +42,8 @@ export const PolicyRuleSchema = z
       .optional(),
   })
   // A rule has to constrain something; an all-optional rule is almost certainly a mistake.
-  .refine((r) => r.effect || r.require || r.limit || r.ci, {
-    message: "a rule needs an effect, require, limit or ci clause",
+  .refine((r) => r.effect || r.require || r.limit || r.ci || r.budget, {
+    message: "a rule needs an effect, require, limit, ci or budget clause",
   });
 
 export type PolicyRule = z.infer<typeof PolicyRuleSchema>;

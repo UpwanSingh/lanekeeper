@@ -46,7 +46,7 @@ describe("organization policy", () => {
       yaml: "rules: [{ id: x, match: {} }]",
     });
     expect(((await badRule.json()) as { error: { message: string } }).error.message).toMatch(
-      /a rule needs an effect, require, limit or ci/,
+      /a rule needs an effect, require, limit, ci or budget/,
     );
     expect((await member.call("PUT", "/v1/orgs/acme/policy", { yaml: POLICY })).status).toBe(403);
     const saved = await owner.call("PUT", "/v1/orgs/acme/policy", { yaml: POLICY });

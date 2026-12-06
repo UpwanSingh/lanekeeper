@@ -219,4 +219,30 @@ describe("Store", () => {
       },
     ]);
   });
+
+  it("sums spend per session, in all and since a day", () => {
+    const { store } = open();
+    const use = (sessionId: string, costUsd: number, at: string) =>
+      store.addUsage({
+        sessionId,
+        model: "m",
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        costUsd,
+        at,
+      });
+    use("s1", 1, "2026-12-05T23:59:59.000Z");
+    use("s1", 2, "2026-12-06T00:00:00.000Z");
+    use("s2", 0.5, "2026-12-06T09:00:00.000Z");
+    const bySession = store
+      .spendBySession("2026-12-06")
+      .sort((a, b) => a.sessionId.localeCompare(b.sessionId));
+    expect(bySession).toEqual([
+      { sessionId: "s1", total: 3, since: 2 },
+      { sessionId: "s2", total: 0.5, since: 0.5 },
+    ]);
+    expect(store.spendBySession("2026-12-07").map((s) => s.since)).toEqual([0, 0]);
+  });
 });

@@ -78,10 +78,12 @@ import {
   EMPTY_POLICY,
   evaluateCi as evaluatePolicyCi,
   evaluateEdit as evaluatePolicyEdit,
+  evaluateSpend,
   mergePolicies,
   type Policy,
   type PolicyDecision,
   parsePolicy,
+  type SpendContext,
 } from "@lanekeeper/rules/policy";
 import {
   type AuditEvent,
@@ -1183,13 +1185,36 @@ export class Engine {
       laneId: l.id,
       files: (this.changeSets.get(l.id)?.files ?? []).map((f) => f.path),
     }));
-    return evaluatePolicyEdit(this.policy, {
+    const kind = agentKind ?? session?.kind ?? "other";
+    const decisions = evaluatePolicyEdit(this.policy, {
       file: rel,
-      agentKind: agentKind ?? session?.kind ?? "other",
+      agentKind: kind,
       laneId: lane.id,
       heldClaims: claims.filter((c) => c.laneId === lane.id).map((c) => ({ mode: c.mode, target: c.target })),
       lanes,
     });
+    if (!this.policy.rules.some((r) => r.budget)) return decisions;
+    return [
+      ...decisions,
+      ...evaluateSpend(this.policy, { agentKind: kind, spent: this.spent(lane.id, kind, sessionId) }),
+    ];
+  }
+
+  /**
+   * What has been spent, in USD, for budget rules: this session in all, and today (UTC, as `lk usage --by day`
+   * groups it) this lane and this agent kind across the repository's sessions. Usage lands when a turn ends, so
+   * a cap is noticed on the agent's next edit after it is crossed.
+   */
+  private spent(laneId: string, kind: AgentKind, sessionId?: string): SpendContext["spent"] {
+    const sessions = new Map(this.store.listSessions().map((sn) => [sn.id, sn]));
+    const spent = { session: 0, laneDay: 0, agentDay: 0 };
+    for (const s of this.store.spendBySession(this.iso().slice(0, 10))) {
+      if (s.sessionId === sessionId) spent.session = s.total;
+      const sn = sessions.get(s.sessionId);
+      if (sn?.laneId === laneId) spent.laneDay += s.since;
+      if (sn?.kind === kind) spent.agentDay += s.since;
+    }
+    return spent;
   }
 
   /** `lk audit verify`: recompute the tamper-evident event chain (PLAN.md §24). */
