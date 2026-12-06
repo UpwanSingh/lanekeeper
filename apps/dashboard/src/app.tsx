@@ -10,6 +10,7 @@ import { NewOrgPage } from "./pages/new-org.tsx";
 import { OverviewPage } from "./pages/overview.tsx";
 import { PoliciesPage } from "./pages/policies.tsx";
 import { RepoPage } from "./pages/repo.tsx";
+import { ReportPage } from "./pages/report.tsx";
 import { ReposPage } from "./pages/repos.tsx";
 import { SettingsPage } from "./pages/settings.tsx";
 import { SignInPage } from "./pages/sign-in.tsx";
@@ -123,7 +124,9 @@ function Routes() {
                 ? [<AuditPage key="audit" org={org} />, "Audit log"]
                 : rest === "/policies"
                   ? [<PoliciesPage key="policies" org={org} />, "Policies"]
-                  : [<p key="none">This page doesn't exist.</p>, "Not found"];
+                  : rest === "/report"
+                    ? [<ReportPage key="report" org={org} />, "Weekly report"]
+                    : [<p key="none">This page doesn't exist.</p>, "Not found"];
 
   return (
     <Shell orgSlug={org.slug} title={title}>
@@ -262,6 +265,9 @@ function Shell({ orgSlug, title, children }: { orgSlug: string; title: string; c
                 </ul>
               </li>
             ) : null}
+            <li>
+              <A to={`/${orgSlug}/report`}>Weekly report</A>
+            </li>
             <li>
               <A to={`/${orgSlug}/usage`}>Usage and cost</A>
             </li>
