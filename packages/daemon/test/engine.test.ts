@@ -523,4 +523,80 @@ describe("Engine", () => {
     again.setOrgPolicy(null);
     expect(again.policyTest({ cwd: berlin.dir }).rules.map((r) => r.id)).toEqual(["auth-care"]);
   });
+
+  it("acts on budget rules: warns past a session cap, denies past a lane's daily cap, and scopes caps by agent kind", async () => {
+    const { engine, moscow, berlin } = await setup(
+      "cost:\n  pricing:\n    gpt-5: { input: 1, output: 0, cacheRead: 0, cacheWrite: 0 }\n  acceptReportedUsage: true\n",
+      {
+        ".lanekeeper/policy.yml": [
+          "version: 1",
+          "rules:",
+          "  - id: session-cap",
+          "    budget: { session: 1.5 }",
+          "  - id: lane-cap",
+          "    budget: { laneDay: 2.5 }",
+          "    effect: deny",
+          "  - id: codex-cap",
+          "    agents: { kinds: [codex] }",
+          "    budget: { agentDay: 0.5 }",
+          "",
+        ].join("\n"),
+      },
+    );
+    engine.sessionStart({ cwd: berlin.dir, sessionId: "s1", kind: "claude-code" });
+    engine.sessionStart({ cwd: berlin.dir, sessionId: "s3", kind: "claude-code" });
+    engine.sessionStart({ cwd: moscow.dir, sessionId: "s2", kind: "codex" });
+    const spend = (sessionId: string, usd: number) =>
+      engine.reportUsage({
+        sessionId,
+        usage: { model: "gpt-5", inputTokens: usd * 1_000_000, outputTokens: 0, cacheRead: 0, cacheWrite: 0 },
+      });
+    const edit = {
+      file: `${berlin.dir}/src/app.ts`,
+      edits: [{ oldString: 'return login("x");', newString: 'return login("x") && true;' }],
+    };
+    const check = (sessionId: string, cwd = berlin.dir) =>
+      engine.checkEdit({ cwd, sessionId, edit: { ...edit, file: `${cwd}/src/app.ts` }, quiet: true });
+
+    // Budget rules never match an edit by path: nothing spent, nothing said.
+    expect((await check("s1")).policy).toEqual([]);
+
+    // $2 in this session is over its $1.50 cap: a warning (the default effect); the lane's $2.50 is not reached.
+    spend("s1", 2);
+    const warned = await check("s1");
+    expect(warned.policy).toEqual([
+      {
+        ruleId: "session-cap",
+        effect: "warn",
+        message: "This session has spent $2.00; the policy allows $1.50 a session.",
+      },
+    ]);
+    expect(warned.decision.kind).not.toBe("deny");
+
+    // Another session in the same lane spends $1: the lane's $3 today is over its cap, and that rule denies.
+    spend("s3", 1);
+    const denied = await check("s1");
+    expect(denied.policy.map((d) => [d.ruleId, d.effect])).toEqual([
+      ["session-cap", "warn"],
+      ["lane-cap", "deny"],
+    ]);
+    expect(denied.decision).toMatchObject({
+      kind: "deny",
+      reason: "This lane has spent $3.00 today; the policy allows $2.50 a day.",
+    });
+    // The other session is under its own cap but in the same lane.
+    expect((await check("s3")).policy.map((d) => d.ruleId)).toEqual(["lane-cap"]);
+
+    // The codex cap counts codex sessions only, and applies only to codex agents.
+    expect((await check("s2", moscow.dir)).policy).toEqual([]);
+    spend("s2", 1);
+    expect((await check("s2", moscow.dir)).policy).toEqual([
+      {
+        ruleId: "codex-cap",
+        effect: "warn",
+        message: "codex agents have spent $1.00 today in this repository; the policy allows $0.50 a day.",
+      },
+    ]);
+    expect((await check("s3")).policy.map((d) => d.ruleId)).toEqual(["lane-cap"]);
+  });
 });

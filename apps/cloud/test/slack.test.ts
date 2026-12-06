@@ -3,6 +3,9 @@
 // to a mock Slack API.
 import type { LandingEntry, LandingQueue, ServerMessage } from "@lanekeeper/protocol";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { AppEnv } from "../src/auth.ts";
+import { weeklyDigests } from "../src/digest.ts";
+import { isoWeek } from "../src/report.ts";
 import { api, type Cloud, type Session, startCloud } from "./harness.ts";
 import { type MockServer, mockServer } from "./mock-server.ts";
 
@@ -300,7 +303,14 @@ describe("Slack", () => {
     await put([e(22), landed, failed]);
     // Taken out by a person: the channel isn't told.
     await put([landed, failed, e(22, { state: "removed", removedBecause: "dequeued" })]);
-    await until(() => posts().length === before + 2);
+    // One that needs a human joins waiting for an approval: the channel gets a link to the approve step.
+    await put([
+      e(23, { state: "waiting_approval", tier: "needs_human" }),
+      landed,
+      failed,
+      e(22, { state: "removed", removedBecause: "dequeued" }),
+    ]);
+    await until(() => posts().length === before + 3);
     await new Promise((r) => setTimeout(r, 300));
     const sent = posts()
       .slice(before)
@@ -308,7 +318,33 @@ describe("Slack", () => {
     expect(sent.map((m) => m.text).sort()).toEqual([
       "#20 landed on main in acme/app",
       "#21 left the landing queue for main in acme/app: tests failed after #20 landed (exit 1)",
+      "#23 waits for an approval to land on main in acme/app: its blast radius needs a human",
     ]);
+    expect(JSON.stringify(sent)).toContain("/landing?pr=23&action=approve");
     expect(JSON.stringify(sent)).toContain("/landing");
+  });
+
+  it("posts the weekly digest on Mondays, once a week, linking that week's report", async () => {
+    const env = (await cloud.env()) as unknown as AppEnv;
+    // The Monday after today, so the digest's week is the one these tests just filled.
+    const monday = new Date();
+    monday.setUTCHours(3, 17, 0, 0);
+    do monday.setUTCDate(monday.getUTCDate() + 1);
+    while (monday.getUTCDay() !== 1);
+    const { week } = isoWeek(undefined, monday);
+    const posts = () => slack.requests.filter((r) => r.path === "/chat.postMessage");
+    const before = posts().length;
+
+    expect(await weeklyDigests(env, new Date(monday.getTime() - 86_400_000))).toBe(0); // a Sunday: nothing
+    expect(await weeklyDigests(env, monday)).toBe(1);
+    const digest = JSON.parse(posts().at(-1)!.body) as { channel: string; text: string; blocks: unknown[] };
+    expect(digest.channel).toBe("C1");
+    expect(digest.text).toMatch(
+      /^Lanekeeper, week of \d+ \w+: \d+ clash(es)? caught \(\d+ high\), 1 pull request landed/,
+    );
+    expect(JSON.stringify(digest.blocks)).toContain(`${env.APP_URL}/acme/report?week=${week}`);
+    // The daily run firing again that Monday (or a retry) doesn't post it twice.
+    expect(await weeklyDigests(env, monday)).toBe(0);
+    expect(posts().length).toBe(before + 1);
   });
 });

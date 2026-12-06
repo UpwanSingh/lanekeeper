@@ -202,6 +202,7 @@ export const Slack = z.object({
       ciBreaks: z.boolean(),
       budgets: z.boolean().default(true),
       landing: z.boolean().default(true),
+      digest: z.boolean().default(true),
     })
     .optional(),
 });
@@ -271,3 +272,37 @@ export const AuditVerdict = z.object({
   /** More to check: the API verifies a page per request, continuing from here. */
   next: z.object({ after: z.number(), hash: z.string() }).optional(),
 });
+
+/** One ISO week of the team's numbers (GET /v1/orgs/:org/report, M19). */
+export const WeeklyReportSchema = z.object({
+  week: z.string(),
+  from: z.string(),
+  to: z.string(),
+  clashes: z.object({ caught: z.number(), high: z.number(), resolved: z.number() }),
+  landing: z.object({
+    landed: z.number(),
+    removed: z.number(),
+    removedBecause: z.object({
+      failed_together: z.number(),
+      conflicts: z.number(),
+      dequeued: z.number(),
+      closed: z.number(),
+      rejected: z.number(),
+    }),
+  }),
+  checks: z.object({ prsChecked: z.number(), breaks: z.number() }),
+  hoursSaved: z.object({
+    hours: z.number(),
+    formula: z.string(),
+    inputs: z.object({
+      highClashes: z.number(),
+      minutesPerHighClash: z.number(),
+      landed: z.number(),
+      minutesPerLanding: z.number(),
+    }),
+  }),
+  repos: z.array(
+    z.object({ repoId: z.string(), displayName: z.string(), caught: z.number(), landed: z.number() }),
+  ),
+});
+export type WeeklyReport = z.infer<typeof WeeklyReportSchema>;

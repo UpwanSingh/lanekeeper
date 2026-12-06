@@ -35,7 +35,7 @@ const matchesAny = (globs: string[] | undefined, value: string): boolean =>
 
 /** Whether a rule's `match` selects this edit (no `match` means every path). */
 function ruleMatches(rule: PolicyRule, ctx: PolicyEditContext): boolean {
-  if (rule.ci) return false; // ci rules are evaluated separately, never on an edit
+  if (rule.ci || rule.budget) return false; // ci and budget rules are evaluated separately, never on an edit
   const m = rule.match;
   if (!m || (!m.paths && !m.symbols)) return true;
   if (matchesAny(m.paths, ctx.file)) return true;
@@ -158,4 +158,35 @@ export function approvalRules(policy: Policy, change: { files: string[]; symbols
       );
     })
     .map((rule) => rule.id);
+}
+
+/** What has been spent, in USD, when an agent is about to act: its session, its lane today, its agent kind today. */
+export interface SpendContext {
+  agentKind: AgentKind;
+  spent: { session: number; laneDay: number; agentDay: number };
+}
+
+const usd = (n: number) => `$${n.toFixed(2)}`;
+
+/**
+ * Budget decisions (`budget` rules): one per rule whose cap the spending has gone over, checked session, then lane,
+ * then agent kind. A warning by default; `effect: deny` blocks the agent's edits until a person raises the cap.
+ */
+export function evaluateSpend(policy: Policy, ctx: SpendContext): PolicyDecision[] {
+  const out: PolicyDecision[] = [];
+  for (const rule of policy.rules) {
+    const b = rule.budget;
+    if (!b || !appliesToAgent(rule, ctx.agentKind)) continue;
+    const { session, laneDay, agentDay } = ctx.spent;
+    const over =
+      b.session !== undefined && session > b.session
+        ? `This session has spent ${usd(session)}; the policy allows ${usd(b.session)} a session.`
+        : b.laneDay !== undefined && laneDay > b.laneDay
+          ? `This lane has spent ${usd(laneDay)} today; the policy allows ${usd(b.laneDay)} a day.`
+          : b.agentDay !== undefined && agentDay > b.agentDay
+            ? `${ctx.agentKind} agents have spent ${usd(agentDay)} today in this repository; the policy allows ${usd(b.agentDay)} a day.`
+            : null;
+    if (over) out.push({ ruleId: rule.id, effect: rule.effect ?? "warn", message: rule.message ?? over });
+  }
+  return out;
 }

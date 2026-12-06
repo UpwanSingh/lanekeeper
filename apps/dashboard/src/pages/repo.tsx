@@ -50,7 +50,7 @@ export function RepoPage({ org, repoId, tab }: { org: Org; repoId: string; tab: 
           </nav>
           {tab === "live" ? <LiveTab room={room} orgSlug={org.slug} /> : null}
           {tab === "plan" ? <PlanTab room={room} orgSlug={org.slug} /> : null}
-          {tab === "checks" ? <ChecksTab repoId={repoId} /> : null}
+          {tab === "checks" ? <ChecksTab repoId={repoId} orgSlug={org.slug} /> : null}
           {tab === "landing" ? <LandingTab repoId={repoId} org={org} /> : null}
           {tab === "history" ? <HistoryTab repoId={repoId} orgSlug={org.slug} /> : null}
           {TABS.some(([key]) => key === tab) ? null : <p>This page doesn't exist.</p>}

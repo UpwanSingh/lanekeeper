@@ -32,6 +32,7 @@ describe("team API", () => {
       devLogin: true,
       // SSO needs SECRETS_KEY, which this test's server doesn't set.
       sso: false,
+      appUrl: expect.stringMatching(/^https?:\/\//),
     });
   });
 

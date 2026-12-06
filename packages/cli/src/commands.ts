@@ -43,7 +43,7 @@ import pkg from "../package.json" with { type: "json" };
 import { ago, c, clashLine, print, printJson, ruleLabel, severityLabel, table, until } from "./output.ts";
 import { REPO } from "./project.ts";
 import { initRepo, uninstallRepo } from "./setup.ts";
-import { teamCommands } from "./team.ts";
+import { teamCommands, teamSetup } from "./team.ts";
 import { telemetryUrl } from "./telemetry.ts";
 
 /** From package.json, which Changesets bumps on every release; the bundle and binaries inline it. */
@@ -826,7 +826,7 @@ const telemetry: CommandDef = {
 
 const init: CommandDef = {
   name: "init",
-  usage: "lk init [--yes] [--plugin] [--ci] [--json]",
+  usage: "lk init [--yes] [--plugin] [--ci] [--team [--org <org>]] [--json]",
   summary:
     "Set up this repository: config, Claude Code hooks, MCP for Claude/Cursor/Codex, agent instructions. Safe to re-run.",
   group: "Setup",
@@ -847,9 +847,24 @@ const init: CommandDef = {
       type: "boolean",
       description: "Also add .github/workflows/lanekeeper.yml (the Lanekeeper GitHub Action).",
     },
+    {
+      name: "team",
+      type: "boolean",
+      description:
+        "Then join your team in one step: sign in if needed, pick or create the team (a new one starts the Team trial), link this repository and show the dashboard.",
+    },
+    {
+      name: "org",
+      type: "string",
+      description: "With --team: the team to link to (needed when you're in more than one).",
+    },
     JSON_OPTION,
   ],
   async run(ctx) {
+    if (ctx.values.team && ctx.json) {
+      process.stderr.write("lk init --team prints its steps as text; run it without --json.\n");
+      return EXIT.error;
+    }
     const { root, commonDir } = await repoLocation(ctx.cwd);
     const report = initRepo(root, commonDir, {
       plugin: ctx.values.plugin === true,
@@ -867,6 +882,10 @@ const init: CommandDef = {
     print(
       '\nCodex reads AGENTS.md, and runs the hooks in .codex/hooks.json once you trust them: open Codex here and run /hooks. For its MCP server, add to ~/.codex/config.toml:\n  [mcp_servers.lanekeeper]\n  command = "lanekeeper"\n  args = ["mcp", "--agent", "codex"]',
     );
+    if (ctx.values.team) {
+      print("");
+      return teamSetup(ctx, VERSION);
+    }
     print("\nNext: lk status");
     return EXIT.ok;
   },

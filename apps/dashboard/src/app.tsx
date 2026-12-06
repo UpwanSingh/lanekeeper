@@ -9,7 +9,9 @@ import { InvitePage } from "./pages/invite.tsx";
 import { NewOrgPage } from "./pages/new-org.tsx";
 import { OverviewPage } from "./pages/overview.tsx";
 import { PoliciesPage } from "./pages/policies.tsx";
+import { PrPage } from "./pages/pr.tsx";
 import { RepoPage } from "./pages/repo.tsx";
+import { ReportPage } from "./pages/report.tsx";
 import { ReposPage } from "./pages/repos.tsx";
 import { SettingsPage } from "./pages/settings.tsx";
 import { SignInPage } from "./pages/sign-in.tsx";
@@ -108,22 +110,30 @@ function Routes() {
 
   const rest = path.slice(slug.length + 1) || "/";
   const repo = match("/repos/:repo", rest) ?? match("/repos/:repo/:tab", rest);
+  const prPage = match("/repos/:repo/pr/:pr", rest);
   const [page, title]: [React.ReactNode, string] =
     rest === "/"
       ? [<OverviewPage key="overview" org={org} />, "Overview"]
       : rest === "/repos"
         ? [<ReposPage key="repos" org={org} />, "Repositories"]
-        : repo
-          ? [<RepoPage key="repo" org={org} repoId={repo.repo!} tab={repo.tab ?? "live"} />, "Repository"]
-          : rest === "/settings"
-            ? [<SettingsPage key="settings" org={org} />, "Settings"]
-            : rest === "/usage"
-              ? [<UsagePage key="usage" org={org} />, "Usage and cost"]
-              : rest === "/audit"
-                ? [<AuditPage key="audit" org={org} />, "Audit log"]
-                : rest === "/policies"
-                  ? [<PoliciesPage key="policies" org={org} />, "Policies"]
-                  : [<p key="none">This page doesn't exist.</p>, "Not found"];
+        : prPage && /^[1-9]\d*$/.test(prPage.pr ?? "")
+          ? [
+              <PrPage key="pr" orgSlug={org.slug} repoId={prPage.repo!} pr={Number(prPage.pr)} />,
+              "Pull request",
+            ]
+          : repo
+            ? [<RepoPage key="repo" org={org} repoId={repo.repo!} tab={repo.tab ?? "live"} />, "Repository"]
+            : rest === "/settings"
+              ? [<SettingsPage key="settings" org={org} />, "Settings"]
+              : rest === "/usage"
+                ? [<UsagePage key="usage" org={org} />, "Usage and cost"]
+                : rest === "/audit"
+                  ? [<AuditPage key="audit" org={org} />, "Audit log"]
+                  : rest === "/policies"
+                    ? [<PoliciesPage key="policies" org={org} />, "Policies"]
+                    : rest === "/report"
+                      ? [<ReportPage key="report" org={org} />, "Weekly report"]
+                      : [<p key="none">This page doesn't exist.</p>, "Not found"];
 
   return (
     <Shell orgSlug={org.slug} title={title}>
@@ -262,6 +272,9 @@ function Shell({ orgSlug, title, children }: { orgSlug: string; title: string; c
                 </ul>
               </li>
             ) : null}
+            <li>
+              <A to={`/${orgSlug}/report`}>Weekly report</A>
+            </li>
             <li>
               <A to={`/${orgSlug}/usage`}>Usage and cost</A>
             </li>

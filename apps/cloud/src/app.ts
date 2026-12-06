@@ -65,13 +65,16 @@ import {
   latestBase,
   listEvents,
   newlyFinal,
+  newlyWaiting,
   readQueue,
   refuseWrite,
   writeQueue,
 } from "./landing.ts";
 import { clientKey, edgeRateLimit, isLoopback, rateLimit, tokenBucket } from "./ratelimit.ts";
+import { isoWeek, weeklyReport } from "./report.ts";
 import { createScimToken, scim, scimUserByEmail } from "./scim.ts";
 import {
+  approvalMessage,
   ciBreakMessage,
   landingMessage,
   landingNotifies,
@@ -314,6 +317,8 @@ app.get("/auth/config", (c) =>
     devLogin: c.env.DEV_LOGIN === "1" && LOCAL_URL.test(c.env.API_URL),
     // Per-org SSO needs SECRETS_KEY (client secrets are stored encrypted); each org then configures its IdP.
     sso: Boolean(secretsKey(c.env.SECRETS_KEY)),
+    /** The dashboard, so `lk init --team` can link straight to the repository's page. */
+    appUrl: c.env.APP_URL,
   }),
 );
 
@@ -1385,7 +1390,8 @@ app.get("/repos/:repoId/ci-reports", requireAuth("read"), async (c) => {
 const BaseQuery = z.object({ base: z.string().min(1).max(255).optional() });
 
 /**
- * Tells the org's Slack channel what one queue write landed or took out (ADR 0012, amended for M16). Runs after the
+ * Tells the org's Slack channel what one queue write landed, took out, or left waiting for an approval (ADR 0012,
+ * amended for M16 and M19). Runs after the
  * response; a failure is logged and changes nothing (notify itself never throws).
  */
 async function announceLanding(
@@ -1396,7 +1402,8 @@ async function announceLanding(
 ): Promise<void> {
   try {
     const told = newlyFinal(stored, saved).filter(landingNotifies);
-    if (!told.length) return;
+    const waiting = newlyWaiting(stored, saved);
+    if (!told.length && !waiting.length) return;
     const org = await d1(env.DB).first<{ slug: string }>("SELECT slug FROM orgs WHERE id = ?", repo.org_id);
     const link = `${env.APP_URL}/${org?.slug ?? ""}/repos/${repo.id}/landing`;
     for (const e of told)
@@ -1406,6 +1413,14 @@ async function announceLanding(
         "landing",
         `land:${repo.id}:${saved.baseRef}:${e.pr}:${e.enqueuedAt}:${e.state}`,
         landingMessage({ displayName: repo.display_name }, saved.baseRef, e, link),
+      );
+    for (const e of waiting)
+      await notify(
+        env,
+        repo.org_id,
+        "landing",
+        `land:${repo.id}:${saved.baseRef}:${e.pr}:${e.enqueuedAt}:waiting_approval`,
+        approvalMessage({ displayName: repo.display_name }, saved.baseRef, e, link),
       );
   } catch (err) {
     console.error(`slack: landing for repo ${repo.id}: ${err instanceof Error ? err.message : String(err)}`);
@@ -1556,6 +1571,29 @@ app.post(
       return c.json(saved);
     }
     return apiError(c, 409, "stale_version", "The queue kept changing; try again.");
+  },
+);
+
+/** The weekly team report (M19): what Lanekeeper caught and landed for the org in one ISO week. Team plan. */
+app.get(
+  "/orgs/:org/report",
+  requireAuth("read"),
+  valid(
+    "query",
+    z.object({
+      week: z
+        .string()
+        .regex(/^\d{4}-W(0[1-9]|[1-4]\d|5[0-3])$/)
+        .optional(),
+    }),
+  ),
+  async (c) => {
+    const m = await memberOrg(c);
+    if (!m) return apiError(c, 404, "not_found", "No such org.");
+    if (!(await orgPlanAllows(c, m.org.id, "team")))
+      return apiError(c, 403, "plan_required", "The weekly report needs the Team plan.");
+    const range = isoWeek(c.req.valid("query").week, new Date());
+    return c.json(await weeklyReport(d1(c.env.DB), m.org.id, range));
   },
 );
 
@@ -1873,6 +1911,7 @@ app.patch(
           ciBreaks: z.boolean(),
           budgets: z.boolean().default(true),
           landing: z.boolean().default(true),
+          digest: z.boolean().default(true),
         })
         .optional(),
     }),

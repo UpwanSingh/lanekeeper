@@ -2,7 +2,7 @@
 
 Generated 2026-12-01 by `pnpm bench`. 187 scenarios (33 realistic, from open-source snapshots).
 
-**Gates:** high precision ≥ 0.95, high recall ≥ 0.85, warn precision ≥ 0.85, triage contained precision ≥ 0.99 — **passed**.
+**Gates:** high precision ≥ 0.95, high recall ≥ 0.85, warn precision ≥ 0.85, triage contained precision ≥ 0.99, plan overlap precision ≥ 0.8 — **passed**.
 
 ## By severity
 
@@ -40,6 +40,10 @@ Generated 2026-12-01 by `pnpm bench`. 187 scenarios (33 realistic, from open-sou
 | contained | 105 | 1 | 0 | 0 |
 | coordinated | 0 | 108 | 12 | 0 |
 | needs_human | 0 | 0 | 149 | 0 |
+
+## Lane planner (PLAN-V3 F4)
+
+33 realistic scenarios, each lane's work as a task written before the planner ran (`bench/plan-tasks.yml`). **Plan overlap precision 94.4% (gate 80.0%)**, recall 63.0%: 17 right, 1 wrong, 10 missed. Two lanes really overlap when they share a changed file or symbol or the scenario labels a clash between them; against shared changes only, precision is 66.7% and recall 63.2%. Footprint: 52 of 72 predicted targets were really changed (72.2%). 11 task(s) couldn't be predicted and would run last. The bench repositories have one commit, so co-change adds nothing here: this measures mentions only.
 
 ## Scenarios that differ from expectations
 
