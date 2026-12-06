@@ -1,13 +1,16 @@
-// Settings: members and invites, API tokens, single sign-on, Slack, billing. Owners and admins manage; members see.
+// Settings: members and invites, API tokens, single sign-on, Slack, billing, deleting the organization. Owners and
+// admins manage; members see.
 // Single sign-on, verified domains and SCIM decide who can sign in as whom, so only owners change them.
 import { useState } from "react";
 import { z } from "zod";
 import { API_URL, api, Billing, errorText, Invite, Member, Ok, type Org, Slack, Sso, Token } from "../api.ts";
 import { useSession } from "../app.tsx";
 import { useResource } from "../data.ts";
+import { navigate } from "../router.ts";
 import { Action } from "../ui/action.tsx";
 import { Ago } from "../ui/marks.tsx";
 import { Load, SkeletonRows } from "../ui/states.tsx";
+import { TypedConfirm } from "../ui/typed-confirm.tsx";
 
 export function SettingsPage({ org }: { org: Org }) {
   const manage = org.role === "owner" || org.role === "admin";
@@ -30,6 +33,7 @@ export function SettingsPage({ org }: { org: Org }) {
       {org.role === "owner" ? <ScimSettings org={org} /> : null}
       <SlackSettings org={org} manage={manage} />
       <BillingSettings org={org} manage={manage} />
+      {org.role === "owner" ? <DeleteOrg org={org} /> : null}
     </>
   );
 }
@@ -1010,6 +1014,31 @@ function BillingSettings({ org, manage }: { org: Org; manage: boolean }) {
           );
         }}
       </Load>
+    </section>
+  );
+}
+
+/** Owners delete the organization and everything stored for it; the API refuses while a subscription bills. */
+function DeleteOrg({ org }: { org: Org }) {
+  const { reload } = useSession();
+  return (
+    <section className="section" id="delete" aria-labelledby="delete-h">
+      <h2 id="delete-h">Delete this organization</h2>
+      <p>
+        Removes its repositories' lanes and history, members, invitations, tokens, settings and audit log.
+        Members keep their accounts and their local tools. If it has a subscription, cancel it in Manage
+        billing first and delete once it has ended. This can't be undone.
+      </p>
+      <TypedConfirm
+        expected={org.slug}
+        prompt="To confirm, type the organization's short name"
+        label="Delete organization"
+        run={async () => {
+          await api(Ok, `/orgs/${org.slug}`, { method: "DELETE", body: { confirm: org.slug } });
+          reload();
+          navigate("/", { replace: true });
+        }}
+      />
     </section>
   );
 }

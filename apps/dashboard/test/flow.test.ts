@@ -391,6 +391,13 @@ describe("dashboard", () => {
     await page.getByRole("heading", { name: "API tokens" }).waitFor();
     await page.getByRole("cell", { name: "daemon" }).waitFor();
     await audit("settings");
+    // Owners can delete the org (typed confirmation); the account page is one click from the header.
+    await page.getByRole("heading", { name: "Delete this organization" }).waitFor();
+    await page.locator("a.who").click();
+    await page.getByRole("heading", { name: "Your account" }).waitFor();
+    await audit("account");
+    await page.getByRole("link", { name: "Back" }).click();
+    await page.getByRole("link", { name: "Settings" }).waitFor();
 
     // Usage and cost: the daemon's uploaded usage, grouped, and a budget set from the page.
     const today = new Date().toISOString().slice(0, 10);
