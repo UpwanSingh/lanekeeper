@@ -394,7 +394,7 @@ describe("dashboard", () => {
     // Owners can delete the org (typed confirmation); the account page is one click from the header.
     await page.getByRole("heading", { name: "Delete this organization" }).waitFor();
     await page.locator("a.who").click();
-    await page.getByRole("heading", { name: "Your account" }).waitFor();
+    await page.getByRole("heading", { name: "Your account", exact: true }).waitFor();
     await audit("account");
     await page.getByRole("link", { name: "Back" }).click();
     await page.getByRole("link", { name: "Settings" }).waitFor();
