@@ -871,6 +871,24 @@ tr[aria-selected="true"] td:first-child {
   padding-left: 18px;
 }
 
+/* Landing: the move a link asked for, and its row. */
+.focus-note {
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--focus);
+  padding: 12px 16px;
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+
+.focus-note p {
+  margin: 0;
+}
+
+.row-focus {
+  box-shadow: inset 4px 0 0 var(--focus);
+}
+
 /* Landing: who is blocked by whom, one sentence each. */
 .held {
   margin: 0;
