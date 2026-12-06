@@ -57,6 +57,7 @@ import {
   verifyState,
 } from "./crypto.ts";
 import { d1 } from "./db.ts";
+import { deleteAccount, deleteOrg, liveSubscription, trialClaimed } from "./deletion.ts";
 import { addDomain, type DomainRow, orgForEmail, recordFor, verifyDomain } from "./domains.ts";
 import { inBackground, reportError } from "./errors.ts";
 import {
@@ -141,6 +142,7 @@ import {
   subscriptionFor,
   subscriptionOrg,
   upsertGitHubUser,
+  userExport,
   userOrgs,
 } from "./store.ts";
 import {
@@ -510,6 +512,50 @@ app.get("/me", requireAuth(), async (c) => {
   });
 });
 
+/** Everything the service holds about the signed-in person, as a JSON download (privacy policy: portability). */
+app.get("/me/export", requireAuth("admin"), requireUnscoped, async (c) => {
+  const data = await userExport(d1(c.env.DB), principal(c).userId);
+  if (!data.user) return apiError(c, 401, "unauthorized", "This account no longer exists.");
+  c.header("Content-Disposition", 'attachment; filename="lanekeeper-account.json"');
+  return c.json({ exportedAt: new Date().toISOString(), ...data });
+});
+
+/**
+ * Deletes the signed-in person's account (confirmed by typing their login). Refused while they are the only owner
+ * of an org with other members, or while an org they'd take with them still has a live subscription.
+ */
+app.delete(
+  "/me",
+  requireAuth("admin"),
+  requireUnscoped,
+  json(z.strictObject({ confirm: z.string().max(100) })),
+  async (c) => {
+    const db = d1(c.env.DB);
+    const p = principal(c);
+    const user = await getUser(db, p.userId);
+    if (!user) return apiError(c, 401, "unauthorized", "This account no longer exists.");
+    if (c.req.valid("json").confirm !== user.login)
+      return apiError(c, 400, "confirm_mismatch", "Type your GitHub username to confirm.");
+    const r = await deleteAccount(c.env, db, p.userId);
+    if (!r.ok)
+      return r.reason === "sole_owner"
+        ? apiError(
+            c,
+            409,
+            "sole_owner",
+            `You are the only owner of ${r.orgs.join(", ")}. Make another member an owner, or delete the organization, first.`,
+          )
+        : apiError(
+            c,
+            409,
+            "subscription_active",
+            `${r.orgs.join(", ")} still has a subscription. Cancel it in Manage billing; once it has ended, delete your account.`,
+          );
+    deleteCookie(c, sessionCookieName(c.env), { path: "/", secure: secure(c) });
+    return c.json({ ok: true });
+  },
+);
+
 app.get("/tokens", requireAuth("admin"), requireUnscoped, async (c) =>
   c.json({ tokens: await listTokens(d1(c.env.DB), principal(c).userId) }),
 );
@@ -607,7 +653,10 @@ app.post(
     const db = d1(c.env.DB);
     const { slug, name } = c.req.valid("json");
     const userId = principal(c).userId;
-    const { owned, hadTrial } = await orgAllowance(db, userId);
+    const { owned, hadTrial: createdBefore } = await orgAllowance(db, userId);
+    const user = await getUser(db, userId);
+    // A trial had in an org (or account) since deleted still counts.
+    const hadTrial = createdBefore || (!!user && (await trialClaimed(c.env, db, user.github_id)));
     if (owned >= MAX_OWNED_ORGS)
       return apiError(
         c,
@@ -625,6 +674,34 @@ app.get("/orgs/:org", requireAuth("read", "sync"), async (c) => {
   const m = await memberOrg(c);
   return m ? c.json({ org: m.org, role: m.role }) : apiError(c, 404, "not_found", "No such org.");
 });
+
+/**
+ * Deletes an org and everything stored for it (owners only, confirmed by typing its name). Refused while its
+ * subscription is still billing: cancel it first, and delete once it has ended.
+ */
+app.delete(
+  "/orgs/:org",
+  requireAuth("admin"),
+  requireUnscoped,
+  json(z.strictObject({ confirm: z.string().max(100) })),
+  async (c) => {
+    const m = await memberOrg(c);
+    if (!m) return apiError(c, 404, "not_found", "No such org.");
+    if (m.role !== "owner") return apiError(c, 403, "forbidden", "Only owners delete an organization.");
+    if (c.req.valid("json").confirm !== m.org.slug)
+      return apiError(c, 400, "confirm_mismatch", "Type the organization's name to confirm.");
+    const db = d1(c.env.DB);
+    if (await liveSubscription(db, m.org.id))
+      return apiError(
+        c,
+        409,
+        "subscription_active",
+        "Cancel the subscription in Manage billing first; once it has ended, the organization can be deleted.",
+      );
+    await deleteOrg(c.env, db, m.org.id);
+    return c.json({ ok: true });
+  },
+);
 
 app.get("/orgs/:org/members", requireAuth("read"), async (c) => {
   const m = await memberOrg(c);

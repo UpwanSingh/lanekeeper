@@ -84,6 +84,7 @@ export function NewOrgPage() {
             Create organization
           </button>
           {me.orgs[0] ? <A to={`/${me.orgs[0].slug}`}>Cancel</A> : null}
+          <A to="/account">Your account</A>
         </div>
       </form>
     </main>

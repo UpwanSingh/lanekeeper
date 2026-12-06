@@ -61,4 +61,11 @@ export class RepoRoom extends DurableObject<AppEnv> {
   async summary(): Promise<RoomSummary> {
     return this.core.summary();
   }
+
+  /** The repository was deleted: close its sockets and delete the object's storage and alarm (RPC). */
+  async purge(): Promise<void> {
+    for (const ws of this.ctx.getWebSockets()) ws.close(4404, "repository deleted");
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+  }
 }

@@ -2,7 +2,7 @@
 // repository's room keeps its own SQLite file, as each Durable Object keeps its own storage; sockets are `ws`
 // WebSockets, and the alarm is a timer. The API route authenticates a room upgrade exactly as on Cloudflare
 // (requireAuth, membership, plan, Origin), then this host completes it.
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { STATUS_CODES } from "node:http";
 import { join } from "node:path";
@@ -148,9 +148,9 @@ export class NodeRoom {
     this.timer.unref();
   }
 
-  close(): void {
+  close(code = 1001, reason = "server shutting down"): void {
     if (this.timer) clearTimeout(this.timer);
-    for (const ws of this.sockets.keys()) ws.close(1001, "server shutting down");
+    for (const ws of this.sockets.keys()) ws.close(code, reason);
     this.db.close();
   }
 }
@@ -235,6 +235,13 @@ export class NodeRooms {
           const file = this.file(repoId);
           if (!this.rooms.has(repoId) && (!file || !existsSync(file))) return EMPTY;
           return this.room(repoId).core.summary();
+        },
+        purge: async () => {
+          if (!REPO_ID.test(repoId)) throw new Error(`not a repository id: ${repoId}`);
+          this.rooms.get(repoId)?.close(4404, "repository deleted");
+          this.rooms.delete(repoId);
+          const file = this.file(repoId);
+          if (file) for (const f of [file, `${file}-wal`, `${file}-shm`]) rmSync(f, { force: true });
         },
       }),
     };
