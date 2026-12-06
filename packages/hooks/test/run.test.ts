@@ -440,12 +440,12 @@ describe("lanekeeper hook --agent codex", () => {
 });
 
 describe("lanekeeper hook --agent cursor", () => {
-  async function cursorHook(event: string, payload: Record<string, unknown>) {
+  async function cursorHook(event: string, payload: Record<string, unknown>, timeoutMs = 2000) {
     let out = "";
     await runHook(["--agent", "cursor", event], {
       stdin: async () => JSON.stringify(payload),
       write: (s) => (out += s),
-      timeoutMs: 2000,
+      timeoutMs,
       spawn: false,
     });
     return out ? (JSON.parse(out) as Record<string, unknown>) : null;
@@ -511,12 +511,18 @@ describe("lanekeeper hook --agent cursor", () => {
     const { berlin } = await setup();
     const content = `${APP}export const again = () => login("y");\n`;
     berlin.write({ "src/app.ts": content });
-    const r = await cursorHook("post-tool-use", {
-      ...common(berlin.dir, "postToolUse"),
-      ...write(berlin.dir, content),
-      tool_output: "{}",
-      duration: 5,
-    });
+    // Delivery, not speed (the budget is the e2e tests'): the write's own refresh and recordEdit's queue up, which a
+    // slow Windows runner can't fit in 2 s (as in the Claude Code post-edit test).
+    const r = await cursorHook(
+      "post-tool-use",
+      {
+        ...common(berlin.dir, "postToolUse"),
+        ...write(berlin.dir, content),
+        tool_output: "{}",
+        duration: 5,
+      },
+      10_000,
+    );
     expect(r?.additional_context).toMatch(/created a clash[\s\S]*moscow/);
   });
 
@@ -532,12 +538,16 @@ describe("lanekeeper hook --agent cursor", () => {
       }),
     ).toEqual({ permission: "allow" });
     berlin.write({ "src/app.ts": content });
-    const r = await cursorHook("post-tool-use", {
-      ...common(berlin.dir, "postToolUse"),
-      ...write(berlin.dir, content),
-      tool_output: "{}",
-      duration: 5,
-    });
+    const r = await cursorHook(
+      "post-tool-use",
+      {
+        ...common(berlin.dir, "postToolUse"),
+        ...write(berlin.dir, content),
+        tool_output: "{}",
+        duration: 5,
+      },
+      10_000, // delivery, not speed, as above
+    );
     expect(r?.additional_context).toMatch(/created a clash[\s\S]*moscow/);
   });
 
