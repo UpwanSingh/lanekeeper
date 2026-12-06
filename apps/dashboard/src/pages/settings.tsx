@@ -941,6 +941,33 @@ function SlackConnected({
 }
 
 const PLAN_TEXT: Record<string, string> = { free: "Free", team: "Team", enterprise: "Enterprise" };
+
+/** The public site, where the terms and the refund policy live (one site for every dashboard). */
+const SITE = "https://lanekeeper.dev";
+
+/**
+ * The terms next to the billing buttons: who sells the subscription, what subscribing accepts, and (once paying) how
+ * cancelling works, with links to the terms of service and the refund policy.
+ */
+export function BillingTerms({ paid }: { paid: boolean }) {
+  const terms = <a href={`${SITE}/terms`}>terms of service</a>;
+  const refunds = <a href={`${SITE}/refunds`}>refund policy</a>;
+  return (
+    <p className="muted small">
+      {paid ? (
+        <>
+          Cancel any time in Manage billing; Team stays on until the end of the period you paid for. See the{" "}
+          {refunds} and the {terms}.
+        </>
+      ) : (
+        <>
+          Paddle sells the subscription as our reseller and handles payment. Subscribing accepts the {terms}{" "}
+          and the {refunds}.
+        </>
+      )}
+    </p>
+  );
+}
 const day = (iso: string) =>
   new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
 
@@ -1006,6 +1033,7 @@ function BillingSettings({ org, manage }: { org: Org; manage: boolean }) {
                   )}
                 </div>
               ) : null}
+              {manage ? <BillingTerms paid={paid} /> : null}
             </div>
           );
         }}
