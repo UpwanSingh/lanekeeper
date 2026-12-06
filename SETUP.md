@@ -143,6 +143,14 @@ is set. When it exists, give those a default again (`packages/cli/src/team.ts`, 
 5. Billing is optional: with `PADDLE_API_URL`, `PADDLE_API_KEY` or `PADDLE_WEBHOOK_SECRET` unset, orgs keep their
    trial and the checkout/portal buttons report "not configured" instead of failing. A person's first org gets
    the 14-day Team trial; their later orgs start on Free, and nobody owns more than five orgs.
+6. Live account: Paddle reviews the domain before it can take payments (sandbox needs no review). Submit
+   `lanekeeper.dev`; what the review asks for is linked from every page's footer: a product description (home,
+   docs), pricing (`/pricing`), terms naming the seller's legal name (`/terms`), the refund policy (`/refunds`) and
+   the privacy policy (`/privacy`). Identity verification is an ID check; business documents aren't asked of a
+   sole proprietor.
+7. Refunds: `/refunds` promises a full refund of any charge asked for within 14 days. Issue it in Paddle
+   (Transactions → the order → Refund) and cancel the subscription there too, as the policy says. Card refunds are
+   only possible within 120 days of the transaction.
 
 ### Slack (apps/cloud)
 
