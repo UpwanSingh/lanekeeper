@@ -2,9 +2,9 @@
 import { SITE } from "../data/site.ts";
 import Page from "../layouts/Page.astro";
 ---
-<Page title="Terms of service" description="The terms for using Lanekeeper's website, its free local tools, the GitHub Action and the hosted team service, and what each side agrees to." updated="November 29, 2026">
+<Page title="Terms of service" description="The terms for using Lanekeeper's website, its free local tools, the GitHub Action and the hosted team service, and what each side agrees to." updated="December 6, 2026">
   <p>
-    <strong>Effective date:</strong> November 29, 2026. These terms are a legal agreement between you and
+    <strong>Effective date:</strong> December 6, 2026. These terms are a legal agreement between you and
     Upwan Singh ("Lanekeeper", "we", "us"). By creating an account or using the hosted service you accept
     them. The CLI, daemon, hooks, MCP server and GitHub Action are open source under the
     <a href="https://www.apache.org/licenses/LICENSE-2.0">Apache License 2.0</a>; that license, not these
@@ -51,15 +51,21 @@ import Page from "../layouts/Page.astro";
     Paid plans are billed in advance, monthly or yearly, per active developer as described on the
     <a href="/pricing">pricing page</a>. Prices may change with 30 days' notice; a change applies at your next
     renewal, not mid-cycle. If a payment fails, the service keeps working for 7 days and then moves your
-    organization to the free plan. The free local tools never stop working. Refunds are handled case by case;
-    contact us within 30 days of a charge.
+    organization to the free plan. The free local tools never stop working.
+  </p>
+  <p>
+    Our order process is conducted by our online reseller Paddle.com. Paddle is the merchant of record for all
+    our orders: it takes the payment, handles sales tax and invoices, and issues refunds, and
+    <a href="https://www.paddle.com/legal/checkout-buyer-terms">Paddle's buyer terms</a> also apply to your
+    purchase. Cancellation and refunds are described in our <a href="/refunds">refund policy</a>.
   </p>
 
   <h2>6. Your data</h2>
   <p>
     You own your data. We use it only to provide and improve the service, as described in the
-    <a href="/privacy">privacy policy</a>. You can export your data (<code>lk audit export</code>) or delete
-    your organization at any time. On deletion, your data is removed from active systems within 30 days and
+    <a href="/privacy">privacy policy</a>. You can export your data (<code>lk audit export</code>, or by email to
+    <a href={`mailto:${SITE.email.privacy}`}>{SITE.email.privacy}</a>) or have your organization deleted at
+    any time. On deletion, your data is removed from active systems within 30 days and
     from backups within 90 days. We don't sell your data.
   </p>
 
@@ -75,7 +81,8 @@ import Page from "../layouts/Page.astro";
 
   <h2>8. Termination</h2>
   <p>
-    You may close your account or leave an organization at any time from the dashboard. We may terminate your
+    You may leave an organization at any time from the dashboard, and close your account at any time by
+    emailing <a href={`mailto:${SITE.email.privacy}`}>{SITE.email.privacy}</a>. We may terminate your
     access with 30 days' notice, or immediately if you violate these terms. On termination:
   </p>
   <ul>
@@ -83,7 +90,7 @@ import Page from "../layouts/Page.astro";
     <li>you can export your data for 30 days after termination;</li>
     <li>the free local tools continue to work (they don't depend on us);</li>
     <li>we will refund any prepaid, unused portion of your subscription on a pro-rata basis, unless
-        termination was for a violation of Section 3.</li>
+        termination was for a violation of Section 3 (see the <a href="/refunds">refund policy</a>).</li>
   </ul>
 
   <h2>9. No warranty</h2>
@@ -129,8 +136,8 @@ import Page from "../layouts/Page.astro";
 
   <h2>14. General</h2>
   <ul>
-    <li><strong>Entire agreement:</strong> these terms plus the privacy policy are the whole agreement for the
-        hosted service.</li>
+    <li><strong>Entire agreement:</strong> these terms, the privacy policy and the refund policy are the whole
+        agreement for the hosted service.</li>
     <li><strong>Severability:</strong> if a court finds any part of these terms unenforceable, the rest
         remains in effect.</li>
     <li><strong>Waiver:</strong> not enforcing a right once doesn't waive it.</li>
@@ -147,8 +154,12 @@ import Page from "../layouts/Page.astro";
     updated terms. If you disagree, close your account before the change takes effect.
   </p>
 
-  <h2>Contact</h2>
+  <h2>Contact and grievances</h2>
   <p>
     Questions about these terms: email <a href={`mailto:${SITE.email.legal}`}>{SITE.email.legal}</a>.
+  </p>
+  <p>
+    <strong>Grievance officer:</strong> Upwan Singh, owner, <a href={`mailto:${SITE.email.legal}`}>{SITE.email.legal}</a>.
+    We acknowledge a complaint within 48 hours and resolve it within one month of receiving it.
   </p>
 </Page>

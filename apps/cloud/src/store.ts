@@ -710,6 +710,127 @@ export async function removeMember(
   return "removed";
 }
 
+// ---- deleting an org or an account, and a person's export (privacy policy §6–7)
+
+/** Tables keyed by a repository, then by an org; deleted explicitly so nothing depends on foreign-key settings. */
+const REPO_TABLES = [
+  "clash_history",
+  "ci_reports",
+  "landing_queues",
+  "landing_events",
+  "usage_daily",
+  "budgets",
+];
+const ORG_TABLES = [
+  "usage_daily",
+  "budgets",
+  "repos",
+  "memberships",
+  "invites",
+  "active_devs",
+  "subscriptions",
+  "billing_checkouts",
+  "slack_installs",
+  "notifications",
+  "sso_connections",
+  "sso_identities",
+  "scim_tokens",
+  "scim_users",
+  "org_domains",
+  "org_policies",
+  "audit_events",
+  "audit_state",
+  "api_tokens",
+];
+
+/**
+ * Deletes an org and everything stored for it in the database, in one transaction: its repositories' history,
+ * queues and reports, members, invites, billing rows, integrations, policy, audit log, and the tokens and sessions
+ * scoped to it. Returns the repository ids, whose rooms and archives the caller purges.
+ */
+export async function deleteOrgData(db: Db, orgId: string): Promise<string[]> {
+  const repos = (await db.all<{ id: string }>("SELECT id FROM repos WHERE org_id = ?", orgId)).map(
+    (r) => r.id,
+  );
+  const statements: { sql: string; params: unknown[] }[] = [];
+  for (const table of REPO_TABLES)
+    statements.push({
+      sql: `DELETE FROM ${table} WHERE repo_id IN (SELECT id FROM repos WHERE org_id = ?)`,
+      params: [orgId],
+    });
+  for (const table of ORG_TABLES)
+    statements.push({ sql: `DELETE FROM ${table} WHERE org_id = ?`, params: [orgId] });
+  // Sign-ins through this org's SSO end with it.
+  for (const table of ["web_sessions", "api_tokens", "device_codes"])
+    statements.push({ sql: `DELETE FROM ${table} WHERE sso_org_id = ?`, params: [orgId] });
+  statements.push({ sql: "DELETE FROM orgs WHERE id = ?", params: [orgId] });
+  await db.batch(statements);
+  return repos;
+}
+
+/** Orgs where `userId` is the only owner: with other members (blocking) or alone (deleted with the account). */
+export async function soleOwnedOrgs(
+  db: Db,
+  userId: string,
+): Promise<{ id: string; slug: string; others: number }[]> {
+  const rows = await db.all<{ id: string; slug: string; owners: number; members: number }>(
+    `SELECT o.id, o.slug,
+       (SELECT COUNT(*) FROM memberships x WHERE x.org_id = o.id AND x.role = 'owner') AS owners,
+       (SELECT COUNT(*) FROM memberships x WHERE x.org_id = o.id) AS members
+     FROM orgs o JOIN memberships m ON m.org_id = o.id
+     WHERE m.user_id = ? AND m.role = 'owner'`,
+    userId,
+  );
+  return rows
+    .filter((r) => Number(r.owners) === 1)
+    .map((r) => ({ id: r.id, slug: r.slug, others: Number(r.members) - 1 }));
+}
+
+/** Deletes a person's account: memberships, tokens, sessions, sign-in links, usage rows, then the user. */
+export async function deleteUserData(db: Db, userId: string): Promise<void> {
+  const tables = [
+    "memberships",
+    "api_tokens",
+    "web_sessions",
+    "device_codes",
+    "sso_identities",
+    "scim_users",
+    "active_devs",
+    "usage_daily",
+  ];
+  await db.batch([
+    ...tables.map((table) => ({ sql: `DELETE FROM ${table} WHERE user_id = ?`, params: [userId] })),
+    { sql: "DELETE FROM users WHERE id = ?", params: [userId] },
+  ]);
+}
+
+/** Everything the service holds about a person, for `GET /v1/me/export` (no secrets or hashes). */
+export async function userExport(db: Db, userId: string) {
+  const [user, memberships, tokens, sessions, identities] = await Promise.all([
+    db.first<Record<string, unknown>>(
+      "SELECT id, github_id, login, name, email, avatar_url, created_at FROM users WHERE id = ?",
+      userId,
+    ),
+    db.all<Record<string, unknown>>(
+      "SELECT o.slug AS org, o.name AS org_name, m.role, m.created_at AS joined_at FROM memberships m JOIN orgs o ON o.id = m.org_id WHERE m.user_id = ? ORDER BY m.created_at",
+      userId,
+    ),
+    db.all<Record<string, unknown>>(
+      "SELECT t.name, t.scopes, o.slug AS org, t.created_at, t.last_used_at, t.revoked_at FROM api_tokens t LEFT JOIN orgs o ON o.id = t.org_id WHERE t.user_id = ? ORDER BY t.created_at",
+      userId,
+    ),
+    db.all<Record<string, unknown>>(
+      "SELECT created_at, expires_at FROM web_sessions WHERE user_id = ? ORDER BY created_at",
+      userId,
+    ),
+    db.all<Record<string, unknown>>(
+      "SELECT o.slug AS org, i.issuer, i.subject, i.created_at FROM sso_identities i JOIN orgs o ON o.id = i.org_id WHERE i.user_id = ?",
+      userId,
+    ),
+  ]);
+  return { user, memberships, tokens, sessions, ssoIdentities: identities };
+}
+
 /** Changes a member's role; the org always keeps at least one owner. */
 export async function setMemberRole(
   db: Db,

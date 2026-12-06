@@ -63,6 +63,7 @@ export const GET: APIRoute = async ({ site }) => {
     ),
     link("/security", "Security", "How to report a vulnerability."),
     link("/privacy", "Privacy policy", "What is collected and what never is."),
+    link("/refunds", "Refund policy", "Cancelling a paid plan and getting a refund."),
     "",
   ];
   return new Response(lines.join("\n"), { headers: { "Content-Type": "text/plain; charset=utf-8" } });
