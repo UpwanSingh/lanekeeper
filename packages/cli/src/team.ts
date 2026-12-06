@@ -1,5 +1,6 @@
 // `lk login`, `lk logout`, `lk whoami`, `lk sync on|off|status`: signing in to the team service (device flow) and
 // linking this repository so the daemon syncs lanes with teammates' machines.
+import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
@@ -104,47 +105,13 @@ export const teamCommands = (VERSION: string): CommandDef[] => [
       const server = serverOf(ctx);
       if (server.startsWith("http://") && !/^http:\/\/(localhost|127\.0\.0\.1)(:|$)/.test(server))
         process.stderr.write(`warning: ${server} isn't HTTPS; the token will travel unencrypted.\n`);
-      const start = await call(
-        server,
-        "/v1/auth/device/start",
-        { method: "POST", body: JSON.stringify({ clientName: `lanekeeper ${VERSION} on ${hostname()}` }) },
-        z.object({
-          device_code: z.string(),
-          user_code: z.string(),
-          verification_uri_complete: z.string(),
-          expires_in: z.number(),
-          interval: z.number(),
-        }),
-      );
-      print(
-        `Open ${c.bold(start.verification_uri_complete)}\nand confirm the code ${c.bold(start.user_code)}.`,
-      );
-      const deadline = Date.now() + start.expires_in * 1000;
-      let interval = start.interval * 1000;
-      while (Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, interval));
-        try {
-          const { token } = await call(
-            server,
-            "/v1/auth/device/poll",
-            { method: "POST", body: JSON.stringify({ deviceCode: start.device_code }) },
-            z.object({ token: z.string() }),
-          );
-          const me = await call(server, "/v1/me", { token }, MeSchema);
-          saveToken(server, token, me.user.login);
-          print(`Signed in to ${server} as ${me.user.login}.`);
-          return EXIT.ok;
-        } catch (err) {
-          if (err instanceof TeamError && err.code === "authorization_pending") continue;
-          if (err instanceof TeamError && err.code === "slow_down") {
-            interval += 5000;
-            continue;
-          }
-          throw err;
-        }
+      const signed = await deviceLogin(server, VERSION);
+      if (!signed) {
+        process.stderr.write("The code expired before it was confirmed. Run lk login again.\n");
+        return EXIT.error;
       }
-      process.stderr.write("The code expired before it was confirmed. Run lk login again.\n");
-      return EXIT.error;
+      print(`Signed in to ${server} as ${signed.login}.`);
+      return EXIT.ok;
     },
   },
   {
@@ -193,12 +160,7 @@ export const teamCommands = (VERSION: string): CommandDef[] => [
       // The daemon reads these settings when it starts, so a running one is stopped; the next command starts a
       // fresh one (stopDaemon waits for the old one to let go, or the new one would exit during start-up).
       // A daemon that can't be stopped keeps its old settings: still fail open, but say so.
-      const restart = () =>
-        stopDaemon(ctx.cwd).catch((err: unknown) => {
-          process.stderr.write(
-            `lanekeeper: could not restart the daemon (${err instanceof Error ? err.message : String(err)}); the new setting applies once it restarts. Run lk daemon stop.\n`,
-          );
-        });
+      const restart = () => restartDaemon(ctx.cwd);
       if (action === "on") {
         const org = ctx.values.org;
         if (typeof org !== "string") {
@@ -207,25 +169,8 @@ export const teamCommands = (VERSION: string): CommandDef[] => [
         }
         const server = serverOf(ctx);
         const { token } = signedIn(server);
-        const { key, displayName } = await repoKey(root);
-        const { repo } = await call(
-          server,
-          `/v1/orgs/${encodeURIComponent(org)}/repos`,
-          { method: "POST", token, body: JSON.stringify({ repoKey: key, displayName }) },
-          z.object({ repo: z.object({ id: z.string() }) }),
-        );
-        // Re-linking keeps this clone's own choices: hashed sync (lk sync plain turns it off) and shared intents.
-        const previous = readLink(commonDir);
-        writeLink(commonDir, {
-          apiUrl: server,
-          org,
-          repoId: repo.id,
-          ...(previous?.hashed ? { hashed: previous.hashed } : {}),
-          ...(previous?.shareIntents ? { shareIntents: true } : {}),
-        });
-        const configNote = enableInConfig(root);
-        await restart();
-        print(`Linked ${displayName} to ${org}. ${configNote}`);
+        const linked = await linkRepo(ctx.cwd, server, token, org);
+        print(`Linked ${linked.displayName} to ${org}. ${linked.configNote}`);
         return EXIT.ok;
       }
       if (action === "key") {
@@ -317,3 +262,197 @@ export const teamCommands = (VERSION: string): CommandDef[] => [
     },
   },
 ];
+
+/**
+ * The daemon reads the link and sync settings when it starts, so a running one is stopped; the next command starts a
+ * fresh one (stopDaemon waits for the old one to let go, or the new one would exit during start-up). A daemon that
+ * can't be stopped keeps its old settings: still fail open, but say so.
+ */
+function restartDaemon(cwd: string): Promise<void> {
+  return stopDaemon(cwd).then(
+    () => undefined,
+    (err: unknown) => {
+      process.stderr.write(
+        `lanekeeper: could not restart the daemon (${err instanceof Error ? err.message : String(err)}); the new setting applies once it restarts. Run lk daemon stop.\n`,
+      );
+    },
+  );
+}
+
+/** Signs in with the device flow: the code the user confirms in the browser. Null when it expired first. */
+async function deviceLogin(
+  server: string,
+  VERSION: string,
+): Promise<{ token: string; login: string } | null> {
+  const start = await call(
+    server,
+    "/v1/auth/device/start",
+    { method: "POST", body: JSON.stringify({ clientName: `lanekeeper ${VERSION} on ${hostname()}` }) },
+    z.object({
+      device_code: z.string(),
+      user_code: z.string(),
+      verification_uri_complete: z.string(),
+      expires_in: z.number(),
+      interval: z.number(),
+    }),
+  );
+  print(`Open ${c.bold(start.verification_uri_complete)}\nand confirm the code ${c.bold(start.user_code)}.`);
+  const deadline = Date.now() + start.expires_in * 1000;
+  let interval = start.interval * 1000;
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, interval));
+    try {
+      const { token } = await call(
+        server,
+        "/v1/auth/device/poll",
+        { method: "POST", body: JSON.stringify({ deviceCode: start.device_code }) },
+        z.object({ token: z.string() }),
+      );
+      const me = await call(server, "/v1/me", { token }, MeSchema);
+      saveToken(server, token, me.user.login);
+      return { token, login: me.user.login };
+    } catch (err) {
+      if (err instanceof TeamError && err.code === "authorization_pending") continue;
+      if (err instanceof TeamError && err.code === "slow_down") {
+        interval += 5000;
+        continue;
+      }
+      throw err;
+    }
+  }
+  return null;
+}
+
+/** Links this repository to `org` on `server` and records the link for the daemon (then restarts it). */
+async function linkRepo(
+  cwd: string,
+  server: string,
+  token: string,
+  org: string,
+): Promise<{ repoId: string; displayName: string; configNote: string }> {
+  const { root, commonDir } = await repoLocation(cwd);
+  const { key, displayName } = await repoKey(root);
+  const { repo } = await call(
+    server,
+    `/v1/orgs/${encodeURIComponent(org)}/repos`,
+    { method: "POST", token, body: JSON.stringify({ repoKey: key, displayName }) },
+    z.object({ repo: z.object({ id: z.string() }) }),
+  );
+  // Re-linking keeps this clone's own choices: hashed sync (lk sync plain turns it off) and shared intents.
+  const previous = readLink(commonDir);
+  writeLink(commonDir, {
+    apiUrl: server,
+    org,
+    repoId: repo.id,
+    ...(previous?.hashed ? { hashed: previous.hashed } : {}),
+    ...(previous?.shareIntents ? { shareIntents: true } : {}),
+  });
+  const configNote = enableInConfig(root);
+  await restartDaemon(cwd);
+  return { repoId: repo.id, displayName, configNote };
+}
+
+/** A team name the server accepts, from the repository owner's name (`Acme_Corp` → `acme-corp`). */
+export function teamSlug(owner: string): string {
+  return owner
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 39)
+    .replace(/-+$/, "");
+}
+
+/**
+ * `lk init --team`: everything after the local setup in one step. Signs in if this machine isn't (device flow), picks
+ * the team (`--org`, else the only one, else a new one named after the repository's owner, which starts the Team
+ * trial), links the repository, and shows the trial and the dashboard link (opened in the browser from a terminal).
+ */
+export async function teamSetup(ctx: Ctx, VERSION: string): Promise<number> {
+  const server = serverOf(ctx);
+  let token: string;
+  try {
+    token = signedIn(server).token;
+  } catch {
+    const signed = await deviceLogin(server, VERSION);
+    if (!signed) {
+      process.stderr.write("The code expired before it was confirmed. Run lk init --team again.\n");
+      return EXIT.error;
+    }
+    token = signed.token;
+    print(`Signed in to ${server} as ${signed.login}.`);
+  }
+  const me = await call(server, "/v1/me", { token }, MeSchema);
+  let org = typeof ctx.values.org === "string" ? ctx.values.org : undefined;
+  if (!org && me.orgs.length > 1) {
+    process.stderr.write(
+      `You're in several teams; pick one: lk init --team --org <${me.orgs.map((o) => o.slug).join("|")}>\n`,
+    );
+    return EXIT.error;
+  }
+  org ??= me.orgs[0]?.slug;
+  if (!org) {
+    const { root } = await repoLocation(ctx.cwd);
+    const owner = (await repoKey(root)).displayName.split("/")[0] ?? me.user.login;
+    const slug = teamSlug(owner) || teamSlug(me.user.login);
+    try {
+      await call(
+        server,
+        "/v1/orgs",
+        { method: "POST", token, body: JSON.stringify({ slug, name: owner }) },
+        z.object({ org: z.object({ slug: z.string() }) }),
+      );
+    } catch (err) {
+      if (err instanceof TeamError && err.code === "taken") {
+        process.stderr.write(`The team name ${slug} is taken. Pick another: lk init --team --org <name>\n`);
+        return EXIT.error;
+      }
+      throw err;
+    }
+    org = slug;
+    print(`Created the team ${org}.`);
+  }
+  const linked = await linkRepo(ctx.cwd, server, token, org);
+  print(`Linked ${linked.displayName} to ${org}. ${linked.configNote}`);
+  const billing = await call(
+    server,
+    `/v1/orgs/${encodeURIComponent(org)}/billing`,
+    { token },
+    z.object({
+      billing: z.object({ status: z.string(), effectivePlan: z.string(), trialEndsAt: z.string().nullish() }),
+    }),
+  ).catch(() => null);
+  if (billing?.billing.status === "trialing" && billing.billing.trialEndsAt)
+    print(`Team trial until ${billing.billing.trialEndsAt.slice(0, 10)}.`);
+  else if (billing) print(`Plan: ${billing.billing.effectivePlan}.`);
+  const config = await call(
+    server,
+    "/v1/auth/config",
+    {},
+    z.object({ appUrl: z.string().url().optional() }),
+  ).catch(() => null);
+  if (config?.appUrl) {
+    const url = `${config.appUrl.replace(/\/+$/, "")}/${encodeURIComponent(org)}/repos/${encodeURIComponent(linked.repoId)}`;
+    print(`Dashboard: ${url}`);
+    if (process.stdout.isTTY && !ctx.json) openInBrowser(url);
+  }
+  return EXIT.ok;
+}
+
+/** Opens a URL in the default browser; best effort, never fails the command. */
+function openInBrowser(url: string): void {
+  const [cmd, args] =
+    process.platform === "darwin"
+      ? ["open", [url]]
+      : process.platform === "win32"
+        ? ["cmd", ["/c", "start", "", url]]
+        : ["xdg-open", [url]];
+  const note = (err: unknown) =>
+    process.stderr.write(
+      `Couldn't open a browser (${err instanceof Error ? err.message : String(err)}); open the link above.\n`,
+    );
+  try {
+    spawn(cmd, args, { stdio: "ignore", detached: true }).on("error", note).unref();
+  } catch (err) {
+    note(err);
+  }
+}

@@ -438,6 +438,70 @@ describe("team commands after lk login --server", () => {
       );
     });
 
+  it("lk init --team creates the team, links the repository and shows the trial and the dashboard", async () => {
+    const home = mkdtempSync(join(tmpdir(), "lk-home-"));
+    let orgs: { slug: string; name: string; role: string }[] = [];
+    const server = await mockServer((r) => {
+      if (r.path === "/v1/me") return { body: { user: { login: "dee" }, orgs } };
+      if (r.path === "/v1/orgs" && r.method === "POST") {
+        const { slug } = JSON.parse(r.body) as { slug: string };
+        if (slug === "taken-co") return { status: 409, body: { error: { code: "taken", message: "taken" } } };
+        orgs = [{ slug, name: slug, role: "owner" }];
+        return { status: 201, body: { org: { slug } } };
+      }
+      if (r.path === "/v1/orgs/acme-corp/repos") return { body: { repo: { id: "repo_9" } } };
+      if (r.path === "/v1/orgs/acme-corp/billing")
+        return {
+          body: {
+            billing: { status: "trialing", effectivePlan: "team", trialEndsAt: "2026-12-16T00:00:00Z" },
+          },
+        };
+      if (r.path === "/v1/auth/config") return { body: { github: true, appUrl: "https://app.example.test" } };
+      return { status: 404, body: { error: { code: "not_found", message: r.path } } };
+    });
+    const repo = makeRepo({ "src/a.ts": "export const a = 1;\n" });
+    repos.push(repo);
+    repo.git("remote", "add", "origin", "git@github.com:Acme_Corp/app.git");
+    const env = { ...withoutEndpoints(), LANEKEEPER_HOME: home };
+    try {
+      writeFileSync(
+        join(home, "credentials.json"),
+        JSON.stringify({ servers: { [server.url]: { token: "lk_live_x", login: "dee" } } }),
+      );
+      const r = await lkAsync(repo.dir, env, "init", "--yes", "--team");
+      expect(r.code, r.err).toBe(0);
+      expect(r.out).toContain("Created the team acme-corp.");
+      expect(r.out).toMatch(/Linked acme_corp\/app to acme-corp/);
+      expect(r.out).toContain("Team trial until 2026-12-16.");
+      expect(r.out).toContain("Dashboard: https://app.example.test/acme-corp/repos/repo_9");
+      expect(readLink(join(repo.dir, ".git"))).toMatchObject({ org: "acme-corp", repoId: "repo_9" });
+      expect(
+        JSON.parse(server.requests.find((q) => q.path === "/v1/orgs" && q.method === "POST")!.body),
+      ).toEqual({
+        slug: "acme-corp",
+        name: "acme_corp",
+      });
+      // In several teams: it asks which, instead of guessing.
+      orgs = [
+        { slug: "acme-corp", name: "Acme", role: "owner" },
+        { slug: "side", name: "Side", role: "member" },
+      ];
+      const several = await lkAsync(repo.dir, env, "init", "--yes", "--team");
+      expect(several.code).toBe(2);
+      expect(several.err).toContain("--org <acme-corp|side>");
+      // A name someone else has: it says so and how to pick another.
+      orgs = [];
+      repo.git("remote", "set-url", "origin", "git@github.com:taken-co/app.git");
+      const taken = await lkAsync(repo.dir, env, "init", "--yes", "--team");
+      expect(taken.code).toBe(2);
+      expect(taken.err).toContain("The team name taken-co is taken");
+      expect((await lkAsync(repo.dir, env, "init", "--team", "--json")).code).toBe(2);
+    } finally {
+      await server.close();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it("use the one server this machine is signed in to, with no --server or LANEKEEPER_API_URL", async () => {
     const home = mkdtempSync(join(tmpdir(), "lk-home-"));
     const server = await mockServer((r) =>

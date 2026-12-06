@@ -314,6 +314,8 @@ app.get("/auth/config", (c) =>
     devLogin: c.env.DEV_LOGIN === "1" && LOCAL_URL.test(c.env.API_URL),
     // Per-org SSO needs SECRETS_KEY (client secrets are stored encrypted); each org then configures its IdP.
     sso: Boolean(secretsKey(c.env.SECRETS_KEY)),
+    /** The dashboard, so `lk init --team` can link straight to the repository's page. */
+    appUrl: c.env.APP_URL,
   }),
 );
 
