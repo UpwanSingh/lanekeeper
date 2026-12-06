@@ -1,9 +1,10 @@
-// Cloudflare Worker entry: the HTTP API, the scheduled jobs (seat sync daily; audit archive and retention in
-// bounded batches every 15 minutes), and the per-repository room Durable Object.
+// Cloudflare Worker entry: the HTTP API, the scheduled jobs (seat sync daily, the Slack digest on Mondays; audit
+// archive and retention in bounded batches every 15 minutes), and the per-repository room Durable Object.
 import { app } from "./app.ts";
 import { auditDaily } from "./audit.ts";
 import type { AppEnv } from "./auth.ts";
 import { d1 } from "./db.ts";
+import { weeklyDigests } from "./digest.ts";
 import { syncSeats } from "./seats.ts";
 
 export { RepoRoom } from "./room-do.ts";
@@ -15,7 +16,10 @@ const DAILY_CRON = "17 3 * * *";
 export default {
   fetch: app.fetch,
   async scheduled(event: ScheduledController, env: AppEnv, ctx: ExecutionContext) {
-    if (event.cron === DAILY_CRON) ctx.waitUntil(syncSeats(env));
+    if (event.cron === DAILY_CRON) {
+      ctx.waitUntil(syncSeats(env));
+      ctx.waitUntil(weeklyDigests(env));
+    }
     ctx.waitUntil(auditDaily(d1(env.DB), env.AUDIT_ARCHIVE));
   },
 } satisfies ExportedHandler<AppEnv>;
