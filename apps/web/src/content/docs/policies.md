@@ -49,11 +49,12 @@ Each rule has an `id` (lowercase, with dashes) and at least one of these clauses
   [blast radius](/docs/triage) says "Touches paths your policy marks for review" with the rule's id, the Action's
   `fail-on-triage` can fail on it, and the [landing queue](/docs/github-action#landing-queue-mode-land) holds it
   until someone with write access approves its current head. A rule can carry both `ci` keys.
-- `budget: { session, laneDay, agentDay }` — caps in US dollars on what agents spend: a session in all, a lane today,
-  or an agent kind today (UTC days, as `lk usage --by day` counts them). Once a cap is passed, the agent is warned on
+- `budget: { session, laneDay, agentDay }` — caps in US dollars on what agents spend: a session in all, a lane today
+  (all its sessions), or an agent kind today across the repository (UTC days, as `lk usage --by day` counts them). Once a cap is passed, the agent is warned on
   its next edit, or its edits are blocked with `effect: deny`. Spending is recorded when an agent's turn ends, so the
   cap is noticed on the first edit after it was crossed. Budget rules ignore `match`; `agents.kinds` limits them to
-  some agents. Keeping an over-budget lane out of the landing queue isn't built yet.
+  some agents. Keeping an over-budget lane out of the landing queue isn't built yet, and the Policies page's draft
+  test doesn't show budgets, because spending lives on each machine.
 
 `match` takes `paths` (globs) and `symbols` (symbol-id globs such as `ts:src/routes.ts#*`); without `match` a rule
 applies to every edit. `agents.kinds` limits it to some agents (`claude-code`, `cursor`, `codex`, `copilot`,
