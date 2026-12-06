@@ -2,7 +2,7 @@
 export const DOCS_NAV: { heading: string; items: string[] }[] = [
   { heading: "Start", items: ["quick-start", "concepts"] },
   { heading: "Reference", items: ["rules", "cli", "config"] },
-  { heading: "Agents and CI", items: ["claude-code", "mcp", "github-action", "triage"] },
+  { heading: "Agents and CI", items: ["claude-code", "mcp", "github-action", "triage", "repair"] },
   { heading: "Team and company", items: ["team-sync", "policies", "audit", "cost", "sso", "self-host"] },
   { heading: "More", items: ["privacy", "troubleshooting", "changelog"] },
 ];
