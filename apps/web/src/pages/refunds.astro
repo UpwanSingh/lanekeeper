@@ -1,0 +1,74 @@
+---
+import { SITE } from "../data/site.ts";
+import Page from "../layouts/Page.astro";
+---
+<Page title="Refund policy" description="How to cancel a paid Lanekeeper plan, when you get your money back, and how to ask for a refund." updated="December 6, 2026">
+  <p>
+    <strong>Effective date:</strong> December 6, 2026. This policy covers the paid Team plan of Lanekeeper,
+    operated by Upwan Singh ("we", "us"). Enterprise contracts, including licenses for the self-hosted server,
+    follow the refund terms written into the contract. The free local tools cost nothing, so there is nothing
+    to refund. This policy is part of our <a href="/terms">terms of service</a>.
+  </p>
+
+  <h2>1. Who you pay</h2>
+  <p>
+    Our order process is conducted by our online reseller Paddle.com. Paddle is the merchant of record for all
+    our orders: it takes the payment, handles sales tax and invoices, and issues refunds. Your purchase is also
+    covered by <a href="https://www.paddle.com/legal/checkout-buyer-terms">Paddle's buyer terms</a>.
+  </p>
+
+  <h2>2. Try before you pay</h2>
+  <p>
+    Your first organization gets the Team plan free for 14 days, with no card. Nothing is charged unless you
+    subscribe.
+  </p>
+
+  <h2>3. Cancelling</h2>
+  <p>
+    You can cancel at any time: in the dashboard, open Settings and choose <strong>Manage billing</strong>, which
+    opens Paddle's customer portal.
+    The subscription stops renewing and the Team features keep working until the end of the period you have
+    paid for; then your organization moves to the free plan. The free local tools never stop working.
+  </p>
+
+  <h2>4. Refunds</h2>
+  <ul>
+    <li>
+      <strong>Within 14 days of a charge:</strong> ask for a refund of that charge, the first payment or a
+      renewal, for any reason, and you will get it in full. We cancel the subscription with the refund, and
+      your organization moves to the free plan.
+    </li>
+    <li>
+      <strong>After 14 days:</strong> charges aren't refundable, except as below. Cancel to stop the next
+      renewal.
+    </li>
+    <li>
+      <strong>If we end the service or close your account</strong> for any reason other than a breach of the
+      acceptable use rules (section 3 of the terms), we refund the unused part of your prepaid period,
+      pro rata.
+    </li>
+    <li>
+      <strong>If the service doesn't work as described</strong> and we can't fix it, we refund the affected
+      period.
+    </li>
+    <li>
+      <strong>Seat changes:</strong> the Team plan is billed per active developer, not per invited member. When
+      the number of active developers changes, the difference is prorated and settled on your next bill.
+    </li>
+  </ul>
+  <p>
+    The law where you live may give you more: for example, consumers in the EU and UK may withdraw from a
+    purchase within 14 days. Nothing in this policy limits a right you have by law.
+  </p>
+
+  <h2>5. How to ask</h2>
+  <p>
+    Email <a href={`mailto:${SITE.email.legal}`}>{SITE.email.legal}</a> with the organization name and
+    the date of the charge, or ask Paddle directly at <a href="https://paddle.net">paddle.net</a>. We answer
+    within 2 business days. Paddle returns the money to the payment method you used; card refunds usually
+    arrive within 3 to 5 business days, depending on your bank.
+  </p>
+  <p>
+    Please ask us before disputing a charge with your bank; we can usually resolve it faster.
+  </p>
+</Page>
