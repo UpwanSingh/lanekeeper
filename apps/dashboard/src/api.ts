@@ -202,6 +202,7 @@ export const Slack = z.object({
       ciBreaks: z.boolean(),
       budgets: z.boolean().default(true),
       landing: z.boolean().default(true),
+      digest: z.boolean().default(true),
     })
     .optional(),
 });

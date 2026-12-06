@@ -1911,6 +1911,7 @@ app.patch(
           ciBreaks: z.boolean(),
           budgets: z.boolean().default(true),
           landing: z.boolean().default(true),
+          digest: z.boolean().default(true),
         })
         .optional(),
     }),

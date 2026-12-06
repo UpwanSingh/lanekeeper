@@ -824,7 +824,13 @@ function SlackConnected({
       setError(errorText(err));
     }
   };
-  const settings = s.settings ?? { highClashes: true, ciBreaks: true, budgets: true, landing: true };
+  const settings = s.settings ?? {
+    highClashes: true,
+    ciBreaks: true,
+    budgets: true,
+    landing: true,
+    digest: true,
+  };
   return (
     <div style={{ display: "grid", gap: 16, maxWidth: "var(--measure)" }}>
       <p role={justConnected ? "status" : undefined}>
@@ -901,6 +907,15 @@ function SlackConnected({
             onChange={(e) => void patch({ settings: { ...settings, landing: e.target.checked } })}
           />
           A pull request lands, or the landing queue takes one out
+        </label>
+        <label className="check">
+          <input
+            type="checkbox"
+            disabled={!manage}
+            checked={settings.digest}
+            onChange={(e) => void patch({ settings: { ...settings, digest: e.target.checked } })}
+          />
+          Every Monday, a summary of last week
         </label>
       </fieldset>
       {error ? (

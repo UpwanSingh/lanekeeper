@@ -11,6 +11,7 @@ import { z } from "zod";
 import type { AppEnv } from "./auth.ts";
 import { decryptSecret, newId, secretsKey } from "./crypto.ts";
 import { d1 } from "./db.ts";
+import type { WeeklyReport } from "./report.ts";
 
 export const SLACK_SCOPES = ["chat:write", "channels:read"];
 
@@ -245,6 +246,62 @@ export function approvalMessage(
   };
 }
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * The weekly digest (M19): one week's numbers from the team report, the busy repositories, and the hours-saved
+ * estimate next to its formula. Null for a week with nothing in it, so a quiet team isn't sent noise.
+ */
+export function digestMessage(r: WeeklyReport, reportLink: string): SlackMessage | null {
+  if (!r.clashes.caught && !r.landing.landed && !r.landing.removed && !r.checks.prsChecked) return null;
+  const from = new Date(`${r.from}T00:00:00Z`);
+  const when = `${from.getUTCDate()} ${MONTHS[from.getUTCMonth()]}`;
+  const h = r.hoursSaved.inputs;
+  const head = `Lanekeeper, week of ${when}: ${count(r.clashes.caught, "clash", "clashes")} caught (${r.clashes.high} high), ${count(r.landing.landed, "pull request")} landed, about ${r.hoursSaved.hours} hours saved`;
+  const lines = [
+    `*${count(r.clashes.caught, "clash", "clashes")} caught*, ${r.clashes.high} high, ${r.clashes.resolved} resolved`,
+    `*${count(r.landing.landed, "pull request")} landed* by the queue${r.landing.removed ? `, ${r.landing.removed} taken out of the queue` : ""}`,
+    `${count(r.checks.prsChecked, "pull request")} checked, ${r.checks.breaks} broke another`,
+  ];
+  const busy = r.repos
+    .filter((x) => x.caught || x.landed)
+    .slice(0, 10)
+    .map((x) => `${mrkdwn(x.displayName)}: ${x.caught} caught, ${x.landed} landed`);
+  return {
+    text: head.slice(0, 3000),
+    blocks: [
+      {
+        type: "section",
+        text: { type: "mrkdwn", text: `*Lanekeeper, week of ${when}*\n${lines.join("\n")}`.slice(0, 3000) },
+      },
+      ...(busy.length
+        ? [{ type: "section", text: { type: "mrkdwn", text: busy.join("\n").slice(0, 3000) } }]
+        : []),
+      {
+        type: "context",
+        elements: [
+          {
+            type: "mrkdwn",
+            text: `About ${r.hoursSaved.hours} hours saved, estimated: ${count(h.highClashes, "high clash", "high clashes")} × ${h.minutesPerHighClash} min + ${count(h.landed, "landing")} × ${h.minutesPerLanding} min`,
+          },
+        ],
+      },
+      {
+        type: "actions",
+        elements: [
+          {
+            type: "button",
+            text: { type: "plain_text", text: "Open the weekly report" },
+            url: reportLink,
+            action_id: "open_report",
+          },
+        ],
+      },
+    ],
+  };
+}
+
 const SlackOk = z.looseObject({ ok: z.boolean(), error: z.string().optional() });
 
 /** Calls a Slack Web API method with the bot token; throws on `ok: false`. */
@@ -277,6 +334,7 @@ const SettingsSchema = z.object({
   ciBreaks: z.boolean().default(true),
   budgets: z.boolean().default(true),
   landing: z.boolean().default(true),
+  digest: z.boolean().default(true),
 });
 export type SlackSettings = z.infer<typeof SettingsSchema>;
 
