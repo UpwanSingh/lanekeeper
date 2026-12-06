@@ -406,19 +406,20 @@ function withoutEndpoints(): NodeJS.ProcessEnv {
 }
 
 describe("team commands without a server", () => {
-  it("refuse to sign in anywhere when no server is configured, instead of a built-in default", () => {
+  it("use the hosted service when no server is chosen and this machine is signed in nowhere", () => {
+    // whoami and logout answer from the local credentials, so this checks the default without touching the network.
     const home = mkdtempSync(join(tmpdir(), "lk-home-"));
     try {
-      for (const args of [["login"], ["whoami"], ["logout"]]) {
-        const r = spawnSync(process.execPath, [BIN, ...args], {
+      const run = (...args: string[]) =>
+        spawnSync(process.execPath, [BIN, ...args], {
           encoding: "utf8",
           env: { ...withoutEndpoints(), NO_COLOR: "1", LANEKEEPER_HOME: home },
           timeout: 60_000,
         });
-        expect(r.status, args.join(" ")).toBe(2);
-        expect(r.stderr).toContain("No team server is configured");
-        expect(r.stdout).not.toContain("Open ");
-      }
+      const whoami = run("whoami");
+      expect(whoami.status).toBe(2);
+      expect(whoami.stderr).toContain("Not signed in to https://api.lanekeeper.dev");
+      expect(run("logout").stdout).toContain("Not signed in to https://api.lanekeeper.dev");
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
@@ -468,7 +469,7 @@ describe("team commands after lk login --server", () => {
         ["/v1/orgs/acme/repos", "Bearer lk_live_x"],
       ]);
 
-      // Signed in to two servers: nothing to choose from, so the clear error again.
+      // Signed in to two servers: none is picked for the user, and the hosted service isn't either.
       writeFileSync(
         join(home, "credentials.json"),
         JSON.stringify({
@@ -480,7 +481,7 @@ describe("team commands after lk login --server", () => {
       );
       const ambiguous = await lkAsync(repo.dir, env, "whoami");
       expect(ambiguous.code).toBe(2);
-      expect(ambiguous.err).toContain("No team server is configured");
+      expect(ambiguous.err).toContain("signed in to more than one team server");
     } finally {
       await server.close();
       rmSync(home, { recursive: true, force: true });
