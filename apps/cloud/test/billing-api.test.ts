@@ -4,6 +4,8 @@ import { createHmac } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Cloud, type Session, startCloud } from "./harness.ts";
 
+import { type MockServer, mockServer } from "./mock-server.ts";
+
 // The events below were written for late November 2026, and the billing state compares grace periods and renewals
 // with the real clock, so fixed dates age out (the past-due grace of 2026-12-02 did). They are moved by whole days so
 // the past-due event lands about a day before now, keeping its seven-day grace ahead; times of day and the order and
@@ -11,8 +13,6 @@ import { type Cloud, type Session, startCloud } from "./harness.ts";
 const DAY = 24 * 60 * 60 * 1000;
 const SHIFT = Math.max(0, Math.floor((Date.now() - Date.parse("2026-11-25T12:00:00Z")) / DAY) - 1) * DAY;
 const at = (iso: string) => new Date(Date.parse(iso) + SHIFT).toISOString();
-
-import { type MockServer, mockServer } from "./mock-server.ts";
 
 const SECRET = "pdl_ntfset_test_secret";
 let cloud: Cloud;
