@@ -2,15 +2,15 @@
 // state, then deltas; we keep a copy with the same applyDelta the daemon uses. Reconnects with backoff.
 import { applyDelta, type RoomState, ServerMessageSchema } from "@lanekeeper/protocol";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { API_URL } from "./api.ts";
+import { API_URL, ApiError } from "./api.ts";
 
 export type RoomStatus = "connecting" | "live" | "reconnecting" | "denied";
 
 export interface LiveRoom {
   status: RoomStatus;
   state: RoomState | null;
-  /** Why the room refused us (plan, membership), when status is "denied". */
-  problem: string | null;
+  /** Why the room refused us (plan, membership), when status is "denied": the API's error, plan included. */
+  problem: ApiError | null;
   /** Acknowledges a clash; resolves with an error message or null. */
   ack(clashId: string): Promise<string | null>;
 }
@@ -20,7 +20,7 @@ const BACKOFF_MS = [500, 1000, 2000, 5000, 10_000];
 export function useRoom(repoId: string): LiveRoom {
   const [status, setStatus] = useState<RoomStatus>("connecting");
   const [state, setState] = useState<RoomState | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<ApiError | null>(null);
   const socket = useRef<WebSocket | null>(null);
   const pending = useRef(new Map<string, (error: string | null) => void>());
 
@@ -33,11 +33,20 @@ export function useRoom(repoId: string): LiveRoom {
       if (attempt > 0) {
         const res = await fetch(`${API_URL}/v1/repos/${encodeURIComponent(repoId)}/room`, {
           credentials: "include",
-        }).catch(() => null);
-        const body = res ? await res.json().catch(() => null) : null;
-        const code = (body as { error?: { code?: string; message?: string } } | null)?.error;
-        if (res && [401, 403, 404].includes(res.status) && code?.message) {
-          setProblem(code.message);
+        }).catch((err: unknown) => {
+          console.error("room: could not ask why the connection was refused", err);
+          return null;
+        });
+        const body = res
+          ? await res.json().catch((err: unknown) => {
+              console.error("room: the refusal wasn't JSON", err);
+              return null;
+            })
+          : null;
+        const error = (body as { error?: { code?: string; message?: string; plan?: string } } | null)?.error;
+        if (res && [401, 403, 404].includes(res.status) && error?.message) {
+          const plan = error.plan === "team" || error.plan === "enterprise" ? error.plan : undefined;
+          setProblem(new ApiError(res.status, error.code ?? "http", error.message, plan));
           setStatus("denied");
           return;
         }

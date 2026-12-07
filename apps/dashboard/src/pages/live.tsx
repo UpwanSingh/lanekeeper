@@ -5,7 +5,7 @@ import { parseSymbolId } from "@lanekeeper/protocol/ids";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { LiveRoom } from "../room.ts";
 import { Ago, RuleBadge, SignalShape, severityShape } from "../ui/marks.tsx";
-import { Empty, ErrorState, Skeleton } from "../ui/states.tsx";
+import { Empty, ErrorState, PlanNotice, Skeleton } from "../ui/states.tsx";
 import { type LaneMap, layoutLaneMap } from "../viz/lanemap.ts";
 
 export function RoomStatusLine({ room, children }: { room: LiveRoom; children?: React.ReactNode }) {
@@ -41,7 +41,11 @@ export function RoomGate({
   children: (state: RoomState) => React.ReactNode;
 }) {
   if (room.status === "denied")
-    return <ErrorState error={new Error(room.problem ?? "The room refused the connection.")} />;
+    return room.problem?.code === "plan_required" ? (
+      <PlanNotice plan={room.problem.plan ?? "team"} message={room.problem.message} orgSlug={orgSlug} />
+    ) : (
+      <ErrorState error={room.problem ?? new Error("The room refused the connection.")} />
+    );
   if (!room.state)
     return (
       <div role="status" aria-label="Loading the room" style={{ display: "grid", gap: 2 }}>
