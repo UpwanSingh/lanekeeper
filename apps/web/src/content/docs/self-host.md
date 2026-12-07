@@ -11,7 +11,8 @@ rate limits live in that process.
 
 Self-hosting is part of the [Enterprise plan](/pricing). The server's code is proprietary: its source is in the
 repository so you can review it, but running it needs an Enterprise agreement. Write to
-[sales@lanekeeper.dev](mailto:sales@lanekeeper.dev).
+[sales@lanekeeper.dev](mailto:sales@lanekeeper.dev). Every organization on a licensed server has all the Enterprise features; the
+license sets the number of seats.
 
 ## Run it
 
