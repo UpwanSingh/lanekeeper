@@ -24,8 +24,10 @@ The daemon treats recent pushed branches as read-only lanes, on every plan.
   `computeCommitChangeSet` the Action uses for pull requests (cached per commit, so an unchanged branch costs
   nothing). The rules, confidences and severities are unchanged; like other machines' lanes, only clashes
   involving a local lane are kept.
-- **When.** The housekeeping poll fingerprints the refs (`for-each-ref` output); only a change refreshes. Nothing
-  runs in a hook: hooks read the stored clashes, so the < 100 ms budget is untouched.
+- **When.** Every 30 seconds (remote refs only move on a fetch or a push) the daemon reads the refs with one
+  `for-each-ref`, outside its serial queue, and compares a fingerprint (the refs, the base commit, local branches).
+  Only a change enters the queue to pick branches (at most 30 merge-base checks) and refresh. Nothing runs in a hook:
+  hooks read the stored clashes, so the < 100 ms budget is untouched.
 - **Naming.** Lane id `pushed:<ref>`, label `<ref> (pushed by <author>)`, from git's own commit metadata. Nothing
   leaves the machine and nothing is fetched: the daemon never runs `git fetch` (offline-first, no network).
 - **Telling people about Team.** `lk status` lists the pushed branches it compared and, when team sync is off,
@@ -38,5 +40,5 @@ The daemon treats recent pushed branches as read-only lanes, on every plan.
 - Free users get cross-developer clash detection for pushed work, with no account.
 - A branch someone abandoned can clash until it is 14 days old, deleted, or merged. The label says it is pushed
   work and whose, so it reads as information about another person's branch, not an order.
-- CPU: at most 10 change sets per fingerprint change, each cached per commit; the poll interval bounds how often
-  refs are read.
+- CPU: one `for-each-ref` every 30 s; at most 30 merge-base checks and 10 change sets (each cached per commit) per
+  fingerprint change.

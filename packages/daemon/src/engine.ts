@@ -218,6 +218,8 @@ export interface PushedBranch {
 /** At most this many pushed branches are compared, newest first, none older than 14 days (ADR 0036). */
 const PUSHED_MAX = 10;
 const PUSHED_MAX_AGE_MS = 14 * 24 * 60 * 60_000;
+/** Merge-base checks per pick, so a repository with hundreds of fresh remote branches stays cheap. */
+const PUSHED_MAX_CHECKS = 30;
 
 /** Lane id → label, sent along with clashes so clients can name lanes in messages. */
 export type LaneLabels = Record<string, string>;
@@ -524,17 +526,11 @@ export class Engine {
   }
 
   /**
-   * Re-reads the remote-tracking refs and picks the pushed branches to compare (ADR 0036): newest first, at most 10,
-   * none older than 14 days, merged into the base, checked out here as a lane, or reported by team sync. True when
-   * the pick changed. Runs in the housekeeping poll and costs one `for-each-ref` when nothing moved; never fetches.
+   * Reads the remote-tracking refs (ADR 0036). Read-only, so it runs outside the serial queue; returns the refs
+   * listing when the pick may have changed (refs, base or local branches moved), null when nothing did.
    */
-  async syncPushed(): Promise<boolean> {
-    if (!this.config.pushedBranches || !this.baseCommit) {
-      const had = this.pushed.length > 0;
-      this.pushed = [];
-      this.pushedPrint = "";
-      return had;
-    }
+  async pushedRefsIfMoved(): Promise<string | null> {
+    if (!this.config.pushedBranches || !this.baseCommit) return this.pushed.length ? "" : null;
     const refs = await runGit(
       [
         "for-each-ref",
@@ -544,15 +540,33 @@ export class Engine {
       ],
       { cwd: this.repoRoot },
     );
-    const print = `${this.baseCommit}\n${[...this.lanes.values()].map((l) => l.branch).join(",")}\n${refs.stdout}`;
-    if (print === this.pushedPrint) return false;
-    this.pushedPrint = print;
+    return this.pushedFingerprint(refs.stdout) === this.pushedPrint ? null : refs.stdout;
+  }
+
+  private pushedFingerprint(refs: string): string {
+    return `${this.baseCommit}\n${[...this.lanes.values()].map((l) => l.branch).join(",")}\n${refs}`;
+  }
+
+  /**
+   * Picks the pushed branches to compare from a refs listing (pushedRefsIfMoved), inside the serial queue: newest
+   * first, at most 10, none older than 14 days, merged into the base, checked out here as a lane, or reported by team
+   * sync, and at most 30 merge-base checks per pick. True when the pick changed. Never fetches.
+   */
+  async pickPushed(refs: string): Promise<boolean> {
+    if (!this.config.pushedBranches || !this.baseCommit) {
+      const had = this.pushed.length > 0;
+      this.pushed = [];
+      this.pushedPrint = "";
+      return had;
+    }
+    this.pushedPrint = this.pushedFingerprint(refs);
     const local = new Set([...this.lanes.values()].map((l) => l.branch).filter((b): b is string => !!b));
     const synced = new Set(this.plain(this.remote.lanes).map((l) => l.branch));
     const oldest = this.now().getTime() - PUSHED_MAX_AGE_MS;
     const picked: PushedBranch[] = [];
-    for (const line of refs.stdout.split("\n")) {
-      if (picked.length >= PUSHED_MAX) break;
+    let checks = 0;
+    for (const line of refs.split("\n")) {
+      if (picked.length >= PUSHED_MAX || checks >= PUSHED_MAX_CHECKS) break;
       const [ref, tip, unix, author] = line.split("\t");
       if (!ref || !tip || !unix) continue;
       const at = Number(unix) * 1000;
@@ -560,6 +574,7 @@ export class Engine {
       const branch = ref.includes("/") ? ref.slice(ref.indexOf("/") + 1) : "";
       if (!branch || branch === "HEAD" || ref === this.base || tip === this.baseCommit) continue;
       if (local.has(branch) || synced.has(branch)) continue;
+      checks++;
       const merged = await runGit(["merge-base", "--is-ancestor", tip, this.baseCommit], {
         cwd: this.repoRoot,
         okCodes: [0, 1],
@@ -579,6 +594,12 @@ export class Engine {
     const changed = JSON.stringify(picked) !== JSON.stringify(this.pushed);
     this.pushed = picked;
     return changed;
+  }
+
+  /** Both steps at once (tests, start-up): true when the pick changed. */
+  async syncPushed(): Promise<boolean> {
+    const refs = await this.pushedRefsIfMoved();
+    return refs === null ? false : this.pickPushed(refs);
   }
 
   /** Change sets of the picked pushed branches, one at a time (cached per commit), dropping ones no longer picked. */
