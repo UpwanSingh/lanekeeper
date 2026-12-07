@@ -57,4 +57,38 @@ describe("lk status text for agents", () => {
     expect(out).not.toContain(status.clashes[0]!.summary);
     expect(out).toMatch(/`[^`]*SYSTEM[^`]*`/);
   });
+
+  it("lists the pushed branches it compared, and says what Team sync adds only when sync is off", () => {
+    const base = {
+      repoId: "r",
+      base: "main",
+      baseCommit: "0123456789",
+      mode: "warn",
+      lanes: [],
+      claims: [],
+      configError: null,
+      laneId: null,
+      remoteLanes: [],
+      clashes: [],
+      pushedBranches: [
+        {
+          id: "pushed:origin/sam-login",
+          label: "origin/sam-login (pushed by Sam-Lee)",
+          ref: "origin/sam-login",
+          tip: "a".repeat(40),
+          author: "Sam-Lee",
+          at: now,
+        },
+      ],
+    };
+    const off = renderStatus({ ...base, syncEnabled: false } as unknown as StatusResult);
+    expect(off).toContain("PUSHED BRANCHES");
+    expect(off).toMatch(/origin\/sam-login\s+Sam-Lee/);
+    expect(off).toContain("Team sync shows teammates' lanes while their agents write, before they push");
+    const on = renderStatus({ ...base, syncEnabled: true } as unknown as StatusResult);
+    expect(on).toContain("PUSHED BRANCHES");
+    expect(on).not.toContain("Team sync shows");
+    const none = renderStatus({ ...base, pushedBranches: [], syncEnabled: false } as unknown as StatusResult);
+    expect(none).not.toContain("PUSHED BRANCHES");
+  });
 });

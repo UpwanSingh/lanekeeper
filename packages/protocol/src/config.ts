@@ -100,6 +100,12 @@ export const LanekeeperConfigSchema = z.strictObject({
         ),
     })
     .prefault({}),
+  pushedBranches: z
+    .boolean()
+    .default(true)
+    .describe(
+      "Compare your lanes with teammates' recently pushed branches (remote-tracking refs from your own git fetch; nothing is fetched or sent). Off: only lanes on this machine, and other machines' with team sync.",
+    ),
   sync: z
     .strictObject({
       enabled: z

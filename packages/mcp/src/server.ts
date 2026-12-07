@@ -70,7 +70,9 @@ const unavailable = (err: unknown) =>
   `Lanekeeper is unavailable: ${err instanceof Error ? err.message : String(err)}`;
 
 export function statusText(s: StatusResult): string {
-  const labels = Object.fromEntries([...s.lanes, ...s.remoteLanes].map((l) => [l.id, l.label]));
+  const labels = Object.fromEntries(
+    [...s.lanes, ...s.remoteLanes, ...(s.pushedBranches ?? [])].map((l) => [l.id, l.label]),
+  );
   const open = s.clashes.filter((c) => c.state === "open");
   return [
     `Lanekeeper: ${s.lanes.length} lanes on base ${s.base}, mode ${s.mode}.`,
@@ -137,7 +139,9 @@ function buildServer(opts: McpOptions): { server: McpServer; endSession(): Promi
       safe(async () => {
         await sessionId();
         const s = await call("status", { cwd: opts.cwd });
-        const labels = Object.fromEntries([...s.lanes, ...s.remoteLanes].map((l) => [l.id, l.label]));
+        const labels = Object.fromEntries(
+          [...s.lanes, ...s.remoteLanes, ...(s.pushedBranches ?? [])].map((l) => [l.id, l.label]),
+        );
         return ok(statusText(s), {
           laneId: s.laneId,
           lanes: s.lanes,
