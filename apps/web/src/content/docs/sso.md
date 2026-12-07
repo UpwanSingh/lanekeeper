@@ -73,7 +73,8 @@ between member and admin.
 
 Single sign-on, SCIM and verified domains are part of the Enterprise plan. If the organization moves to another
 plan, nobody is locked out: signing in through SSO keeps working, but SSO is no longer required, so members can
-also sign in with GitHub. Changing the SSO, SCIM or domain settings needs Enterprise again.
+also sign in with GitHub. Your identity provider can no longer add or remove people through SCIM, and changing the
+SSO, SCIM or domain settings needs Enterprise again.
 
 ## Not yet
 

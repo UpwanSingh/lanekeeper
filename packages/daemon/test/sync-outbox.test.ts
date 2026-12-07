@@ -1,6 +1,7 @@
 // The sync client's outbox against a scripted room on a fake WebSocket: renewals don't pile up during an outage,
 // a rate-limited replay waits and resends only what was refused, a reconnect doesn't resend lanes the room already
-// holds, and a claim the room refuses for its limits is reported as refused.
+// holds, a claim the room refuses for its limits is reported as refused, and a connection the server refuses outright
+// (no Team plan) says why and is retried slowly.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -109,7 +110,7 @@ function changeSet(laneId: string, files: string[]): LaneChangeSet {
 }
 
 /** A client on a fake engine whose local lanes the test sets. */
-function client(opts: { claimTimeoutMs?: number } = {}) {
+function client(opts: { claimTimeoutMs?: number; refusedRetryMs?: number } = {}) {
   const local = new Map<string, { lane: LaneRecord; changeSet: LaneChangeSet }>();
   let arbiter: ClaimArbiter | null = null;
   const revoked: string[] = [];
@@ -134,6 +135,7 @@ function client(opts: { claimTimeoutMs?: number } = {}) {
     shareIntents: false,
     backoff: { minMs: 20, maxMs: 1000 },
     claimTimeoutMs: opts.claimTimeoutMs ?? 2000,
+    ...(opts.refusedRetryMs ? { refusedRetryMs: opts.refusedRetryMs } : {}),
   });
   return {
     sync,
@@ -276,8 +278,8 @@ describe("a rate-limited replay", () => {
     const c = client();
     c.local.set("a", { lane: lane("a"), changeSet: changeSet("a", ["a.ts"]) });
     c.sync.start();
-    c.socket().close(1006); // the first try fails: the backoff doubles
-    expect(c.delay()).toBe(40);
+    c.socket().close(1006); // the first try fails (asking why finds no refusal): the backoff doubles
+    await until("the backoff doubles", () => c.delay() === 40);
     await until("a second socket", () => FakeSocket.all.length === 2);
     const ws = c.socket();
     ws.open();
@@ -407,6 +409,83 @@ describe("what a newer room sends", () => {
         /lane a's change set is over the room's limit; sent with .*left out \d+ of 15000 files/.test(l),
       ),
     ).toBe(true);
+    c.sync.stop();
+  });
+});
+
+describe("a connection the server refuses", () => {
+  /** fetch for the room route answers `status` with `body`; the policy route has nothing to say. */
+  const roomAnswers = (status: number, body: unknown) => {
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", (url: string) => {
+      asked.push(url);
+      return Promise.resolve(
+        url.endsWith("/room")
+          ? new Response(JSON.stringify(body), { status })
+          : new Response(JSON.stringify({ yaml: null }), { status: 200 }),
+      );
+    });
+    return asked;
+  };
+
+  it("says why when the org has no Team plan, and asks again only after the long wait", async () => {
+    const asked = roomAnswers(403, {
+      error: {
+        code: "plan_required",
+        message: "Team sync needs the Team plan (the trial has ended).",
+        plan: "team",
+      },
+    });
+    const c = client({ refusedRetryMs: 300 });
+    c.sync.start();
+    c.socket().close(1006); // the upgrade was refused: no status reaches a WebSocket
+    await until("the refusal is the status", () =>
+      c.sync.lastError?.startsWith("Team sync needs the Team plan"),
+    );
+    expect(c.sync.lastError).toBe(
+      "Team sync needs the Team plan (the trial has ended). Checking again every 0 s.",
+    );
+    expect(asked.filter((u) => u === "http://127.0.0.1:9/v1/repos/r1/room")).toHaveLength(1);
+    expect(c.delay()).toBe(20); // the usual backoff didn't grow
+    // Not again at the 20 ms backoff, but once the refusal wait has passed.
+    await new Promise((r) => setTimeout(r, 100));
+    expect(FakeSocket.all).toHaveLength(1);
+    await until("it tries again", () => FakeSocket.all.length === 2, 1000);
+    // After an upgrade the room takes it in, and the refusal is gone.
+    c.socket().open();
+    c.socket().answer(EMPTY_ROOM);
+    expect(c.sync.state).toBe("online");
+    expect(c.sync.lastError).toBeNull();
+    c.sync.stop();
+  });
+
+  it("keeps the usual backoff when the room route would have taken it (a network problem)", async () => {
+    roomAnswers(400, { error: { code: "upgrade_required", message: "Connect with a WebSocket." } });
+    const c = client({ refusedRetryMs: 60_000 });
+    c.sync.start();
+    c.socket().close(1006);
+    await until("offline", () => c.sync.lastError === "connection closed (1006)");
+    await until("it reconnects at the short backoff", () => FakeSocket.all.length === 2, 500);
+    c.sync.stop();
+  });
+
+  it("keeps the usual backoff, and logs, when it can't ask", async () => {
+    const c = client({ refusedRetryMs: 60_000 }); // fetch rejects in every test unless stubbed
+    c.sync.start();
+    c.socket().close(1006);
+    await until("offline", () => c.sync.lastError === "connection closed (1006)");
+    expect(c.logs).toContain("sync: could not ask why the room refused: no server in this test");
+    await until("it reconnects at the short backoff", () => FakeSocket.all.length === 2, 500);
+    c.sync.stop();
+  });
+
+  it("doesn't ask when an open connection drops", async () => {
+    const asked = roomAnswers(403, { error: { code: "forbidden", message: "No." } });
+    const c = client({ refusedRetryMs: 60_000 });
+    const ws = online(c);
+    ws.close(1001);
+    expect(c.sync.lastError).toBe("connection closed (1001)");
+    expect(asked.filter((u) => u.endsWith("/room"))).toEqual([]);
     c.sync.stop();
   });
 });

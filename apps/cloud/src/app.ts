@@ -1967,6 +1967,10 @@ app.get(
     const role = await roleIn(db, orgId, caller.userId);
     if (!org || !role || !canManage(role))
       return apiError(c, 403, "forbidden", "Only owners and admins connect Slack.");
+    // An install started on Team can be finished up to 10 minutes later: check the plan again, so no bot token is
+    // stored for an org that can't use it.
+    const refusal = await planRefusal(c, orgId, "team", "Slack needs");
+    if (refusal) return refusal;
     const res = await fetch(`${e.SLACK_API_URL ?? "https://slack.com/api"}/oauth.v2.access`, {
       method: "POST",
       headers: {
