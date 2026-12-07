@@ -146,6 +146,7 @@ import {
   userExport,
   userOrgs,
 } from "./store.ts";
+import { trialSummary } from "./trial.ts";
 import {
   budgetStatus,
   checkBudgets,
@@ -846,6 +847,13 @@ app.get("/orgs/:org/billing", requireAuth("read"), async (c) => {
       activeDevelopers: await activeDevCount(db, m.org.id, now.slice(0, 7)),
     },
   });
+});
+
+/** The org's running Team trial: days left and what Lanekeeper did since it began (null when not on a trial). */
+app.get("/orgs/:org/trial", requireAuth("read"), async (c) => {
+  const m = await memberOrg(c);
+  if (!m) return apiError(c, 404, "not_found", "No such org.");
+  return c.json({ trial: await trialSummary(c.env, d1(c.env.DB), m.org.id) });
 });
 
 // ---- team cost (PLAN.md §25): usage uploads, rollups, budgets
