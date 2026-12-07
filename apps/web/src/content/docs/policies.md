@@ -1,7 +1,7 @@
 ---
 title: Policies
 description: "Rules for what agents may touch: path, symbol and agent matches, required claims and lane limits, enforced in hooks, MCP and CI or set for an organization."
-availability: Repository policies in the CLI; organization policies on the Team plan
+availability: Repository policies in the CLI; organization policies on the Enterprise plan
 ---
 
 A policy file, `.lanekeeper/policy.yml`, says which code agents may change and under what conditions. Commit it:
@@ -64,6 +64,10 @@ the same evaluator, before you save it. Saving and removing it are audited.
 
 `lk policy test` marks organization rules with "(organization)" and reports an organization policy that doesn't
 parse (it is then not enforced, like a broken `policy.yml`).
+
+The organization policy is part of the Enterprise plan. If the organization moves to another plan, machines stop
+receiving it and enforce only each repository's own `policy.yml`; the saved policy is kept and applies again on
+upgrade.
 
 ## Owners
 

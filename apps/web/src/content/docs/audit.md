@@ -1,7 +1,7 @@
 ---
 title: Audit log
 description: "A tamper-evident, hash-chained record of what agents did, what Lanekeeper checked and what they were told, with lk audit verify and lk audit export."
-availability: Local log in the CLI; the organization log on the Team plan
+availability: Local log in the CLI; the organization log on the Enterprise plan
 ---
 
 Every Lanekeeper daemon keeps an append-only log of what happened in the repository on that machine. Each event
@@ -44,7 +44,10 @@ it as JSONL or CSV with field names SIEMs map without setup (`sequence`, `timest
 `details`, `prev_hash`, `hash`). The API has the same: `GET /v1/orgs/<org>/audit`, `/audit/verify` and
 `/audit/export?format=jsonl|csv`.
 
-Events are kept for 90 days (365 on Enterprise); an owner can choose 30 to 3,650 days. Once a day, each finished day
+Events are kept for 90 days; on Enterprise an owner can choose 30 to 3,650 days. Once a day, each finished day
 is archived as one JSONL file (an R2 bucket on the hosted service, `audit/` beside the database on a self-hosted
 server), then events past the retention period are removed. The chain then starts from the last removed event's
 hash, so what remains still verifies, and the archived files continue it backwards.
+
+The organization log is part of the Enterprise plan. On any other plan it keeps recording, so the chain has no
+gaps, but viewing, verifying and exporting it need Enterprise, and retention goes back to 90 days.

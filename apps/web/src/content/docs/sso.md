@@ -1,7 +1,7 @@
 ---
 title: Single sign-on
 description: Sign in through your identity provider (OpenID Connect, or SAML through WorkOS), provision people with SCIM, and require SSO.
-availability: Team service
+availability: Enterprise plan
 ---
 
 An organization can let its people sign in to Lanekeeper through its own identity provider (Okta, Entra ID, Google
@@ -68,6 +68,12 @@ yours.
 
 SSO and SCIM members join as members. Owners can give anyone any role in Settings → Members; admins can move people
 between member and admin.
+
+## Plans
+
+Single sign-on, SCIM and verified domains are part of the Enterprise plan. If the organization moves to another
+plan, nobody is locked out: signing in through SSO keeps working, but SSO is no longer required, so members can
+also sign in with GitHub. Changing the SSO, SCIM or domain settings needs Enterprise again.
 
 ## Not yet
 
