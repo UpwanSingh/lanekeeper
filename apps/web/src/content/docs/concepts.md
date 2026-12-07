@@ -13,17 +13,6 @@ through a private index.
 Why lanes need watching at all: two lanes can each pass their own tests and still break main together, because git
 merges lines and CI tests each branch alone ([Your agents are breaking each other's code](/blog/agents-breaking-each-others-code)).
 
-## Teammates' pushed branches
-
-Your lanes are also compared with teammates' recently pushed branches: the remote-tracking branches your own
-`git fetch` (or your editor's) already brought in. Lanekeeper never fetches and sends nothing; it reads what git
-has. It picks the 10 most recent from the last 14 days, skipping the base, branches already merged, and branches
-you have checked out here. A clash with one names it, for example `origin/sam-login (pushed by Sam-Lee)`, and
-`lk status` lists the ones it compared. Turn it off with `pushedBranches: false` in `.lanekeeper/config.yml`.
-
-Pushed work is only what a teammate has pushed. [Team sync](/docs/team-sync) shows their lanes while their agents
-are still writing, before anything is pushed.
-
 ## Changes as code, not lines
 
 For every lane Lanekeeper works out which **symbols** changed (functions, methods, classes, types, constants,
