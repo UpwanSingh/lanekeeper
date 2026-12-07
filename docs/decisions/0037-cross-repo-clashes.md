@@ -1,6 +1,6 @@
 # 0037 — Clashes across repositories (Team)
 
-Status: proposed (2026-12-08). Open for review before any code.
+Status: accepted (2026-12-08), reviewed by the release session.
 
 ## Context
 
@@ -23,20 +23,41 @@ A new rule, **R11 — breaks consumers in other repositories**, a Team feature, 
 ### What each repository publishes (base branch only, metadata only)
 
 - **As a producer:** the package names it builds (`package.json` `name`, workspace packages, `pyproject.toml`
-  `[project] name`) and, per package, its exported symbols with arity and shape hash. That's the same data the change
-  model holds for its own base.
+  `[project] name`) and, per package, its **public** symbols with arity and shape hash. Public means reachable from
+  the package's entry points: the `exports` map (subpaths included), else `main`/`module`/`types`; for Python, the
+  top-level package's `__init__` and its re-exports. Re-exports through barrel files are followed with the
+  resolver the change model already uses. One it can't follow is dropped, never guessed. A change to an internal
+  `login` in a module the entry points don't reach is never matched against consumers of the public `login`.
 - **As a consumer:** for each external package it imports, the imported names and how they're used (call arity,
   member access, extends or implements), with a count and up to 3 file paths.
-- Computed by the daemon on base-branch moves (or by the Action on pushes to the default branch), uploaded to
-  `PUT /v1/repos/:id/surface`, replacing that repository's previous upload. Hashed sync hashes names and paths as it
-  already does. No code, no file contents.
+- Uploaded to `PUT /v1/repos/:id/surface` by **both** the daemon (on base-branch moves) and the Action (on pushes
+  to the default branch), keyed by the base commit. The server keeps an upload only if its `baseCommittedAt` is
+  newer than or equal to the stored one (equal is the same commit and a no-op), so whoever saw the newest base
+  wins. The Action is never older than a machine's base. Payloads are capped (5,000 exports, 20,000 consumer uses;
+  413 over that) and validated with zod. No code, no file contents.
+- **Hashed mode:** names and paths are hashed as team sync already does. Matching across repositories only works
+  when every repository in the org hashes with the same key. ADR 0019's key is per org, so it does. A repository in
+  plain mode and one in hashed mode never match each other, so the rule stays quiet rather than raising a false R11.
+
+### Where it is stored
+
+- **D1 is the source of truth:** `repo_surfaces (repo_id PK, org_id, base_commit, base_committed_at, json,
+  uploaded_at)`, plus a derived `org_consumers (org_id, package, symbol, repo_id, uses, paths_json)` rebuilt for
+  that repository on each upload. Both tables are part of org deletion (`deleteOrgData`, #110), as the privacy
+  policy promises.
+- `GET /v1/repos/:id/consumers` (`ci` or `read` token) serves the Action's PR check, which never goes through a room.
+- The producing repository's room loads the consumers of the packages it builds once and keeps them in memory. The
+  upload endpoint calls a room RPC, `surfaceChanged()`, on each producer room an upload affects, and a 10-minute
+  TTL is the safety net. Querying D1 on every lane update would be too many subrequests.
 
 ### Where clashes are found
 
-- **The room of the producing repository.** On every lane update and PR check, a change to an exported symbol
+- **The room of the producing repository.** On every lane update and PR check, a change to a public symbol
   (removed, arity narrowed, shape altered: the R2/R3/R6 tests) of a package some other repository of the org
-  consumes opens an R11 clash. The clash names the consuming repositories, how many uses each has, and up to 3
-  paths. Severity follows the underlying test: removed or narrowed means high, shape change means warn.
+  consumes opens an R11 clash. The clash names the consuming repositories, how many uses each has, up to 3 paths,
+  and when the consumer data was taken ("acme/web's imports as of 3 Dec"). Severity follows the underlying test:
+  removed or narrowed means high, shape change means warn. An additive change (a new optional parameter, a new
+  member) raises nothing.
 - **The Action** on a pull request in the producing repository reports the same, so the check fails or warns
   before the library change merges.
 - **The consuming side** sees nothing new until the producer's change lands. A later step could show "a pending
@@ -44,12 +65,15 @@ A new rule, **R11 — breaks consumers in other repositories**, a Team feature, 
 
 ### Plan and limits
 
-- Team plan: the consumer index lives in the org's team service. Within one repository everything stays free
-  and local, as today.
+- Team plan: the consumer index lives in the org's team service. Below Team, uploads are dropped (`rows: 0`, as for
+  usage) and no R11 is raised, matching #116. A self-hosted server is Enterprise, so it has it. Within one
+  repository everything stays free and local, as today.
 - Languages: TypeScript/JavaScript (npm package names, `exports` subpaths) and Python (distribution name to
   import name via `pyproject` and top-level packages) first; the same languages R2/R3 cover in depth.
-- Precision over recall: a consumer is matched only by exact package name and exported name. A version mismatch
+- Precision over recall: a consumer is matched only by exact package name and public name. A version mismatch
   (the consumer pinned an old major version) lowers confidence to warn and says so.
+- Bench: two-repository fixtures with a precision gate like the others (≥ 0.95 for high), including the negatives:
+  an internal symbol changed, an additive change, and a consumer pinned to an old major version (warn).
 
 ## Work split (proposed)
 
