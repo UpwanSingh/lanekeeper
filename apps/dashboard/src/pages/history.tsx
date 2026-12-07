@@ -5,10 +5,9 @@ import { parseSymbolId } from "@lanekeeper/protocol/ids";
 import { useState } from "react";
 import { z } from "zod";
 import { ApiError, api, ClashRecord, History } from "../api.ts";
-import { A } from "../app.tsx";
 import { useResource } from "../data.ts";
 import { Ago, RuleBadge } from "../ui/marks.tsx";
-import { ErrorState, Load, Skeleton, SkeletonRows } from "../ui/states.tsx";
+import { ErrorState, Load, PlanNotice, Skeleton, SkeletonRows } from "../ui/states.tsx";
 import { SeverityBars } from "../viz/charts.tsx";
 import { stackDays } from "../viz/history.ts";
 
@@ -46,10 +45,7 @@ export function HistoryTab({ repoId, orgSlug }: { repoId: string; orgSlug: strin
       {history.state === "error" &&
       history.error instanceof ApiError &&
       history.error.code === "plan_required" ? (
-        <div className="error" role="alert">
-          <p>History beyond 7 days is part of the Team plan.</p>
-          <A to={`/${orgSlug}/settings#billing`}>See billing</A>
-        </div>
+        <PlanNotice plan="team" message="History beyond 7 days is part of the Team plan." orgSlug={orgSlug} />
       ) : (
         <Load
           resource={history}
