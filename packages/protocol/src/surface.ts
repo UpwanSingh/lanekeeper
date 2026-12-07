@@ -11,6 +11,8 @@ export const SURFACE_MAX_EXPORTS = 5_000;
 export const SURFACE_MAX_USES = 20_000;
 /** Example paths kept per use. */
 export const SURFACE_MAX_PATHS = 3;
+/** The surface route's body limit (the rest of the API takes 1 MiB): uploaders fit their surface under it. */
+export const SURFACE_MAX_BYTES = 8 * 1024 * 1024;
 
 const Name = z.string().min(1).max(300);
 /** npm's limit; Python distribution names are shorter. */
@@ -92,3 +94,40 @@ export const RepoConsumersSchema = z.strictObject({
   ),
 });
 export type RepoConsumers = z.infer<typeof RepoConsumersSchema>;
+
+const byteLength = (s: RepoSurface) => new TextEncoder().encode(JSON.stringify(s)).length;
+
+/**
+ * The surface trimmed to `maxBytes` of JSON for upload: first one path per use, then the least-used uses dropped
+ * (ties: the last in order), so what reaches the server is the part most likely to matter. Public symbols are never
+ * dropped here; their count is already capped by the schema.
+ */
+export function fitSurface(
+  surface: RepoSurface,
+  maxBytes = SURFACE_MAX_BYTES,
+): { surface: RepoSurface; trimmed: boolean } {
+  if (byteLength(surface) <= maxBytes) return { surface, trimmed: false };
+  const onePath = {
+    ...surface,
+    consumes: surface.consumes.map((u) => ({ ...u, paths: u.paths.slice(0, 1) })),
+  };
+  if (byteLength(onePath) <= maxBytes) return { surface: onePath, trimmed: true };
+  // Keep the most-used uses: binary search the longest prefix (by count, highest first) that fits.
+  const ranked = onePath.consumes
+    .map((u, i) => ({ u, i }))
+    .sort((a, b) => b.u.count - a.u.count || a.i - b.i);
+  let lo = 0;
+  let hi = ranked.length;
+  const fits = (n: number) =>
+    byteLength({ ...onePath, consumes: ranked.slice(0, n).map((r) => r.u) }) <= maxBytes;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (fits(mid)) lo = mid;
+    else hi = mid - 1;
+  }
+  const kept = ranked
+    .slice(0, lo)
+    .sort((a, b) => a.i - b.i)
+    .map((r) => r.u);
+  return { surface: { ...onePath, consumes: kept }, trimmed: true };
+}

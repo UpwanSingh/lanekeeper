@@ -2,9 +2,11 @@
 // metadata only, capped so no upload can grow without bound.
 import { describe, expect, it } from "vitest";
 import {
+  fitSurface,
   RepoConsumersSchema,
   type RepoSurface,
   RepoSurfaceSchema,
+  SURFACE_MAX_BYTES,
   SURFACE_MAX_EXPORTS,
   SURFACE_MAX_PATHS,
   SURFACE_MAX_USES,
@@ -109,5 +111,45 @@ describe("RepoConsumersSchema", () => {
       ],
     };
     expect(RepoConsumersSchema.parse(answer)).toEqual(answer);
+  });
+});
+
+describe("fitSurface", () => {
+  const use = (symbol: string, count: number) => ({
+    package: "@acme/billing",
+    entry: ".",
+    symbol,
+    usage: "call" as const,
+    count,
+    paths: ["src/a-rather-long-path/to/the/first/file.ts", "src/second/file.ts", "src/third/file.ts"],
+  });
+  const big = (n: number): RepoSurface => ({
+    ...surface,
+    consumes: Array.from({ length: n }, (_, i) => use(`s${i}`, i + 1)),
+  });
+  const bytes = (s: RepoSurface) => new TextEncoder().encode(JSON.stringify(s)).length;
+
+  it("leaves a surface that fits as it is", () => {
+    expect(fitSurface(surface)).toEqual({ surface, trimmed: false });
+  });
+
+  it("first keeps one path per use, then drops the least-used uses, until it fits", () => {
+    const s = big(400);
+    const onePath = bytes({ ...s, consumes: s.consumes.map((u) => ({ ...u, paths: u.paths.slice(0, 1) })) });
+    const a = fitSurface(s, onePath);
+    expect(a.trimmed).toBe(true);
+    expect(a.surface.consumes).toHaveLength(400);
+    expect(a.surface.consumes.every((u) => u.paths.length === 1)).toBe(true);
+    const b = fitSurface(s, Math.floor(onePath / 2));
+    expect(bytes(b.surface)).toBeLessThanOrEqual(Math.floor(onePath / 2));
+    expect(b.surface.consumes.length).toBeLessThan(400);
+    // The most-used names are the ones kept.
+    expect(b.surface.consumes.map((u) => u.count)).not.toContain(1);
+    expect(b.surface.consumes.map((u) => u.count)).toContain(400);
+    expect(RepoSurfaceSchema.safeParse(b.surface).success).toBe(true);
+  });
+
+  it("is sized for the API's surface route", () => {
+    expect(SURFACE_MAX_BYTES).toBe(8 * 1024 * 1024);
   });
 });
