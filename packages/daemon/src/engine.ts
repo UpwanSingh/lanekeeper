@@ -7,6 +7,7 @@ import {
   baseUses,
   type ChangeContext,
   computeChangeSet,
+  computeCommitChangeSet,
   createChangeContext,
   defaultBase,
   emptyChangeSet,
@@ -93,6 +94,7 @@ import {
   type UsageRecord,
 } from "@lanekeeper/store";
 import { parse as parseYaml } from "yaml";
+import { remoteName } from "./sync.ts";
 import { parseUsageChunk, parseUsageImport } from "./usage.ts";
 
 /** A file's module name: its stem, or its folder's name for an index or __init__ file (`app/crud/__init__.py`: crud). */
@@ -193,7 +195,29 @@ export interface StatusResult {
   laneId: string | null;
   /** Lanes on other machines (team sync); empty when sync is off. */
   remoteLanes: RemoteLane[];
+  /** Teammates' pushed branches compared as read-only lanes (ADR 0036); empty with `pushedBranches: false`. */
+  pushedBranches: PushedBranch[];
+  /** Whether team sync is on in the config (`sync.enabled`). */
+  syncEnabled: boolean;
 }
+
+/** A teammate's pushed branch, compared as a read-only lane (ADR 0036). */
+export interface PushedBranch {
+  /** Its lane id in clashes: `pushed:<ref>`. */
+  id: string;
+  /** "<ref> (pushed by <author>)", both reshaped like other machines' names (sync.ts remoteName). */
+  label: string;
+  /** The remote-tracking ref, e.g. "origin/feature-x". */
+  ref: string;
+  tip: string;
+  author: string;
+  /** Its newest commit's time (ISO). */
+  at: string;
+}
+
+/** At most this many pushed branches are compared, newest first, none older than 14 days (ADR 0036). */
+const PUSHED_MAX = 10;
+const PUSHED_MAX_AGE_MS = 14 * 24 * 60 * 60_000;
 
 /** Lane id → label, sent along with clashes so clients can name lanes in messages. */
 export type LaneLabels = Record<string, string>;
@@ -371,6 +395,10 @@ export class Engine {
   >();
   private lastOpened: Clash[] = [];
   private remote: RemoteState = { lanes: [], changeSets: [], claims: [] };
+  /** Pushed branches picked by syncPushed, the refs fingerprint they were picked from, and their change sets. */
+  private pushed: PushedBranch[] = [];
+  private pushedPrint = "";
+  private readonly pushedChangeSets = new Map<string, LaneChangeSet>();
   /** merge-tree conflicts by snapshot pair: commits don't change, so neither does the answer. */
   private readonly mergeCache = new Map<string, string[]>();
   private arbiter: ClaimArbiter | null = null;
@@ -495,6 +523,78 @@ export class Engine {
     return this.ctx;
   }
 
+  /**
+   * Re-reads the remote-tracking refs and picks the pushed branches to compare (ADR 0036): newest first, at most 10,
+   * none older than 14 days, merged into the base, checked out here as a lane, or reported by team sync. True when
+   * the pick changed. Runs in the housekeeping poll and costs one `for-each-ref` when nothing moved; never fetches.
+   */
+  async syncPushed(): Promise<boolean> {
+    if (!this.config.pushedBranches || !this.baseCommit) {
+      const had = this.pushed.length > 0;
+      this.pushed = [];
+      this.pushedPrint = "";
+      return had;
+    }
+    const refs = await runGit(
+      [
+        "for-each-ref",
+        "--sort=-committerdate",
+        "--format=%(refname:short)%09%(objectname)%09%(committerdate:unix)%09%(authorname)",
+        "refs/remotes",
+      ],
+      { cwd: this.repoRoot },
+    );
+    const print = `${this.baseCommit}\n${[...this.lanes.values()].map((l) => l.branch).join(",")}\n${refs.stdout}`;
+    if (print === this.pushedPrint) return false;
+    this.pushedPrint = print;
+    const local = new Set([...this.lanes.values()].map((l) => l.branch).filter((b): b is string => !!b));
+    const synced = new Set(this.plain(this.remote.lanes).map((l) => l.branch));
+    const oldest = this.now().getTime() - PUSHED_MAX_AGE_MS;
+    const picked: PushedBranch[] = [];
+    for (const line of refs.stdout.split("\n")) {
+      if (picked.length >= PUSHED_MAX) break;
+      const [ref, tip, unix, author] = line.split("\t");
+      if (!ref || !tip || !unix) continue;
+      const at = Number(unix) * 1000;
+      if (at < oldest) break; // newest first: the rest are older still
+      const branch = ref.includes("/") ? ref.slice(ref.indexOf("/") + 1) : "";
+      if (!branch || branch === "HEAD" || ref === this.base || tip === this.baseCommit) continue;
+      if (local.has(branch) || synced.has(branch)) continue;
+      const merged = await runGit(["merge-base", "--is-ancestor", tip, this.baseCommit], {
+        cwd: this.repoRoot,
+        okCodes: [0, 1],
+      });
+      if (merged.exitCode === 0) continue;
+      // Branch and author names are other people's text an agent will read: same reshaping as synced names.
+      const who = remoteName(author?.trim() || "someone");
+      picked.push({
+        id: `pushed:${ref}`,
+        label: `${remoteName(ref)} (pushed by ${who})`,
+        ref,
+        tip,
+        author: who,
+        at: new Date(at).toISOString(),
+      });
+    }
+    const changed = JSON.stringify(picked) !== JSON.stringify(this.pushed);
+    this.pushed = picked;
+    return changed;
+  }
+
+  /** Change sets of the picked pushed branches, one at a time (cached per commit), dropping ones no longer picked. */
+  private async refreshPushed(ctx: ChangeContext): Promise<void> {
+    const keep = new Set(this.pushed.map((p) => p.id));
+    for (const id of [...this.pushedChangeSets.keys()]) if (!keep.has(id)) this.pushedChangeSets.delete(id);
+    for (const p of this.pushed) {
+      try {
+        const result = await computeCommitChangeSet(p.id, this.repoRoot, p.tip, ctx);
+        this.pushedChangeSets.set(p.id, result.changeSet);
+      } catch (err) {
+        this.log(`pushed branch ${p.ref}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+  }
+
   /** Adds lanes for new worktrees and drops lanes whose worktree is gone. */
   async syncWorktrees(): Promise<void> {
     const worktrees = (await listWorktrees(this.repoRoot)).filter((w) => !w.bare && !w.prunable);
@@ -569,15 +669,20 @@ export class Engine {
     return [
       ...[...this.lanes.values()].map((l) => ({ id: l.id, label: l.label, baseRef: l.baseRef })),
       ...this.plain(this.remote.lanes).map((l) => ({ id: l.id, label: l.label, baseRef: l.baseRef })),
+      ...this.pushed.map((p) => ({ id: p.id, label: p.label, baseRef: this.base })),
     ];
   }
 
-  /** Local change sets and, with team sync, other machines' (as the room has them). */
+  /** Local change sets, other machines' with team sync (as the room has them), and pushed branches' (ADR 0036). */
   private allChangeSets(): LaneChangeSet[] {
     const remote = new Set(this.remote.lanes.map((l) => l.id));
     return [
       ...[...this.changeSets.values()].filter((cs) => this.lanes.has(cs.laneId)),
       ...this.plain(this.remote.changeSets).filter((cs) => remote.has(cs.laneId)),
+      ...this.pushed.flatMap((p) => {
+        const cs = this.pushedChangeSets.get(p.id);
+        return cs ? [cs] : [];
+      }),
     ];
   }
 
@@ -716,6 +821,7 @@ export class Engine {
         }
       }),
     );
+    if (!laneIds) await this.refreshPushed(ctx);
     this.updateLaneStatuses();
     this.lastOpened = await this.recomputeClashes();
     this.onLocalChange?.();
@@ -852,6 +958,8 @@ export class Engine {
       configError: this.configError,
       laneId: cwd ? (this.laneFor(cwd)?.id ?? null) : null,
       remoteLanes: this.plain(this.remote.lanes),
+      pushedBranches: this.pushed.filter((p) => this.pushedChangeSets.has(p.id)),
+      syncEnabled: this.config.sync.enabled,
     };
   }
 

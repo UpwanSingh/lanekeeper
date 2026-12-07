@@ -265,7 +265,12 @@ export async function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   };
 
   let closing = false;
-  const ready = engine.refresh().catch((err: unknown) => log(`initial analysis failed: ${String(err)}`));
+  // Teammates' pushed branches are picked first so the first analysis already compares them (ADR 0036).
+  const ready = engine
+    .serial(() => engine.syncPushed())
+    .catch((err: unknown) => log(`pushed branches: ${String(err)}`))
+    .then(() => engine.refresh())
+    .catch((err: unknown) => log(`initial analysis failed: ${String(err)}`));
 
   // ---- watcher
   const watchers = new Map<string, FSWatcher>();
@@ -469,7 +474,8 @@ export async function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
           const lanesBefore = engine.worktreePaths().length;
           await engine.syncWorktrees();
           const baseMoved = await engine.syncBase();
-          return baseMoved || engine.worktreePaths().length !== lanesBefore;
+          const pushedMoved = await engine.syncPushed();
+          return baseMoved || pushedMoved || engine.worktreePaths().length !== lanesBefore;
         })
         .then((changed) => {
           if (!changed || closing) return;
