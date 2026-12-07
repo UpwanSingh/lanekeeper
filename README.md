@@ -89,7 +89,7 @@ changes your git index, stash, refs or config. Details: [Privacy and data](https
 
 ## Pricing
 
-Everything that runs on one machine is free, and so is the Action on public repositories. Team sync between
+Everything that runs on one machine is free, and so is the GitHub Action, on any repository. Team sync between
 machines is the Team plan, with 14 days free and no card needed. See [pricing](https://lanekeeper.dev/pricing).
 
 ## Repository layout
