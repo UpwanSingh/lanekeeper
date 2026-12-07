@@ -34,6 +34,8 @@ export interface DaemonOptions {
   idleMs?: number;
   /** Worktree / base-ref polling interval (default 5 s). */
   pollMs?: number;
+  /** How often teammates' pushed branches are re-read (ms); default 30 s. */
+  pushedPollMs?: number;
   /** Watcher debounce (default 150 ms). */
   debounceMs?: number;
   /** Exit when RSS exceeds this; the next client call restarts the daemon (default 800 MB). */
@@ -265,7 +267,13 @@ export async function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   };
 
   let closing = false;
-  const ready = engine.refresh().catch((err: unknown) => log(`initial analysis failed: ${String(err)}`));
+  // Teammates' pushed branches are picked first so the first analysis already compares them (ADR 0036).
+  const ready = engine
+    .pushedRefsIfMoved()
+    .then((refs) => (refs === null ? false : engine.serial(() => engine.pickPushed(refs))))
+    .catch((err: unknown) => log(`pushed branches: ${String(err)}`))
+    .then(() => engine.refresh())
+    .catch((err: unknown) => log(`initial analysis failed: ${String(err)}`));
 
   // ---- watcher
   const watchers = new Map<string, FSWatcher>();
@@ -482,6 +490,20 @@ export async function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   );
   poll.unref();
 
+  // ---- teammates' pushed branches (ADR 0036): remote refs only move on fetch or push, so every 30 s is plenty. The
+  // refs are read outside the serial queue; it is entered only when the pick may have changed.
+  const pushedPoll = setInterval(() => {
+    if (closing) return;
+    void engine
+      .pushedRefsIfMoved()
+      .then((refs) => (refs === null || closing ? false : engine.serial(() => engine.pickPushed(refs))))
+      .then((changed) => {
+        if (changed && !closing) return engine.refresh();
+      })
+      .catch((err: unknown) => log(`pushed branches: ${String(err)}`));
+  }, opts.pushedPollMs ?? 30_000);
+  pushedPoll.unref();
+
   let resolveClosed!: () => void;
   const closed = new Promise<void>((r) => {
     resolveClosed = r;
@@ -491,6 +513,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     closingPromise ??= (async () => {
       closing = true;
       clearInterval(poll);
+      clearInterval(pushedPoll);
       clearInterval(teamCheck);
       if (debounce) clearTimeout(debounce);
       for (const w of watchers.values()) w.close();
