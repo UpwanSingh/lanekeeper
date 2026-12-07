@@ -94,9 +94,14 @@ export async function reportToCloud(o: CloudOptions): Promise<void> {
     });
     if (!res.ok) {
       // The server's own words when it has them ("CI reports in the dashboard need the Team plan.").
-      const why = z
-        .object({ error: z.object({ message: z.string() }) })
-        .safeParse(await res.json().catch(() => null));
+      const why = z.object({ error: z.object({ message: z.string() }) }).safeParse(
+        await res.json().catch((err: unknown) => {
+          o.write(
+            `::debug::Lanekeeper cloud: the refusal wasn't JSON: ${err instanceof Error ? err.message : String(err)}`,
+          );
+          return null;
+        }),
+      );
       o.write(
         `::notice::Lanekeeper cloud: the dashboard report returned ${res.status}${why.success ? `: ${why.data.error.message.slice(0, 300)}` : "."}`,
       );

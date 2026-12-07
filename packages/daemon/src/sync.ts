@@ -341,7 +341,14 @@ export class SyncClient {
         },
       );
       if (![401, 403, 404].includes(res.status)) return null;
-      const body = ErrorResponse.safeParse(await res.json().catch(() => null));
+      const body = ErrorResponse.safeParse(
+        await res.json().catch((err: unknown) => {
+          this.o.log(
+            `sync: the room's refusal wasn't JSON: ${err instanceof Error ? err.message : String(err)}`,
+          );
+          return null;
+        }),
+      );
       return body.success ? body.data.error.message : `The server refused this machine (${res.status}).`;
     } catch (err) {
       this.o.log(
