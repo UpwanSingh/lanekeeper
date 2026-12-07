@@ -64,6 +64,11 @@ export interface SyncOptions {
   /** How often the organization's policy is fetched again (ms); default 10 minutes. */
   policyRefreshMs?: number;
   /**
+   * How long to wait after the server refuses this machine outright (the org has no Team plan, the token was revoked,
+   * the repository isn't linked) before trying again (ms); default 15 minutes.
+   */
+  refusedRetryMs?: number;
+  /**
    * Hashed-metadata sync (`sync.hashedSymbols`): names, paths and branches leave this machine hashed with the team
    * key, and session intents aren't sent at all.
    */
@@ -73,6 +78,13 @@ export interface SyncOptions {
 export type SyncState = "connecting" | "online" | "offline" | "stopped";
 
 const OrgPolicyResponse = z.object({ yaml: z.string().max(200_000).nullable() });
+const ErrorResponse = z.object({ error: z.object({ code: z.string(), message: z.string().max(500) }) });
+
+/** "15 minutes", "1 minute", or seconds below a minute (tests). */
+const every = (ms: number) =>
+  ms >= 60_000
+    ? `${Math.round(ms / 60_000)} minute${Math.round(ms / 60_000) === 1 ? "" : "s"}`
+    : `${Math.round(ms / 1000)} s`;
 
 /** Server message types this version knows; anything else is from a newer room and is skipped, not an error. */
 const KNOWN_TYPES = new Set<string>(ServerMessageSchema.options.map((o) => o.shape.type.value));
@@ -265,7 +277,9 @@ export class SyncClient {
       return;
     }
     this.ws = ws;
+    let opened = false;
     ws.addEventListener("open", () => {
+      opened = true;
       this.helloId = randomUUID();
       this.send({
         id: this.helloId,
@@ -278,23 +292,63 @@ export class SyncClient {
     });
     ws.addEventListener("message", (e) => this.receive(String(e.data)));
     ws.addEventListener("close", (e) => {
-      if (this.ws === ws) this.offline(`connection closed (${e.code}${e.reason ? `: ${e.reason}` : ""})`);
+      if (this.ws !== ws) return;
+      const closed = `connection closed (${e.code}${e.reason ? `: ${e.reason}` : ""})`;
+      if (opened) this.offline(closed);
+      else void this.refusedOrOffline(ws, closed);
     });
     ws.addEventListener("error", () => {
       if (this.ws === ws) this.lastError = `cannot reach ${url}`;
     });
   }
 
-  private offline(reason: string): void {
+  /** Offline: try again after the backoff, or after `retryMs` (a refusal) without growing the backoff. */
+  private offline(reason: string, retryMs?: number): void {
     this.ws = null;
     this.resetHold();
     this.catchingUp = false;
     if (this.state === "stopped") return;
     this.state = "offline";
     this.lastError = reason;
-    this.o.log(`sync: offline (${reason}); retrying in ${Math.round(this.delay / 1000)} s`);
-    this.retry = setTimeout(() => this.connect(), this.delay);
-    this.delay = Math.min(this.delay * 2, this.o.backoff?.maxMs ?? 30_000);
+    const wait = retryMs ?? this.delay;
+    this.o.log(`sync: offline (${reason}); retrying in ${Math.round(wait / 1000)} s`);
+    this.retry = setTimeout(() => this.connect(), wait);
+    if (retryMs === undefined) this.delay = Math.min(this.delay * 2, this.o.backoff?.maxMs ?? 30_000);
+  }
+
+  /**
+   * A socket closed before it opened: the server may have refused the upgrade, and a WebSocket can't read why. A plain
+   * GET of the same route gets the room's answer (it refuses before checking for an upgrade). A refusal retrying won't
+   * fix (no Team plan, a revoked token, an unlinked repository) becomes the status, checked again every 15 minutes
+   * instead of twice a minute; anything else (the network, the server) keeps the usual backoff.
+   */
+  private async refusedOrOffline(ws: WebSocket, closed: string): Promise<void> {
+    const refusal = await this.whyRefused();
+    if (this.ws !== ws) return;
+    if (!refusal) return this.offline(closed);
+    const wait = this.o.refusedRetryMs ?? 15 * 60_000;
+    this.offline(`${refusal} Checking again every ${every(wait)}.`, wait);
+  }
+
+  /** The server's message when it refuses this machine the room outright (401, 403, 404); null otherwise. */
+  private async whyRefused(): Promise<string | null> {
+    try {
+      const res = await fetch(
+        `${this.o.link.apiUrl.replace(/\/$/, "")}/v1/repos/${this.o.link.repoId}/room`,
+        {
+          headers: { Authorization: `Bearer ${this.o.token}` },
+          signal: AbortSignal.timeout(10_000),
+        },
+      );
+      if (![401, 403, 404].includes(res.status)) return null;
+      const body = ErrorResponse.safeParse(await res.json().catch(() => null));
+      return body.success ? body.data.error.message : `The server refused this machine (${res.status}).`;
+    } catch (err) {
+      this.o.log(
+        `sync: could not ask why the room refused: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return null;
+    }
   }
 
   private send(m: ClientMessage): void {

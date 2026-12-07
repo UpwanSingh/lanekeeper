@@ -102,6 +102,36 @@ describe("reportToCloud", () => {
     expect(lines.some((l) => l.includes("reported #7"))).toBe(true);
   });
 
+  it("says what the server said when it refuses the report (no Team plan), and doesn't fail", async () => {
+    const { fetch } = mockFetch({
+      "/v1/orgs": { body: { orgs: [{ slug: "acme" }] } },
+      "/v1/orgs/acme/repos": { body: { repos: [{ id: "repo-1", repo_key: key }] } },
+      "/v1/repos/repo-1/ci-report": {
+        status: 403,
+        body: {
+          error: {
+            code: "plan_required",
+            message: "CI reports in the dashboard need the Team plan.",
+            plan: "team",
+          },
+        },
+      },
+    });
+    const lines: string[] = [];
+    await reportToCloud({
+      apiBase: "https://api.example",
+      token: "t",
+      remote,
+      pull,
+      analysis,
+      fetch,
+      write: (l) => lines.push(l),
+    });
+    expect(lines).toContain(
+      "::notice::Lanekeeper cloud: the dashboard report returned 403: CI reports in the dashboard need the Team plan.",
+    );
+  });
+
   it("sends the pull request's triage with the report when it has one (PLAN-V3 F1)", async () => {
     const { fetch, calls } = mockFetch({
       "/v1/orgs": { body: { orgs: [{ slug: "acme" }] } },
