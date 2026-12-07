@@ -5,6 +5,7 @@ import {
   type LandingQueue,
   LandingQueueSchema,
   RepoSurfaceSchema,
+  SURFACE_MAX_BYTES,
   TelemetryEventSchema,
   TriageReportSchema,
 } from "@lanekeeper/protocol";
@@ -288,18 +289,14 @@ app.use("*", (c, next) =>
  * well under it; a bigger body is refused before it is read, so it can't tie up memory on either host.
  */
 export const MAX_BODY_BYTES = 1024 * 1024;
-/**
- * A repository's surface (ADR 0037) is the one larger body: up to 5,000 public symbols and 20,000 consumer uses, a few
- * megabytes at those caps. Only `PUT /v1/repos/:id/surface` gets this limit.
- */
-export const MAX_SURFACE_BYTES = 8 * 1024 * 1024;
 const limitTo = (maxSize: number) =>
   bodyLimit({
     maxSize,
     onError: (c) => apiError(c, 413, "too_large", `Request bodies are limited to ${maxSize} bytes.`),
   });
 const defaultLimit = limitTo(MAX_BODY_BYTES);
-const surfaceLimit = limitTo(MAX_SURFACE_BYTES);
+// A repository's surface (ADR 0037) is the one larger body; clients trim to the same limit (fitSurface).
+const surfaceLimit = limitTo(SURFACE_MAX_BYTES);
 app.use("*", (c, next) =>
   (c.req.method === "PUT" && /^\/v1\/repos\/[^/]+\/surface$/.test(c.req.path) ? surfaceLimit : defaultLimit)(
     c,
