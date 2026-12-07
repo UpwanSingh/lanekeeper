@@ -1,6 +1,7 @@
 // The dashboard (PLAN.md §20): session, routes, and the shell around org pages (header band, navigation,
 // offline banner, keyboard shortcuts and quick search).
 import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { z } from "zod";
 import { ApiError, api, Me, type Me as MeT, Ok, ReposList, setCsrf } from "./api.ts";
 import { useResource } from "./data.ts";
 import { AccountPage } from "./pages/account.tsx";
@@ -19,6 +20,7 @@ import { SignInPage } from "./pages/sign-in.tsx";
 import { UsagePage } from "./pages/usage.tsx";
 import { match, navigate, useLocation } from "./router.ts";
 import { ErrorState, Skeleton } from "./ui/states.tsx";
+import { Trial, TrialBanner } from "./ui/trial.tsx";
 
 interface Session {
   me: MeT;
@@ -187,6 +189,15 @@ function Shell({ orgSlug, title, children }: { orgSlug: string; title: string; c
   const [dialog, setDialog] = useState<"keys" | "search" | null>(null);
   const repos = useResource(() => api(ReposList, `/orgs/${orgSlug}/repos`), [orgSlug]);
   const repoList = repos.state === "ready" ? repos.data.repos : [];
+  const trial = useResource(
+    () => api(z.object({ trial: Trial.nullable() }), `/orgs/${orgSlug}/trial`),
+    [orgSlug],
+  );
+  const role = me.orgs.find((o) => o.slug === orgSlug)?.role;
+  useEffect(() => {
+    // The banner is optional: without it the page works, but say why it's missing.
+    if (trial.state === "error") console.warn("trial: could not load the trial summary", trial.error);
+  }, [trial]);
 
   useEffect(() => {
     document.title = `${title} · ${orgSlug} · Lanekeeper`;
@@ -248,6 +259,13 @@ function Shell({ orgSlug, title, children }: { orgSlug: string; title: string; c
         </A>
         <SignOut />
       </header>
+      {trial.state === "ready" && trial.data.trial ? (
+        <TrialBanner
+          trial={trial.data.trial}
+          orgSlug={orgSlug}
+          canBuy={role === "owner" || role === "admin"}
+        />
+      ) : null}
       {online ? null : (
         <div className="banner" role="status">
           <span className="dot dot-wait" aria-hidden="true" />

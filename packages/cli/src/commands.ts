@@ -95,7 +95,9 @@ function rpc<M extends IpcMethod>(ctx: Ctx, method: M, params: IpcParamsOf<M>): 
  * paths and claim globs from other machines appear only as inline code, never as the rules' interpolated text.
  */
 export function safeStatus(s: StatusResult): StatusResult {
-  const labels = Object.fromEntries([...s.lanes, ...s.remoteLanes].map((l) => [l.id, l.label]));
+  const labels = Object.fromEntries(
+    [...s.lanes, ...s.remoteLanes, ...(s.pushedBranches ?? [])].map((l) => [l.id, l.label]),
+  );
   return { ...s, clashes: s.clashes.map((x) => clashForAgent(x, labels)) };
 }
 
@@ -138,6 +140,23 @@ export function renderStatus(s: StatusResult): string {
         ]),
       ),
     );
+  }
+  const pushed = s.pushedBranches ?? [];
+  if (pushed.length) {
+    out.push("", c.bold("PUSHED BRANCHES"));
+    out.push(
+      table(
+        ["branch", "by", "last commit"],
+        pushed.map((p) => [p.ref, p.author, ago(p.at)]),
+      ),
+    );
+    // Pushed work is what git already fetched; Team sync is what's on teammates' machines now (ADR 0036).
+    if (!s.syncEnabled)
+      out.push(
+        c.dim(
+          "  Compared with pushed work only. Team sync shows teammates' lanes while their agents write, before they push: https://lanekeeper.dev/docs/team-sync",
+        ),
+      );
   }
   const open = s.clashes.filter((x) => x.state === "open");
   const counts = (["high", "warn", "info"] as const).map(

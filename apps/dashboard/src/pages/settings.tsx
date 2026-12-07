@@ -919,7 +919,7 @@ function SlackConnected({
             checked={settings.digest}
             onChange={(e) => void patch({ settings: { ...settings, digest: e.target.checked } })}
           />
-          Every Monday, a summary of last week
+          Every Monday, a summary of last week; and before a Team trial ends, what it did
         </label>
       </fieldset>
       {error ? (

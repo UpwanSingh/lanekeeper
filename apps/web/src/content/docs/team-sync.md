@@ -75,3 +75,7 @@ A new organization gets 14 days of the Team plan. After that, Team sync, Slack, 
 checks and the weekly report in the dashboard, and history beyond 7 days need a Team subscription (Settings →
 Billing). The organization policy, the audit log, cost rollups and budgets, single sign-on and SCIM are part of
 the Enterprise plan. Local tools, and the GitHub Action on any repository, keep working either way.
+
+During the trial the dashboard shows how many days are left. In the last 3 days it shows what Lanekeeper did for
+the team since the trial began (clashes caught, pull requests landed, the hours-saved estimate with its formula),
+and, with Slack connected, the channel gets the same summary 3 days before the end and on the last day.
