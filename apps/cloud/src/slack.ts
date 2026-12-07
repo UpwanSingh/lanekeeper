@@ -11,6 +11,7 @@ import { z } from "zod";
 import type { AppEnv } from "./auth.ts";
 import { decryptSecret, newId, secretsKey } from "./crypto.ts";
 import { d1 } from "./db.ts";
+import { orgPlanAllows } from "./plans.ts";
 import type { WeeklyReport } from "./report.ts";
 
 export const SLACK_SCOPES = ["chat:write", "channels:read"];
@@ -361,6 +362,8 @@ export async function notify(
     );
     const key = secretsKey(env.SECRETS_KEY);
     if (!install?.channel_id || !key || !parseSettings(install.settings_json)[kind]) return false;
+    // Slack is a Team feature: nothing is posted for an org below it (a trial counts).
+    if (!(await orgPlanAllows(env, db, orgId, "team"))) return false;
     const claimed = await db.run(
       "INSERT OR IGNORE INTO notifications (id, org_id, kind, dedupe_key, sent_at) VALUES (?, ?, ?, ?, ?)",
       newId(),

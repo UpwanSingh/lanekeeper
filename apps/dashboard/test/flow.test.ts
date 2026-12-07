@@ -178,6 +178,8 @@ describe("dashboard", () => {
     await page.getByRole("button", { name: "Create organization" }).click();
 
     await page.getByRole("heading", { name: "Repositories" }).waitFor();
+    // The flow also walks the Enterprise pages (policies, audit log, cost): the org has that plan.
+    await cloud.setPlan("acme", "enterprise");
     await audit("repos-empty");
     const remote = "git@github.com:acme/app.git";
     await page.getByLabel("Git remote URL").fill(remote);

@@ -79,6 +79,8 @@ export interface AppEnv {
    * state, each with its own key derived from it: 32+ random characters, or Slack and SSO stay off.
    */
   SECRETS_KEY?: string;
+  /** "1" on the self-hosted server: every org is Enterprise there (the license limits seats, not features). */
+  SELF_HOSTED?: string;
   /** Paddle's API: https://api.paddle.com, or https://sandbox-api.paddle.com for testing. No default. */
   PADDLE_API_URL?: string;
   PADDLE_API_KEY?: string;

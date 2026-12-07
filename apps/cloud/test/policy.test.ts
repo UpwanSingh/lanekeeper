@@ -26,6 +26,7 @@ beforeAll(async () => {
   owner = await cloud.signIn(9201, "ola");
   member = await cloud.signIn(9202, "max");
   await owner.call("POST", "/v1/orgs", { slug: "acme", name: "Acme" });
+  await cloud.setPlan("acme", "enterprise"); // its Enterprise features are what this tests
   const invite = (await (
     await owner.call("POST", "/v1/orgs/acme/invites", { githubLogin: "max", role: "member" })
   ).json()) as { url: string };

@@ -11,12 +11,11 @@ import {
 } from "@lanekeeper/protocol";
 import { useState } from "react";
 import { ApiError, api, errorText, type Org } from "../api.ts";
-import { A } from "../app.tsx";
 import { useResource } from "../data.ts";
 import { navigate, useLocation } from "../router.ts";
 import { Action } from "../ui/action.tsx";
 import { Ago, SignalShape, TierLine } from "../ui/marks.tsx";
-import { Empty, Load, SkeletonRows } from "../ui/states.tsx";
+import { Empty, Load, PlanNotice, SkeletonRows } from "../ui/states.tsx";
 
 type Mark = "stop" | "caution" | "go" | "ring" | "ring-dot";
 // In-progress states aren't signals: a neutral ring (queued) or a ring with a dot (testing), in the text color.
@@ -415,10 +414,7 @@ export function LandingTab({ repoId, org }: { repoId: string; org: Org }) {
   const [saved, setSaved] = useState<{ repoId: string; queue: LandingQueue } | null>(null);
   if (queue.state === "error" && queue.error instanceof ApiError && queue.error.code === "plan_required")
     return (
-      <div className="error" role="alert">
-        <p>The landing queue is part of the Team plan.</p>
-        <A to={`/${org.slug}/settings#billing`}>See billing</A>
-      </div>
+      <PlanNotice plan="team" message="The landing queue is part of the Team plan." orgSlug={org.slug} />
     );
   return (
     <Load resource={queue} skeleton={<SkeletonRows rows={4} cols={6} />}>

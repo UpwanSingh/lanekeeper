@@ -101,6 +101,8 @@ async function harness(): Promise<Harness> {
   const env = {
     DB: db,
     ROOM_RECHECK_MS: "0",
+    // As the server sets it: every org here is Enterprise, so enforced SSO applies.
+    SELF_HOSTED: "1",
     APP_URL: "http://app",
     API_URL: "http://api",
   } as unknown as AppEnv;

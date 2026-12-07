@@ -128,6 +128,7 @@ beforeAll(async () => {
   });
   owner = await cloud.signIn(9001, "olive");
   await owner.call("POST", "/v1/orgs", { slug: "acme", name: "Acme" });
+  await cloud.setPlan("acme", "enterprise"); // its Enterprise features are what this tests
   const configured = await owner.call("PUT", "/v1/orgs/acme/sso", connection(["acme.example"]));
   expect(configured.status).toBe(200);
 }, 120_000);
@@ -390,6 +391,7 @@ describe("SSO (OpenID Connect)", () => {
 
   it("enforced SSO keeps non-SSO sessions, and the tokens and CLI sign-ins they mint, out; owners and SSO in", async () => {
     await owner.call("POST", "/v1/orgs", { slug: "beta", name: "Beta" });
+    await cloud.setPlan("beta", "enterprise"); // its Enterprise features are what this tests
     expect((await owner.call("PUT", "/v1/orgs/beta/sso", connection(["beta.example"]))).status).toBe(200);
     // A GitHub-signed-in member, invited before enforcement, with a token minted then.
     const invite = (await (
@@ -521,6 +523,7 @@ describe("SSO (OpenID Connect)", () => {
     // Another org can add the domain but not verify it while acme holds it.
     const other = await cloud.signIn(9050, "otto");
     await other.call("POST", "/v1/orgs", { slug: "other", name: "Other" });
+    await cloud.setPlan("other", "enterprise"); // its Enterprise features are what this tests
     const theirs = (await (
       await other.call("POST", "/v1/orgs/other/domains", { domain: "acme.example" })
     ).json()) as {
