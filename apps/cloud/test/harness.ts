@@ -22,6 +22,8 @@ export interface Cloud {
   /** Signs a (made-up) GitHub user in; returns their session cookie and CSRF token. */
   signIn(githubId: number, login: string): Promise<Session>;
   env(): Promise<TestEnv>;
+  /** Gives an org a paid plan (an active subscription row), as Paddle's webhook would. */
+  setPlan(slug: string, plan: "team" | "enterprise"): Promise<void>;
 }
 
 export interface Session {
@@ -47,6 +49,16 @@ export async function startCloud(vars: Record<string, string> = {}): Promise<Clo
     url: base,
     close: () => server.close(),
     env: async () => (await worker.getEnv()) as TestEnv,
+    async setPlan(slug, plan) {
+      const now = new Date().toISOString();
+      await env.DB.prepare(
+        `INSERT INTO subscriptions (org_id, provider, provider_sub_id, status, plan, seats, updated_at, last_event_at)
+         SELECT id, 'test', 'sub_' || id, 'active', ?, 1, ?, ? FROM orgs WHERE slug = ?
+         ON CONFLICT (org_id) DO UPDATE SET status = 'active', plan = excluded.plan`,
+      )
+        .bind(plan, now, now, slug)
+        .run();
+    },
     async signIn(githubId, login) {
       const res = await fetch(`${base}/v1/auth/dev-login`, {
         method: "POST",
