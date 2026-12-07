@@ -1,11 +1,12 @@
 // Policies (PLAN.md §23): the organization's policy, in the same YAML as a repository's .lanekeeper/policy.yml.
 // Machines with team sync enforce it ahead of each repository's own rules. Anyone in the org can read and test it;
-// owners and admins change it.
+// owners and admins change it. The org policy is Enterprise: below it the API answers no policy (so machines fail
+// open), and the page says what the feature needs instead of offering an editor whose saves would be refused.
 import { useState } from "react";
 import { z } from "zod";
-import { api, errorText, type Org } from "../api.ts";
+import { api, Billing, errorText, type Org } from "../api.ts";
 import { useResource } from "../data.ts";
-import { Load, SkeletonRows } from "../ui/states.tsx";
+import { Load, PlanNotice, SkeletonRows } from "../ui/states.tsx";
 
 const OrgPolicy = z.object({ yaml: z.string().nullable(), updatedAt: z.string().nullable() });
 const TestResult = z.object({
@@ -30,7 +31,13 @@ rules:
 
 export function PoliciesPage({ org }: { org: Org }) {
   const manage = org.role === "owner" || org.role === "admin";
-  const current = useResource(() => api(OrgPolicy, `/orgs/${org.slug}/policy`), [org.slug]);
+  const current = useResource(async () => {
+    const [policy, { billing }] = await Promise.all([
+      api(OrgPolicy, `/orgs/${org.slug}/policy`),
+      api(z.object({ billing: Billing }), `/orgs/${org.slug}/billing`),
+    ]);
+    return { ...policy, enterprise: billing.effectivePlan === "enterprise" };
+  }, [org.slug]);
   return (
     <>
       <div className="page-head">
@@ -43,7 +50,17 @@ export function PoliciesPage({ org }: { org: Org }) {
         </div>
       </div>
       <Load resource={current} skeleton={<SkeletonRows rows={6} cols={1} />}>
-        {(p) => <Editor org={org} manage={manage} saved={p.yaml} reload={current.reload} />}
+        {(p) =>
+          p.enterprise ? (
+            <Editor org={org} manage={manage} saved={p.yaml} reload={current.reload} />
+          ) : (
+            <PlanNotice
+              plan="enterprise"
+              message="Organization policies are part of the Enterprise plan. Each repository's own policy.yml keeps working on every plan."
+              orgSlug={org.slug}
+            />
+          )
+        }
       </Load>
     </>
   );

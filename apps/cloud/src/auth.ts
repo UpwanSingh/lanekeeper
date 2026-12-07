@@ -23,6 +23,8 @@ export interface RoomNamespace {
   getByName(id: string): {
     fetch(req: Request): Promise<Response>;
     summary(): Promise<{ lanes: number; agents: number; openHigh: number; openWarn: number }>;
+    /** Closes the room's sockets and deletes everything it stores (the repository was deleted). */
+    purge(): Promise<void>;
   };
 }
 
@@ -50,7 +52,15 @@ export interface AppEnv {
   /** "0" turns off the one-JSON-line-per-request log. */
   LOG_REQUESTS?: string;
   /** Daily audit log archives: an R2 bucket on Cloudflare, a directory on the self-host; optional. */
-  AUDIT_ARCHIVE?: { put(key: string, value: string): Promise<unknown> };
+  AUDIT_ARCHIVE?: {
+    put(key: string, value: string): Promise<unknown>;
+    /** R2's listing and delete, for removing a deleted org's archive (absent in some test doubles). */
+    list?(o: {
+      prefix: string;
+      cursor?: string;
+    }): Promise<{ objects: { key: string }[]; truncated: boolean; cursor?: string }>;
+    delete?(keys: string[]): Promise<unknown>;
+  };
   /**
    * The caller's IP, set per request by the self-hosted server from its socket or trusted proxy. Never configure
    * it on Cloudflare (there the trusted source is `cf-connecting-ip`).
@@ -69,6 +79,8 @@ export interface AppEnv {
    * state, each with its own key derived from it: 32+ random characters, or Slack and SSO stay off.
    */
   SECRETS_KEY?: string;
+  /** "1" on the self-hosted server: every org is Enterprise there (the license limits seats, not features). */
+  SELF_HOSTED?: string;
   /** Paddle's API: https://api.paddle.com, or https://sandbox-api.paddle.com for testing. No default. */
   PADDLE_API_URL?: string;
   PADDLE_API_KEY?: string;

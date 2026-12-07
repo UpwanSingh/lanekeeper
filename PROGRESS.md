@@ -2,14 +2,13 @@
 
 Running log for the build. Read this first every session. Plan: `docs/plan/PLAN.md`. Design: `docs/plan/DESIGN.md`.
 
-## Where we stopped (2026-12-02, paused by the owner)
+## Where we are (2026-12-06)
 
-M15–M18 are done on master (v0.4.0 released with M15; M16–M18 ship as 0.5.0 on flip day). M19 (PLAN-V3 F5) is in
-progress. Open: #93 `lk init --team`, #94 weekly report API, #89–#92 and #95 (web), drafts #34 #36 #59 #72 #86 for
-flip day only. Pushed branches without a PR: `UpwanSingh/m19-budgets` (budget rules done in `rules`; daemon wiring,
-ADR 0035 and a changeset next) and `UpwanSingh/m19-slack-approval` (WIP, untested: Slack "waits for approval" message).
-Flip day needs the owner's Slack app, Paddle, production GitHub OAuth app and Workers Paid first. The local
-`.context/launch/HANDOFF.md` has the full checklist; keep the laptop cool (single test files locally, suites in CI).
+M15–M19 are done on master (v0.4.0 released with M15; M16–M19 ship as 0.5.0 on flip day). The paid launch waits on
+the owner's accounts: Slack app, Paddle (sandbox, then live), the production GitHub OAuth app and Workers Paid. Then:
+production secrets and deploy, smoke and real-account E2E, merge #36, cut 0.5.0, merge the docs drafts #34 #59 #72
+#86 and deploy the site. The local `.context/launch/HANDOFF.md` has the checklist; keep the laptop cool (single test
+files locally, suites in CI).
 
 ## Milestones (PLAN.md §33)
 
@@ -413,6 +412,52 @@ footprint 72% of predicted targets really changed, 11 of 66 tasks unknown. `GATE
 
 Not covered yet: co-change adds nothing on the single-commit bench repositories, so the gate measures mentions only;
 no model step is built (the contract allows it, labelled); no recorded task lists from real teams yet.
+
+## M19: polish what's paid (2026-12-06)
+
+PLAN-V3 F5. Release session: `lk init --team` (#93: sign in, pick or create a team, link the repository, start the
+trial, print the dashboard link); the weekly team report API (#94, `GET /v1/orgs/:org/report?week=`, Team plan:
+clashes caught, high and resolved, landings and removals with why, PRs checked and breaks, and "hours saved" as an
+estimate shown with its formula and inputs: high clashes × 30 min + landings × 10 min); budgets that act (#99,
+ADR 0035: a policy rule's `budget: { session, laneDay, agentDay }` in USD, checked by the daemon on every edit
+from local usage, so the hook warns past a cap or blocks with `effect: deny`; organization policies set budgets
+for every machine; store v4 indexes usage by session); and the Monday Slack digest (#103: the daily cron, on
+Mondays, sends each org with Slack and the Team plan last week's report, once per org and week, none for a quiet
+week). Web session: who is blocked by whom on Landing (#92), Slack "waits for an approval" messages with link
+buttons (#97) and Landing opening the move a link asked for (#95), the weekly report page (#100), a page per pull
+request (#101) and the digest message with its setting (#102). Slack buttons are links into the dashboard, which
+decides who may act; there is no Slack interactions endpoint (Slack users aren't linked to accounts, and a "land
+first" button would fight the merge planner).
+
+Also: master went red on 2026-12-06 because a billing test's past-due grace (fixed dates, 2026-12-02) aged out
+against the real clock; #104 moves its dates relative to now. No other test compares a fixed date with the clock.
+
+Not covered yet: PLAN.md says M19 is driven by trial feedback, and there is none yet (the paid launch hasn't
+happened). Keeping over-budget lanes out of the landing queue is deferred (ADR 0035: CI can't see local spend). The
+digest goes out at 03:17 UTC from the existing daily cron, because the free Workers plan caps cron triggers; it can
+move to a later hour on Workers Paid.
+
+## Paddle site review and legal pass (2026-12-06)
+
+The owner is staying on Paddle; the two sessions closed what Paddle's domain review and a legal check would flag.
+Web session: a refund policy at /refunds, linked from every footer (#108); Terms with Paddle's reseller wording and
+the refund policy; a grievance officer in Terms and Privacy (48 hours to acknowledge, one month to resolve, India's
+2020 e-commerce rules); Privacy with Paddle as an independent controller, an India DPDP rights paragraph, Slack and
+WorkOS disclosed as the org's own choices, "our logs record no IP addresses", and, once the product had them,
+self-service deletion and export, the trial hash and backups gone within 30 days (#112); the account page and the
+org delete section in the dashboard (#111). Release session: a license audit (the proprietary LICENSE matches the
+Terms; package.json license fields and NOTICE are right) that found the open bundles shipped about a hundred
+inlined npm packages without their notices, now `THIRD-PARTY-NOTICES.md` in the npm package, the Action bundle and
+the release assets (#107); the terms and refund links beside the dashboard's billing buttons (#109); and the
+privacy promises built into the product (#110): `DELETE /v1/orgs/:org` (owners, typed name, refused while a
+subscription bills; rows, rooms and the audit archive purged), `DELETE /v1/me` (refused while the only owner of a
+shared org), `GET /v1/me/export`, and `trial_claims` (an HMAC of the GitHub id) so deleting can't renew the trial.
+Staging is deployed with all of it (manual deploys: `CLOUD_DEPLOY` is unset) and the site is live.
+
+Not verified: the signed-in click-through of /account and org deletion on staging (GitHub sign-in only; covered by
+the Playwright flow against the local Worker). For the owner: whether to publish a postal address (India's
+e-commerce rules ask sellers for one), and an Enterprise pricing sheet if Paddle's review asks (Enterprise is
+"Custom").
 
 ## Environment (build machine)
 

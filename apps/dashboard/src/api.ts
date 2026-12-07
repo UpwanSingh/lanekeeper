@@ -6,17 +6,28 @@ import { z } from "zod";
 export const API_URL: string =
   (import.meta.env.VITE_API_URL as string | undefined) ?? "http://localhost:8787";
 
+export type PaidPlan = "team" | "enterprise";
+
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
-  constructor(status: number, code: string, message: string) {
+  /** For `plan_required`: the plan the feature needs. */
+  readonly plan: PaidPlan | undefined;
+  constructor(status: number, code: string, message: string, plan?: PaidPlan) {
     super(message);
     this.status = status;
     this.code = code;
+    this.plan = plan;
   }
 }
 
-const ErrorBody = z.object({ error: z.object({ code: z.string(), message: z.string() }) });
+const ErrorBody = z.object({
+  error: z.object({
+    code: z.string(),
+    message: z.string(),
+    plan: z.enum(["team", "enterprise"]).optional().catch(undefined),
+  }),
+});
 
 /** The message to show a user for a failed API call. */
 export const errorText = (err: unknown): string => (err instanceof ApiError ? err.message : String(err));
@@ -54,7 +65,7 @@ export async function api<T>(
   if (!res.ok) {
     const e = ErrorBody.safeParse(json);
     throw e.success
-      ? new ApiError(res.status, e.data.error.code, e.data.error.message)
+      ? new ApiError(res.status, e.data.error.code, e.data.error.message, e.data.error.plan)
       : new ApiError(res.status, "http", `The API answered ${res.status}.`);
   }
   const parsed = schema.safeParse(json);

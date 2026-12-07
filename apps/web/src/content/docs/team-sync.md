@@ -73,4 +73,5 @@ opens, and when a pull request's check turns to "breaks". Each message carries n
 ## Plans
 
 A new organization gets 14 days of the Team plan. After that, Team sync, Slack and history beyond 7 days need a
-Team subscription (Settings → Billing). Local tools keep working either way.
+Team subscription (Settings → Billing). The organization policy, the audit log, cost rollups and budgets, single
+sign-on and SCIM are part of the Enterprise plan. Local tools keep working either way.

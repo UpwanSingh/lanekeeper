@@ -14,6 +14,7 @@ export const PAGE_TITLES: Record<string, string> = {
   pricing: "Pricing",
   privacy: "Privacy policy",
   terms: "Terms of service",
+  refunds: "Refund policy",
   security: "Security",
   blog: "Blog",
   "404": "Page not found",

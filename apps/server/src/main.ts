@@ -139,6 +139,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     ROOM: rooms.namespace(),
     // The shared app writes the request log (one JSON line per request, room upgrades included).
     LOG_REQUESTS: opts.logRequests ? "1" : "0",
+    // Every org here is Enterprise: the license sets how many people, not which features (no billing provider).
+    SELF_HOSTED: "1",
   };
   rooms.bind(env);
   // Audit archives go to `audit/` beside the database (none for an in-memory database).
@@ -150,8 +152,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   if (seatTimer > 0)
     timer = setInterval(() => {
       if (env.PADDLE_API_KEY) void syncSeats(env).catch((err) => console.error("seat sync", err));
-      void runDailyBatches(() => auditDaily(d1(db), env.AUDIT_ARCHIVE)).catch((err) =>
-        console.error("audit daily", err),
+      void runDailyBatches(() => auditDaily(d1(db), env.AUDIT_ARCHIVE, new Date(), undefined, env)).catch(
+        (err) => console.error("audit daily", err),
       );
     }, seatTimer);
 

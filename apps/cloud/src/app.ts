@@ -45,7 +45,7 @@ import {
   translatePaddleEvent,
   verifyPaddleSignature,
 } from "./billing/paddle.ts";
-import { applyBillingEvent, type Billing, effectivePlan, type Plan, planAllows } from "./billing/state.ts";
+import { applyBillingEvent, type Billing, type Plan } from "./billing/state.ts";
 import {
   decryptSecret,
   encryptSecret,
@@ -57,6 +57,7 @@ import {
   verifyState,
 } from "./crypto.ts";
 import { d1 } from "./db.ts";
+import { deleteAccount, deleteOrg, liveSubscription, trialClaimed } from "./deletion.ts";
 import { addDomain, type DomainRow, orgForEmail, recordFor, verifyDomain } from "./domains.ts";
 import { inBackground, reportError } from "./errors.ts";
 import {
@@ -70,6 +71,7 @@ import {
   refuseWrite,
   writeQueue,
 } from "./landing.ts";
+import { orgPlan, orgPlanAllows as planAllowsFor, planRefusal, planRequired } from "./plans.ts";
 import { clientKey, edgeRateLimit, isLoopback, rateLimit, tokenBucket } from "./ratelimit.ts";
 import { isoWeek, weeklyReport } from "./report.ts";
 import { createScimToken, scim, scimUserByEmail } from "./scim.ts";
@@ -141,6 +143,7 @@ import {
   subscriptionFor,
   subscriptionOrg,
   upsertGitHubUser,
+  userExport,
   userOrgs,
 } from "./store.ts";
 import {
@@ -510,6 +513,50 @@ app.get("/me", requireAuth(), async (c) => {
   });
 });
 
+/** Everything the service holds about the signed-in person, as a JSON download (privacy policy: portability). */
+app.get("/me/export", requireAuth("admin"), requireUnscoped, async (c) => {
+  const data = await userExport(d1(c.env.DB), principal(c).userId);
+  if (!data.user) return apiError(c, 401, "unauthorized", "This account no longer exists.");
+  c.header("Content-Disposition", 'attachment; filename="lanekeeper-account.json"');
+  return c.json({ exportedAt: new Date().toISOString(), ...data });
+});
+
+/**
+ * Deletes the signed-in person's account (confirmed by typing their login). Refused while they are the only owner
+ * of an org with other members, or while an org they'd take with them still has a live subscription.
+ */
+app.delete(
+  "/me",
+  requireAuth("admin"),
+  requireUnscoped,
+  json(z.strictObject({ confirm: z.string().max(100) })),
+  async (c) => {
+    const db = d1(c.env.DB);
+    const p = principal(c);
+    const user = await getUser(db, p.userId);
+    if (!user) return apiError(c, 401, "unauthorized", "This account no longer exists.");
+    if (c.req.valid("json").confirm !== user.login)
+      return apiError(c, 400, "confirm_mismatch", "Type your GitHub username to confirm.");
+    const r = await deleteAccount(c.env, db, p.userId);
+    if (!r.ok)
+      return r.reason === "sole_owner"
+        ? apiError(
+            c,
+            409,
+            "sole_owner",
+            `You are the only owner of ${r.orgs.join(", ")}. Make another member an owner, or delete the organization, first.`,
+          )
+        : apiError(
+            c,
+            409,
+            "subscription_active",
+            `${r.orgs.join(", ")} still has a subscription. Cancel it in Manage billing; once it has ended, delete your account.`,
+          );
+    deleteCookie(c, sessionCookieName(c.env), { path: "/", secure: secure(c) });
+    return c.json({ ok: true });
+  },
+);
+
 app.get("/tokens", requireAuth("admin"), requireUnscoped, async (c) =>
   c.json({ tokens: await listTokens(d1(c.env.DB), principal(c).userId) }),
 );
@@ -583,7 +630,8 @@ async function requireSsoIfEnforced(c: Context<App>, orgId: string, role: Role):
   const p = principal(c);
   if (role === "owner" || p.ssoOrgId === orgId) return;
   const conn = await ssoConnection(d1(c.env.DB), orgId);
-  if (!conn?.enforced) return;
+  // Enforcement is Enterprise: after a downgrade members may sign in with GitHub again (SSO still works).
+  if (!conn?.enforced || !(await orgPlanAllows(c, orgId, "enterprise"))) return;
   throw new HTTPException(403, {
     res: Response.json(
       { error: { code: "sso_required", message: "This organization requires signing in with its SSO." } },
@@ -607,7 +655,10 @@ app.post(
     const db = d1(c.env.DB);
     const { slug, name } = c.req.valid("json");
     const userId = principal(c).userId;
-    const { owned, hadTrial } = await orgAllowance(db, userId);
+    const { owned, hadTrial: createdBefore } = await orgAllowance(db, userId);
+    const user = await getUser(db, userId);
+    // A trial had in an org (or account) since deleted still counts.
+    const hadTrial = createdBefore || (!!user && (await trialClaimed(c.env, db, user.github_id)));
     if (owned >= MAX_OWNED_ORGS)
       return apiError(
         c,
@@ -625,6 +676,34 @@ app.get("/orgs/:org", requireAuth("read", "sync"), async (c) => {
   const m = await memberOrg(c);
   return m ? c.json({ org: m.org, role: m.role }) : apiError(c, 404, "not_found", "No such org.");
 });
+
+/**
+ * Deletes an org and everything stored for it (owners only, confirmed by typing its name). Refused while its
+ * subscription is still billing: cancel it first, and delete once it has ended.
+ */
+app.delete(
+  "/orgs/:org",
+  requireAuth("admin"),
+  requireUnscoped,
+  json(z.strictObject({ confirm: z.string().max(100) })),
+  async (c) => {
+    const m = await memberOrg(c);
+    if (!m) return apiError(c, 404, "not_found", "No such org.");
+    if (m.role !== "owner") return apiError(c, 403, "forbidden", "Only owners delete an organization.");
+    if (c.req.valid("json").confirm !== m.org.slug)
+      return apiError(c, 400, "confirm_mismatch", "Type the organization's name to confirm.");
+    const db = d1(c.env.DB);
+    if (await liveSubscription(db, m.org.id))
+      return apiError(
+        c,
+        409,
+        "subscription_active",
+        "Cancel the subscription in Manage billing first; once it has ended, the organization can be deleted.",
+      );
+    await deleteOrg(c.env, db, m.org.id);
+    return c.json({ ok: true });
+  },
+);
 
 app.get("/orgs/:org/members", requireAuth("read"), async (c) => {
   const m = await memberOrg(c);
@@ -711,10 +790,9 @@ app.get("/repos/:repoId/room", requireAuth("sync"), async (c) => {
   const [repo, user] = await Promise.all([memberRepo(c), getUser(d1(c.env.DB), p.userId)]);
   if (!repo) return apiError(c, 404, "not_found", "No such repository.");
   if (!(await orgPlanAllows(c, repo.org_id, "team")))
-    return apiError(
+    return planRequired(
       c,
-      403,
-      "plan_required",
+      "team",
       "Team sync needs the Team plan (the trial has ended). Local tools keep working.",
     );
   // Checked after access and plan, so the dashboard's plain-GET probe (a refused upgrade has no status in a
@@ -742,8 +820,8 @@ app.get("/repos/:repoId/room", requireAuth("sync"), async (c) => {
 
 // ---- plans
 
-async function orgPlanAllows(c: Context<App>, orgId: string, needs: Plan): Promise<boolean> {
-  return planAllows(effectivePlan(await getBilling(d1(c.env.DB), orgId), new Date().toISOString()), needs);
+function orgPlanAllows(c: Context<App>, orgId: string, needs: Plan): Promise<boolean> {
+  return planAllowsFor(c.env, d1(c.env.DB), orgId, needs);
 }
 
 /** Owners and admins manage the org. */
@@ -764,7 +842,7 @@ app.get("/orgs/:org/billing", requireAuth("read"), async (c) => {
   return c.json({
     billing: {
       ...b,
-      effectivePlan: effectivePlan(b, now),
+      effectivePlan: await orgPlan(c.env, db, m.org.id),
       activeDevelopers: await activeDevCount(db, m.org.id, now.slice(0, 7)),
     },
   });
@@ -777,6 +855,8 @@ app.post("/repos/:repoId/usage", requireAuth("sync"), json(UsageUploadSchema), a
   if (!repo) return apiError(c, 404, "not_found", "No such repository.");
   const upload = c.req.valid("json");
   const db = d1(c.env.DB);
+  // Team cost is Enterprise: below it, uploads are accepted and dropped (nothing stored, nothing to retry).
+  if (!(await orgPlanAllows(c, repo.org_id, "enterprise"))) return c.json({ ok: true, rows: 0 });
   await storeUsage(db, repo, principal(c).userId, upload);
   const org = await db.first<{ id: string; name: string; slug: string }>(
     "SELECT id, name, slug FROM orgs WHERE id = ?",
@@ -803,6 +883,8 @@ app.get(
   async (c) => {
     const m = await memberOrg(c);
     if (!m) return apiError(c, 404, "not_found", "No such org.");
+    const refusal = await planRefusal(c, m.org.id, "enterprise", "Team cost needs");
+    if (refusal) return refusal;
     const { month = new Date().toISOString().slice(0, 7), by } = c.req.valid("query");
     // What each developer spends is for owners and admins.
     if (by === "user" && !canManage(m.role))
@@ -839,6 +921,8 @@ app.put(
   async (c) => {
     const m = await memberOrg(c);
     if (!m || !canManage(m.role)) return apiError(c, 403, "forbidden", "Only owners and admins set budgets.");
+    const refusal = await planRefusal(c, m.org.id, "enterprise", "Budgets need");
+    if (refusal) return refusal;
     const { repoId, monthlyUsd } = c.req.valid("json");
     const db = d1(c.env.DB);
     if (repoId) {
@@ -868,6 +952,9 @@ function readPolicy(yaml: string): { policy: Policy; error: string | null } {
 app.get("/orgs/:org/policy", requireAuth("read", "sync", "ci"), async (c) => {
   const m = await memberOrg(c);
   if (!m) return apiError(c, 404, "not_found", "No such org.");
+  // Org policy is Enterprise. Below it machines get no policy and drop the org's rules (fail open); the saved YAML
+  // stays and applies again after an upgrade.
+  if (!(await orgPlanAllows(c, m.org.id, "enterprise"))) return c.json({ yaml: null, updatedAt: null });
   const row = await d1(c.env.DB).first<{ yaml: string; updated_at: string }>(
     "SELECT yaml, updated_at FROM org_policies WHERE org_id = ?",
     m.org.id,
@@ -884,6 +971,8 @@ app.put(
     const m = await memberOrg(c);
     if (!m || !canManage(m.role))
       return apiError(c, 403, "forbidden", "Only owners and admins set the policy.");
+    const refusal = await planRefusal(c, m.org.id, "enterprise", "Org policies need");
+    if (refusal) return refusal;
     const { yaml } = c.req.valid("json");
     const { policy, error } = readPolicy(yaml);
     if (error) return apiError(c, 400, "invalid_policy", error);
@@ -931,6 +1020,8 @@ app.post(
   async (c) => {
     const m = await memberOrg(c);
     if (!m) return apiError(c, 404, "not_found", "No such org.");
+    const refusal = await planRefusal(c, m.org.id, "enterprise", "Org policies need");
+    if (refusal) return refusal;
     const body = c.req.valid("json");
     const yaml =
       body.yaml ??
@@ -958,6 +1049,8 @@ app.get("/orgs/:org/domains", requireAuth("read"), async (c) => {
   const m = await memberOrg(c);
   if (!m || !canManage(m.role))
     return apiError(c, 403, "forbidden", "Only owners and admins manage domains.");
+  const refusal = await planRefusal(c, m.org.id, "enterprise", "Verified domains need");
+  if (refusal) return refusal;
   const rows = await d1(c.env.DB).all<DomainRow>(
     "SELECT domain, token, created_at, verified_at FROM org_domains WHERE org_id = ? ORDER BY domain",
     m.org.id,
@@ -977,6 +1070,8 @@ app.post(
   async (c) => {
     const m = await memberOrg(c);
     if (!m || !canManageIdentity(m.role)) return apiError(c, 403, "forbidden", "Only owners manage domains.");
+    const refusal = await planRefusal(c, m.org.id, "enterprise", "Verified domains need");
+    if (refusal) return refusal;
     const db = d1(c.env.DB);
     const row = await addDomain(db, m.org.id, c.req.valid("json").domain, principal(c).userId);
     await appendAudit(db, m.org.id, "domain.add", principal(c).userId, { domain: row.domain });
@@ -987,6 +1082,8 @@ app.post(
 app.post("/orgs/:org/domains/:domain/verify", requireAuth("admin"), requireUnscoped, async (c) => {
   const m = await memberOrg(c);
   if (!m || !canManageIdentity(m.role)) return apiError(c, 403, "forbidden", "Only owners manage domains.");
+  const refusal = await planRefusal(c, m.org.id, "enterprise", "Verified domains need");
+  if (refusal) return refusal;
   const db = d1(c.env.DB);
   const row = await db.first<DomainRow>(
     "SELECT domain, token, created_at, verified_at FROM org_domains WHERE org_id = ? AND domain = ?",
@@ -1030,6 +1127,8 @@ app.route("/scim/v2", scim);
 app.get("/orgs/:org/scim", requireAuth("read"), async (c) => {
   const m = await memberOrg(c);
   if (!m || !canManage(m.role)) return apiError(c, 403, "forbidden", "Only owners and admins manage SCIM.");
+  const refusal = await planRefusal(c, m.org.id, "enterprise", "SCIM needs");
+  if (refusal) return refusal;
   const row = await d1(c.env.DB).first<{ created_at: string; last_used_at: string | null }>(
     "SELECT created_at, last_used_at FROM scim_tokens WHERE org_id = ?",
     m.org.id,
@@ -1045,6 +1144,8 @@ app.get("/orgs/:org/scim", requireAuth("read"), async (c) => {
 app.post("/orgs/:org/scim/token", requireAuth("admin"), requireUnscoped, async (c) => {
   const m = await memberOrg(c);
   if (!m || !canManageIdentity(m.role)) return apiError(c, 403, "forbidden", "Only owners manage SCIM.");
+  const refusal = await planRefusal(c, m.org.id, "enterprise", "SCIM needs");
+  if (refusal) return refusal;
   const db = d1(c.env.DB);
   const token = await createScimToken(db, m.org.id, principal(c).userId);
   await appendAudit(db, m.org.id, "scim.enable", principal(c).userId);
@@ -1077,6 +1178,8 @@ app.get(
     const m = await memberOrg(c);
     if (!m || !canManage(m.role))
       return apiError(c, 403, "forbidden", "Only owners and admins see the audit log.");
+    const refusal = await planRefusal(c, m.org.id, "enterprise", "The audit log needs");
+    if (refusal) return refusal;
     const q = c.req.valid("query");
     const db = d1(c.env.DB);
     return c.json({
@@ -1085,7 +1188,7 @@ app.get(
         ...(q.after !== undefined ? { afterSeq: q.after } : {}),
         ...(q.type ? { type: q.type } : {}),
       }),
-      retentionDays: await retentionDays(db, m.org.id),
+      retentionDays: await retentionDays(db, m.org.id, await orgPlan(c.env, db, m.org.id)),
     });
   },
 );
@@ -1111,6 +1214,8 @@ app.get(
     const m = await memberOrg(c);
     if (!m || !canManage(m.role))
       return apiError(c, 403, "forbidden", "Only owners and admins see the audit log.");
+    const refusal = await planRefusal(c, m.org.id, "enterprise", "The audit log needs");
+    if (refusal) return refusal;
     const { after, hash } = c.req.valid("query");
     if ((after === undefined) !== (hash === undefined))
       return apiError(
@@ -1146,6 +1251,8 @@ app.get(
     const m = await memberOrg(c);
     if (!m || !canManage(m.role))
       return apiError(c, 403, "forbidden", "Only owners and admins see the audit log.");
+    const refusal = await planRefusal(c, m.org.id, "enterprise", "The audit log needs");
+    if (refusal) return refusal;
     const { format, after: from } = c.req.valid("query");
     const db = d1(c.env.DB);
     const events = [];
@@ -1181,6 +1288,8 @@ app.put(
   async (c) => {
     const m = await memberOrg(c);
     if (!m || m.role !== "owner") return apiError(c, 403, "forbidden", "Only owners change audit retention.");
+    const refusal = await planRefusal(c, m.org.id, "enterprise", "Audit retention needs");
+    if (refusal) return refusal;
     const db = d1(c.env.DB);
     const { retentionDays: days } = c.req.valid("json");
     await setRetention(db, m.org.id, days);
@@ -1327,6 +1436,8 @@ app.post(
   async (c) => {
     const repo = await memberRepo(c);
     if (!repo) return apiError(c, 404, "not_found", "No such repository.");
+    const refusal = await planRefusal(c, repo.org_id, "team", "CI reports in the dashboard need");
+    if (refusal) return refusal;
     const body = c.req.valid("json");
     // Stored with the report (no schema change); the list route hands it back as the row's own field.
     const json = JSON.stringify(body.triage ? { ...body.report, triage: body.triage } : body.report);
@@ -1373,6 +1484,8 @@ app.post(
 app.get("/repos/:repoId/ci-reports", requireAuth("read"), async (c) => {
   const repo = await memberRepo(c);
   if (!repo) return apiError(c, 404, "not_found", "No such repository.");
+  const refusal = await planRefusal(c, repo.org_id, "team", "CI reports in the dashboard need");
+  if (refusal) return refusal;
   const rows = await latestCiReports(d1(c.env.DB), repo.id);
   return c.json({
     reports: rows.map(({ json, ...r }) => {
@@ -1432,10 +1545,9 @@ async function queueRepo(c: Context<App>) {
   const repo = await memberRepo(c);
   if (!repo) return apiError(c, 404, "not_found", "No such repository.");
   if (!(await orgPlanAllows(c, repo.org_id, "team")))
-    return apiError(
+    return planRequired(
       c,
-      403,
-      "plan_required",
+      "team",
       "The landing queue needs the Team plan (the trial has ended). The Action keeps running its checks.",
     );
   return repo;
@@ -1591,7 +1703,7 @@ app.get(
     const m = await memberOrg(c);
     if (!m) return apiError(c, 404, "not_found", "No such org.");
     if (!(await orgPlanAllows(c, m.org.id, "team")))
-      return apiError(c, 403, "plan_required", "The weekly report needs the Team plan.");
+      return planRequired(c, "team", "The weekly report needs the Team plan.");
     const range = isoWeek(c.req.valid("query").week, new Date());
     return c.json(await weeklyReport(d1(c.env.DB), m.org.id, range));
   },
@@ -1606,7 +1718,7 @@ app.get(
     if (!repo) return apiError(c, 404, "not_found", "No such repository.");
     const { days } = c.req.valid("query");
     if (days > 7 && !(await orgPlanAllows(c, repo.org_id, "team")))
-      return apiError(c, 403, "plan_required", "History beyond 7 days needs the Team plan.");
+      return planRequired(c, "team", "History beyond 7 days needs the Team plan.");
     return c.json({ days, ...(await historyStats(d1(c.env.DB), repo.id, days)) });
   },
 );
@@ -1774,6 +1886,8 @@ async function slackInstall(c: Context<App>, orgId: string) {
 app.get("/orgs/:org/slack", requireAuth("read"), async (c) => {
   const m = await memberOrg(c);
   if (!m) return apiError(c, 404, "not_found", "No such org.");
+  const refusal = await planRefusal(c, m.org.id, "team", "Slack needs");
+  if (refusal) return refusal;
   const i = await slackInstall(c, m.org.id);
   return c.json({
     available: Boolean(c.env.SLACK_CLIENT_ID && secretsKey(c.env.SECRETS_KEY)),
@@ -1792,6 +1906,8 @@ app.get("/orgs/:org/slack", requireAuth("read"), async (c) => {
 app.get("/orgs/:org/slack/install", requireAuth("admin"), requireUnscoped, async (c) => {
   const m = await memberOrg(c);
   if (!m || !canManage(m.role)) return apiError(c, 403, "forbidden", "Only owners and admins connect Slack.");
+  const refusal = await planRefusal(c, m.org.id, "team", "Slack needs");
+  if (refusal) return refusal;
   const key = secretsKey(c.env.SECRETS_KEY);
   if (!c.env.SLACK_CLIENT_ID || !key)
     return apiError(c, 500, "not_configured", "Slack isn't configured on this server.");
@@ -1851,6 +1967,10 @@ app.get(
     const role = await roleIn(db, orgId, caller.userId);
     if (!org || !role || !canManage(role))
       return apiError(c, 403, "forbidden", "Only owners and admins connect Slack.");
+    // An install started on Team can be finished up to 10 minutes later: check the plan again, so no bot token is
+    // stored for an org that can't use it.
+    const refusal = await planRefusal(c, orgId, "team", "Slack needs");
+    if (refusal) return refusal;
     const res = await fetch(`${e.SLACK_API_URL ?? "https://slack.com/api"}/oauth.v2.access`, {
       method: "POST",
       headers: {
@@ -1884,6 +2004,8 @@ app.get("/orgs/:org/slack/channels", requireAuth("read"), async (c) => {
   // Listing the workspace's channels is part of connecting Slack: owners and admins only.
   if (!m || !canManage(m.role))
     return apiError(c, 403, "forbidden", "Only owners and admins can list channels.");
+  const refusal = await planRefusal(c, m.org.id, "team", "Slack needs");
+  if (refusal) return refusal;
   const i = await slackInstall(c, m.org.id);
   const key = secretsKey(c.env.SECRETS_KEY);
   if (!i || !key) return apiError(c, 404, "not_found", "Slack isn't connected.");
@@ -1920,6 +2042,8 @@ app.patch(
     const m = await memberOrg(c);
     if (!m || !canManage(m.role))
       return apiError(c, 403, "forbidden", "Only owners and admins change Slack settings.");
+    const refusal = await planRefusal(c, m.org.id, "team", "Slack needs");
+    if (refusal) return refusal;
     if (!(await slackInstall(c, m.org.id))) return apiError(c, 404, "not_found", "Slack isn't connected.");
     const { channel, settings } = c.req.valid("json");
     const db = d1(c.env.DB);
@@ -1961,6 +2085,8 @@ const ssoRedirectUri = (c: Context<App>) => `${c.env.API_URL}/v1/auth/sso/callba
 app.get("/orgs/:org/sso", requireAuth("read"), async (c) => {
   const m = await memberOrg(c);
   if (!m) return apiError(c, 404, "not_found", "No such org.");
+  const refusal = await planRefusal(c, m.org.id, "enterprise", "SSO needs");
+  if (refusal) return refusal;
   const conn = await ssoConnection(d1(c.env.DB), m.org.id);
   return c.json({
     available: Boolean(secretsKey(c.env.SECRETS_KEY)),
@@ -2007,6 +2133,8 @@ app.put(
   async (c) => {
     const m = await memberOrg(c);
     if (!m || !canManageIdentity(m.role)) return apiError(c, 403, "forbidden", "Only owners configure SSO.");
+    const refusal = await planRefusal(c, m.org.id, "enterprise", "SSO needs");
+    if (refusal) return refusal;
     const key = secretsKey(c.env.SECRETS_KEY);
     if (!key) return apiError(c, 500, "not_configured", "SSO isn't configured on this server.");
     const body = c.req.valid("json");

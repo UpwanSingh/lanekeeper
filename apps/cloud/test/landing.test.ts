@@ -180,6 +180,7 @@ describe("landing queue API", () => {
       events: { pr: number; state: string; attempts: number }[];
     };
     expect(events.events).toEqual([expect.objectContaining({ pr: 1, state: "landed", attempts: 1 })]);
+    await cloud.setPlan("land", "enterprise"); // reading the audit log is Enterprise
     const audit = (await (await owner.call("GET", "/v1/orgs/land/audit")).json()) as {
       events: { type: string }[];
     };

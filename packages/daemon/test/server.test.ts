@@ -91,7 +91,8 @@ describe("daemon over IPC", () => {
     await callDaemon(repo.dir, "checkEdit", params);
     const times: number[] = [];
     let result: { introduced: { rule: string }[] } | undefined;
-    for (let i = 0; i < 20; i++) {
+    // 60 calls, so the 95th percentile is a real one (with 20, index 19 was the slowest call, not p95).
+    for (let i = 0; i < 60; i++) {
       const t = performance.now();
       result = (await callDaemon(repo.dir, "checkEdit", params)) as { introduced: { rule: string }[] };
       times.push(performance.now() - t);

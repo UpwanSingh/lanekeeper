@@ -2,9 +2,9 @@
 import { SITE } from "../data/site.ts";
 import Page from "../layouts/Page.astro";
 ---
-<Page title="Privacy policy" description="Lanekeeper's privacy policy: what the website, the free local tools and the team service collect, why, and what we never collect." updated="November 28, 2026">
+<Page title="Privacy policy" description="Lanekeeper's privacy policy: what the website, the free local tools and the team service collect, why, and what we never collect." updated="December 6, 2026">
   <p>
-    <strong>Effective date:</strong> November 28, 2026. Lanekeeper is operated by Upwan Singh ("we", "us").
+    <strong>Effective date:</strong> December 6, 2026. Lanekeeper is operated by Upwan Singh ("we", "us").
     This policy explains what personal data we process when you use the website, the free tools and the paid
     team service, why we process it, and what choices you have.
   </p>
@@ -53,7 +53,8 @@ import Page from "../layouts/Page.astro";
       <tr>
         <td>Service logs</td>
         <td>Request method, route pattern, status code, response time, request id. Never the request body,
-            query string, IP address or cookies.</td>
+            query string or cookies. Our own logs don't record IP addresses (Cloudflare, our host, may log them
+            for security, as in section 3).</td>
         <td>Legitimate interest (Art. 6(1)(f)): security and reliability</td>
       </tr>
       <tr>
@@ -85,9 +86,18 @@ import Page from "../layouts/Page.astro";
     <li><strong>PostHog</strong> (anonymous analytics, when configured) — San Francisco, USA</li>
   </ul>
   <p>
+    Two services are chosen by your organization, not by us. If your organization connects Slack, alerts are
+    posted to the channel it picks: repository names, pull request numbers, lane labels, rule names and symbol
+    names, never code. That happens under your organization's agreement with Slack. If it sets up SSO through
+    its own WorkOS account or OpenID provider, sign-in details (name, email, the provider's user id) come to us
+    from that provider.
+  </p>
+  <p>
     Each sub-processor is under a data processing agreement that requires it to protect your data and use it
-    only on our instructions. We will update this list and notify account owners by email before adding a new
-    sub-processor.
+    only on our instructions. Paddle is the exception: as merchant of record it sells you the subscription
+    itself, so it processes your payment and billing details as an independent controller under
+    <a href="https://www.paddle.com/legal/privacy">its own privacy policy</a>. We will update this list and
+    notify account owners by email before adding a new sub-processor.
   </p>
 
   <h2>5. International transfers</h2>
@@ -99,16 +109,27 @@ import Page from "../layouts/Page.astro";
 
   <h2>6. Retention</h2>
   <ul>
-    <li>Service logs: 30 days.</li>
+    <li>Service logs: at most 30 days.</li>
     <li>Team clash history: 90 days.</li>
     <li>Enterprise audit logs: as long as the contract says (one year by default).</li>
     <li>Account data: until you delete your account or organization.</li>
     <li>Billing records: as long as tax law requires (typically 7 years).</li>
   </ul>
   <p>
-    Deleting an organization removes its data from active systems within 30 days. Backups are purged within
-    90 days.
+    You can download a copy of your data or delete your account on the dashboard's account page (select your
+    username at the top), and an owner can delete an organization under Settings. You can also ask by email at
+    <a href={`mailto:${SITE.email.privacy}`}>{SITE.email.privacy}</a>. Deleting removes the data from our
+    active systems right away; it leaves our database backups within 30 days. Two things stay:
   </p>
+  <ul>
+    <li>
+      a keyed hash of your GitHub account id (not the id, and nothing else), so that deleting and signing up
+      again doesn't start another free trial;
+    </li>
+    <li>
+      entries you made in other organizations' audit logs, for those organizations' retention period.
+    </li>
+  </ul>
 
   <h2>7. Your rights</h2>
   <p>Depending on where you live, you may have the right to:</p>
@@ -116,11 +137,17 @@ import Page from "../layouts/Page.astro";
     <li><strong>Access</strong> the personal data we hold about you;</li>
     <li><strong>Correct</strong> inaccurate data;</li>
     <li><strong>Delete</strong> your data ("right to be forgotten");</li>
-    <li><strong>Export</strong> your data in a portable format;</li>
+    <li><strong>Export</strong> your data in a portable format (JSON, from the account page);</li>
     <li><strong>Object to</strong> or <strong>restrict</strong> processing based on legitimate interest;</li>
     <li><strong>Withdraw consent</strong> at any time, where processing is based on consent;</li>
     <li><strong>Lodge a complaint</strong> with your local data protection authority.</li>
   </ul>
+  <p>
+    <strong>India (DPDP Act, 2023):</strong> you can ask for a summary of the personal data we process and who
+    we share it with, have it corrected, completed, updated or erased, and nominate someone to exercise these
+    rights if you die or become incapacitated. Bring a grievance to us first (see the contact below); if we
+    don't resolve it, you can complain to the Data Protection Board of India.
+  </p>
   <p>
     <strong>California residents (CCPA/CPRA):</strong> you have the right to know what personal information we
     collect, to request its deletion, and to opt out of its sale. We do not sell personal information. To
@@ -148,10 +175,14 @@ import Page from "../layouts/Page.astro";
     policy.
   </p>
 
-  <h2>Contact</h2>
+  <h2>Contact and grievances</h2>
   <p>
     For privacy questions, data requests, or to exercise any right, email
     <a href={`mailto:${SITE.email.privacy}`}>{SITE.email.privacy}</a>. We will confirm receipt and
     respond within the timeframe your jurisdiction requires.
+  </p>
+  <p>
+    <strong>Grievance officer:</strong> Upwan Singh, owner, <a href={`mailto:${SITE.email.privacy}`}>{SITE.email.privacy}</a>.
+    We acknowledge a grievance within 48 hours and resolve it within one month of receiving it.
   </p>
 </Page>

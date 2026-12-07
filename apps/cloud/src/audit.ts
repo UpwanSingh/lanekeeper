@@ -4,9 +4,10 @@
 import { canonicalJson } from "@lanekeeper/protocol";
 import { sha256Hex } from "@lanekeeper/protocol/hash";
 import type { AppEnv } from "./auth.ts";
-import { effectivePlan } from "./billing/state.ts";
+import type { Plan } from "./billing/state.ts";
 import { type Db, d1 } from "./db.ts";
-import { getBilling, historyDays, pruneHistory } from "./store.ts";
+import { orgPlan } from "./plans.ts";
+import { historyDays, pruneHistory } from "./store.ts";
 
 export const GENESIS = "0".repeat(64);
 
@@ -231,14 +232,20 @@ export const auditJsonl = (events: AuditEvent[]) =>
     )
     .join("\n") + (events.length ? "\n" : "");
 
-/** How long the org keeps events: the owner's choice, else 365 days on Enterprise and 90 on other plans. */
-export async function retentionDays(db: Db, orgId: string): Promise<number> {
+/**
+ * How long the org keeps events. On Enterprise: the owner's choice, else 365 days. Below it (a downgrade): 90 days,
+ * or the owner's shorter choice; a longer one waits for Enterprise to apply again.
+ */
+export function retentionFor(plan: Plan, chosen: number | null): number {
+  return plan === "enterprise" ? (chosen ?? 365) : Math.min(chosen ?? 90, 90);
+}
+
+export async function retentionDays(db: Db, orgId: string, plan: Plan): Promise<number> {
   const s = await db.first<{ retention_days: number | null }>(
     "SELECT retention_days FROM audit_state WHERE org_id = ?",
     orgId,
   );
-  if (s?.retention_days) return s.retention_days;
-  return effectivePlan(await getBilling(db, orgId), new Date().toISOString()) === "enterprise" ? 365 : 90;
+  return retentionFor(plan, s?.retention_days ?? null);
 }
 
 export async function setRetention(db: Db, orgId: string, days: number): Promise<void> {
@@ -277,6 +284,7 @@ export async function auditDaily(
   archive: AuditArchive | undefined,
   now = new Date(),
   budget = DAILY_BUDGET,
+  env: Pick<AppEnv, "SELF_HOSTED"> = {},
 ): Promise<{ done: number; remaining: boolean }> {
   const today = now.toISOString().slice(0, 10);
   const batch = Math.max(1, Math.floor(budget / ORG_FINISH_COST));
@@ -329,8 +337,8 @@ export async function auditDaily(
           from = nextDay(day);
         }
       }
-      const plan = effectivePlan(await getBilling(db, o.org_id), now.toISOString());
-      const days = o.retention_days ?? (plan === "enterprise" ? 365 : 90);
+      const plan = await orgPlan(env, db, o.org_id, now);
+      const days = retentionFor(plan, o.retention_days);
       spent += 3;
       const cutoff = new Date(now.getTime() - days * 86_400_000).toISOString();
       const last = await db.first<{ seq: number; hash: string }>(

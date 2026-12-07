@@ -6,7 +6,16 @@
 //   BUN=/path/to/bun node scripts/release/dry-run.ts [--skip-binaries] [--skip-docker]
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -83,7 +92,7 @@ const licenseDir = mkdtempSync(join(tmpdir(), "lk-action-license-"));
 writeFileSync(join(licenseDir, "LICENSE"), readFileSync(join(root, "LICENSE"), "utf8"));
 writeFileSync(
   join(licenseDir, "NOTICE"),
-  "Lanekeeper\nCopyright 2026 Upwan Singh\n\nLicensed under the Apache License, Version 2.0 (see LICENSE).\n",
+  "Lanekeeper\nCopyright 2026 Upwan Singh\n\nLicensed under the Apache License, Version 2.0 (see LICENSE).\nThe third-party software it bundles, and their licenses: dist/THIRD-PARTY-NOTICES.md.\n",
 );
 run("tar", [
   "-czf",
@@ -126,6 +135,10 @@ if (!args.has("--skip-binaries")) {
     );
     console.log(`${relative(root, file)}  ${(statSync(file).size / 1e6).toFixed(0)} MB`);
   }
+  // The binaries inline the CLI's dependencies; their licenses ship as a release asset beside them (the npm
+  // package and the Action bundle carry the same file in dist/).
+  mkdirSync(join(out, "notices"), { recursive: true });
+  copyFileSync(join(dist, "THIRD-PARTY-NOTICES.md"), join(out, "notices", "THIRD-PARTY-NOTICES.md"));
 }
 
 let image: string | null = null;
