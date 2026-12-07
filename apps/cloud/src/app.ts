@@ -4,6 +4,7 @@ import {
   AgentKindSchema,
   type LandingQueue,
   LandingQueueSchema,
+  RepoSurfaceSchema,
   TelemetryEventSchema,
   TriageReportSchema,
 } from "@lanekeeper/protocol";
@@ -146,6 +147,7 @@ import {
   userExport,
   userOrgs,
 } from "./store.ts";
+import { repoConsumers, storeSurface } from "./surfaces.ts";
 import { trialSummary } from "./trial.ts";
 import {
   budgetStatus,
@@ -286,12 +288,23 @@ app.use("*", (c, next) =>
  * well under it; a bigger body is refused before it is read, so it can't tie up memory on either host.
  */
 export const MAX_BODY_BYTES = 1024 * 1024;
-app.use(
-  "*",
+/**
+ * A repository's surface (ADR 0037) is the one larger body: up to 5,000 public symbols and 20,000 consumer uses, a few
+ * megabytes at those caps. Only `PUT /v1/repos/:id/surface` gets this limit.
+ */
+export const MAX_SURFACE_BYTES = 8 * 1024 * 1024;
+const limitTo = (maxSize: number) =>
   bodyLimit({
-    maxSize: MAX_BODY_BYTES,
-    onError: (c) => apiError(c, 413, "too_large", `Request bodies are limited to ${MAX_BODY_BYTES} bytes.`),
-  }),
+    maxSize,
+    onError: (c) => apiError(c, 413, "too_large", `Request bodies are limited to ${maxSize} bytes.`),
+  });
+const defaultLimit = limitTo(MAX_BODY_BYTES);
+const surfaceLimit = limitTo(MAX_SURFACE_BYTES);
+app.use("*", (c, next) =>
+  (c.req.method === "PUT" && /^\/v1\/repos\/[^/]+\/surface$/.test(c.req.path) ? surfaceLimit : defaultLimit)(
+    c,
+    next,
+  ),
 );
 
 app.use("*", edgeRateLimit());
@@ -857,6 +870,32 @@ app.get("/orgs/:org/trial", requireAuth("read"), async (c) => {
 });
 
 // ---- team cost (PLAN.md §25): usage uploads, rollups, budgets
+
+// ---- surfaces across repositories (ADR 0037): each repository's base-branch surface, and who consumes it
+
+app.put("/repos/:repoId/surface", requireAuth("sync", "ci"), json(RepoSurfaceSchema), async (c) => {
+  const repo = await memberRepo(c);
+  if (!repo) return apiError(c, 404, "not_found", "No such repository.");
+  // Clashes across repositories are a Team feature: below it uploads are accepted and dropped (nothing to retry).
+  if (!(await orgPlanAllows(c, repo.org_id, "team"))) return c.json({ ok: true, stored: false });
+  const r = await storeSurface(d1(c.env.DB), repo, c.req.valid("json"));
+  // Producer rooms whose consumers may have changed reload them; a room that can't be told reloads on its TTL.
+  for (const id of r.affected)
+    await c.env.ROOM.getByName(id)
+      .surfaceChanged()
+      .catch((err: unknown) =>
+        console.error(`surface: room ${id}: ${err instanceof Error ? err.message : String(err)}`),
+      );
+  return c.json({ ok: true, stored: r.stored });
+});
+
+app.get("/repos/:repoId/consumers", requireAuth("read", "sync", "ci"), async (c) => {
+  const repo = await memberRepo(c);
+  if (!repo) return apiError(c, 404, "not_found", "No such repository.");
+  const refusal = await planRefusal(c, repo.org_id, "team", "Clashes across repositories need");
+  if (refusal) return refusal;
+  return c.json(await repoConsumers(d1(c.env.DB), repo.id));
+});
 
 app.post("/repos/:repoId/usage", requireAuth("sync"), json(UsageUploadSchema), async (c) => {
   const repo = await memberRepo(c);
