@@ -1,7 +1,7 @@
 ---
 title: Cost tracking
 description: "Estimated model cost from agent transcripts and reported usage, per session, lane, agent, day and model, with your own rates and team budgets."
-availability: CLI; team rollups and budgets on the Team plan
+availability: CLI; organization rollups and budgets on the Enterprise plan
 ---
 
 Lanekeeper reads the token usage Claude Code records in each session's transcript and turns it into an estimated
@@ -63,6 +63,9 @@ twice.
 Owners and admins set monthly budgets there, for the whole organization or one repository. The first time a budget
 passes 80%, and again at 100%, in a month, Lanekeeper posts to the organization's Slack channel (turn it off under
 Settings, Slack).
+
+The organization rollup and budgets are part of the Enterprise plan. On any other plan, the service doesn't keep
+what machines upload; the CLI's own `lk usage` keeps working everywhere, on every plan.
 
 ## Not yet
 
