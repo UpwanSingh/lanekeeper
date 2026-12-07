@@ -1,8 +1,38 @@
 // Every view's loading, empty and error states (PLAN.md §20): skeletons shaped like the page, an empty state that
 // says what to run, and errors that say what failed with a way to retry.
 import { useState } from "react";
-import { ApiError, SSO_START_URL } from "../api.ts";
+import { ApiError, type PaidPlan, SSO_START_URL } from "../api.ts";
 import type { Resource } from "../data.ts";
+import { navigate } from "../router.ts";
+
+const SALES = "mailto:sales@lanekeeper.dev";
+
+/**
+ * A feature the org's plan doesn't include (the API's 403 `plan_required`): what it needs and the way to get it,
+ * not an error with a retry. Team links to the org's billing settings; Enterprise to sales.
+ */
+export function PlanNotice({ plan, message, orgSlug }: { plan: PaidPlan; message: string; orgSlug: string }) {
+  const billing = `/${orgSlug}/settings#billing`;
+  return (
+    <div className="empty plan-notice">
+      <p>{message}</p>
+      {plan === "enterprise" ? (
+        <a href={SALES}>Talk to us about Enterprise</a>
+      ) : (
+        <a
+          href={billing}
+          onClick={(e) => {
+            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+            e.preventDefault();
+            navigate(billing);
+          }}
+        >
+          See billing
+        </a>
+      )}
+    </div>
+  );
+}
 
 export function Skeleton({ width = "100%", height = 16 }: { width?: number | string; height?: number }) {
   return <span className="skeleton" style={{ width, height }} aria-hidden="true" />;
@@ -64,6 +94,14 @@ export function Empty({ children, command }: { children: React.ReactNode; comman
 }
 
 export function ErrorState({ error, retry }: { error: Error; retry?: () => void }) {
+  if (error instanceof ApiError && error.code === "plan_required")
+    return (
+      <PlanNotice
+        plan={error.plan ?? "team"}
+        message={error.message}
+        orgSlug={window.location.pathname.split("/")[1] ?? ""}
+      />
+    );
   const what =
     error instanceof ApiError && error.code === "offline"
       ? "Lanekeeper's API isn't reachable. Check your connection; the page retries when you ask."

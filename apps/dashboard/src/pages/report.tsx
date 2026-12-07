@@ -2,10 +2,10 @@
 // repository, and the hours-saved estimate always shown next to its formula and inputs. Team plan.
 import { useState } from "react";
 import { ApiError, api, type Org, type WeeklyReport, WeeklyReportSchema } from "../api.ts";
-import { A, link } from "../app.tsx";
+import { link } from "../app.tsx";
 import { useResource } from "../data.ts";
 import { useLocation } from "../router.ts";
-import { Empty, Load, Skeleton } from "../ui/states.tsx";
+import { Empty, Load, PlanNotice, Skeleton } from "../ui/states.tsx";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -131,10 +131,7 @@ export function ReportPage({ org }: { org: Org }) {
   );
   if (report.state === "error" && report.error instanceof ApiError && report.error.code === "plan_required")
     return (
-      <div className="error" role="alert">
-        <p>The weekly report is part of the Team plan.</p>
-        <A to={`/${org.slug}/settings#billing`}>See billing</A>
-      </div>
+      <PlanNotice plan="team" message="The weekly report is part of the Team plan." orgSlug={org.slug} />
     );
   const today = new Date().toISOString().slice(0, 10);
   return (
