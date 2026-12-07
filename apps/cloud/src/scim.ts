@@ -8,6 +8,7 @@ import { appendAudit } from "./audit.ts";
 import type { App } from "./auth.ts";
 import { newId, newSecret, sha256Hex } from "./crypto.ts";
 import { type Db, d1 } from "./db.ts";
+import { orgPlanAllows } from "./plans.ts";
 import { lastUsedStale, removeMember } from "./store.ts";
 
 const USER_SCHEMA = "urn:ietf:params:scim:schemas:core:2.0:User";
@@ -218,6 +219,9 @@ scim.use("*", async (c, next) => {
     await sha256Hex(token),
   );
   if (!row) return scimError(401, "This SCIM token isn't valid (it may have been replaced).");
+  // SCIM is Enterprise: after a downgrade the identity provider is refused, and members stay as they are.
+  if (!(await orgPlanAllows(c.env, db, row.org_id, "enterprise")))
+    return scimError(403, "SCIM needs the Enterprise plan.");
   c.set("scimOrg", row.org_id);
   c.set("orgId", row.org_id);
   if (lastUsedStale(row.last_used_at))

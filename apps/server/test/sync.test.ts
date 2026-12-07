@@ -207,7 +207,7 @@ describe("team sync through the self-hosted server", () => {
     await until("A reconnects after the restart", () => a.sync.state === "online", 10_000);
   }, 60_000);
 
-  it("closes a live room socket once the org's Team plan has lapsed", async () => {
+  it("keeps a live room socket open past the trial: a self-hosted server's orgs are Enterprise", async () => {
     const ws = new WebSocket(`${server.url.replace("http", "ws")}/v1/repos/${repoId}/room`, {
       headers: { Authorization: `Bearer ${token}` },
     } as never);
@@ -215,8 +215,15 @@ describe("team sync through the self-hosted server", () => {
       ws.addEventListener("open", () => resolve());
       ws.addEventListener("error", () => reject(new Error("room refused")));
     });
-    const closed = new Promise<number>((resolve) => ws.addEventListener("close", (e) => resolve(e.code)));
-    // The trial ends; the socket opened while it ran finds out at its next access re-check (every 60 s).
+    let closedWith: number | null = null;
+    ws.addEventListener("close", (e) => (closedWith = e.code));
+    const pong = new Promise<void>((resolve) =>
+      ws.addEventListener("message", (e) => {
+        if ((JSON.parse(String(e.data)) as { type: string; id?: string }).id === "p-after-trial") resolve();
+      }),
+    );
+    // The trial would have ended; the next access re-check (every 60 s) still finds the org allowed, because the
+    // license sets seats here, not features (there's no billing provider to renew a plan).
     const db = server.env.DB as unknown as {
       prepare(q: string): { bind(...p: unknown[]): { run(): Promise<unknown> } };
     };
@@ -228,9 +235,11 @@ describe("team sync through the self-hosted server", () => {
     try {
       vi.setSystemTime(Date.now() + 61_000);
       ws.send(JSON.stringify({ type: "ping", id: "p-after-trial" }));
-      expect(await closed).toBe(4002);
+      await pong;
+      expect(closedWith).toBeNull();
     } finally {
       vi.useRealTimers();
+      ws.close();
     }
   });
 

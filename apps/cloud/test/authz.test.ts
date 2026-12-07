@@ -113,6 +113,7 @@ async function orgWithAdmin(slug: string, ids: [number, number]) {
   const owner = await cloud.signIn(ids[0], `${slug}-own`);
   const admin = await cloud.signIn(ids[1], `${slug}-adm`);
   expect((await owner.call("POST", "/v1/orgs", { slug, name: slug })).status).toBe(201);
+  await cloud.setPlan(slug, "enterprise"); // SSO, SCIM and domains are Enterprise
   const { token } = await invite(owner, slug, `${slug}-adm`, "admin");
   expect((await admin.call("POST", "/v1/invites/accept", { token })).status).toBe(200);
   return { owner, admin };
@@ -204,6 +205,7 @@ describe("SSO, SCIM and domains: owners only (AUTHZ-1)", () => {
   it("links a provisioned person only to the issuer they were provisioned under, even after the owner repoints SSO", async () => {
     const owner = await cloud.signIn(84101, "bind-own");
     expect((await owner.call("POST", "/v1/orgs", { slug: "bind", name: "Bind" })).status).toBe(201);
+    await cloud.setPlan("bind", "enterprise"); // SSO, SCIM and domains are Enterprise
     expect((await owner.call("PUT", "/v1/orgs/bind/sso", connection(idpA, "bind.example"))).status).toBe(200);
     const token = await scimToken(owner, "bind");
     expect((await scim(token, "POST", "/Users", { userName: "cto@bind.example", active: true })).status).toBe(
@@ -229,6 +231,7 @@ describe("SSO, SCIM and domains: owners only (AUTHZ-1)", () => {
   it("lets the org's first SSO connection adopt people the directory provisioned before SSO existed", async () => {
     const owner = await cloud.signIn(84201, "early-own");
     expect((await owner.call("POST", "/v1/orgs", { slug: "early", name: "Early" })).status).toBe(201);
+    await cloud.setPlan("early", "enterprise"); // SSO, SCIM and domains are Enterprise
     const token = await scimToken(owner, "early");
     expect(
       (await scim(token, "POST", "/Users", { userName: "ann@early.example", active: true })).status,
@@ -306,6 +309,7 @@ describe("invites (AUTHZ-4, AUTHZ-6)", () => {
     // An attacker's own org with SSO through their IdP, and a directory user named like the victim's GitHub login.
     const a = await cloud.signIn(83001, "mallory");
     expect((await a.call("POST", "/v1/orgs", { slug: "evil", name: "Evil" })).status).toBe(201);
+    await cloud.setPlan("evil", "enterprise"); // SSO, SCIM and domains are Enterprise
     expect((await a.call("PUT", "/v1/orgs/evil/sso", connection(idpA, "evil.example"))).status).toBe(200);
     const token = await scimToken(a, "evil");
     const created = (await (
@@ -327,6 +331,7 @@ describe("invites (AUTHZ-4, AUTHZ-6)", () => {
     // The victim org invites the real GitHub user victim-gh, and the link leaks.
     const vo = await cloud.signIn(83002, "victimowner");
     expect((await vo.call("POST", "/v1/orgs", { slug: "victimorg", name: "V" })).status).toBe(201);
+    await cloud.setPlan("victimorg", "enterprise"); // SSO, SCIM and domains are Enterprise
     const inv = await invite(vo, "victimorg", "victim-gh", "admin");
     const accepted = await fetch(`${cloud.url}/v1/invites/accept`, {
       method: "POST",

@@ -35,6 +35,7 @@ beforeAll(async () => {
   });
   owner = await cloud.signIn(9401, "wren");
   await owner.call("POST", "/v1/orgs", { slug: "acme", name: "Acme" });
+  await cloud.setPlan("acme", "enterprise"); // its Enterprise features are what this tests
 }, 120_000);
 afterAll(async () => {
   await cloud?.close();

@@ -14,12 +14,13 @@ import { Room, type RoomOutput, type RoomSnapshot } from "@lanekeeper/room";
 import { rulesConfigFrom } from "@lanekeeper/rules";
 import { appendAuditMany, auditFromEnv } from "./audit.ts";
 import type { AppEnv } from "./auth.ts";
-import { effectivePlan, planAllows } from "./billing/state.ts";
+import { type Plan, planAllows } from "./billing/state.ts";
 import { d1 } from "./db.ts";
 import { reportError } from "./errors.ts";
+import { orgPlan } from "./plans.ts";
 import { tokenBucket } from "./ratelimit.ts";
 import { clashMessage, notify } from "./slack.ts";
-import { getBilling, markActiveDev, recordClashes } from "./store.ts";
+import { markActiveDev, recordClashes } from "./store.ts";
 
 /** Per-socket identity (on Cloudflare it survives hibernation, so it stays small: ≤ 16 KiB). */
 export interface Attachment {
@@ -157,7 +158,7 @@ export class RoomCore {
   private readonly userLimit = tokenBucket(USER_MESSAGE_BURST, USER_MESSAGES_PER_SEC);
   private readonly userBytes = byteBudget(USER_BYTES_BURST, USER_BYTES_PER_SEC);
   /** The org's plan as last checked (one org per room), reused for every socket within a re-check window. */
-  private plan: { orgId: string; at: number; ok: boolean } | null = null;
+  private plan: { orgId: string; at: number; plan: Plan } | null = null;
   /** When clash records last went to the database (0: never in this instance). */
   private flushedAt = 0;
   /** Orders clash_log writes, so a flush deletes only rows no later change replaced. */
@@ -388,11 +389,13 @@ export class RoomCore {
       await this.dropRevoked(att, row !== null);
       return false;
     }
-    if (row.enforced && row.role !== "owner" && row.sso !== att.orgId) {
+    const plan = await this.orgPlan(att.orgId, now);
+    // Enforced SSO is Enterprise: after a downgrade, GitHub sign-ins reach the room again (as on the API).
+    if (row.enforced && row.role !== "owner" && row.sso !== att.orgId && planAllows(plan, "enterprise")) {
       ws.close(4001, "this organization requires signing in with its SSO");
       return false;
     }
-    if (!(await this.planAllows(att.orgId, now))) {
+    if (!planAllows(plan, "team")) {
       ws.close(4002, "team sync needs the Team plan");
       return false;
     }
@@ -434,12 +437,12 @@ export class RoomCore {
     }
   }
 
-  private async planAllows(orgId: string, now: string): Promise<boolean> {
+  private async orgPlan(orgId: string, now: string): Promise<Plan> {
     const every = Number(this.host.env.ROOM_RECHECK_MS ?? RECHECK_MS);
-    if (this.plan?.orgId === orgId && Date.now() - this.plan.at < every) return this.plan.ok;
-    const ok = planAllows(effectivePlan(await getBilling(d1(this.host.env.DB), orgId), now), "team");
-    this.plan = { orgId, at: Date.now(), ok };
-    return ok;
+    if (this.plan?.orgId === orgId && Date.now() - this.plan.at < every) return this.plan.plan;
+    const plan = await orgPlan(this.host.env, d1(this.host.env.DB), orgId, new Date(now));
+    this.plan = { orgId, at: Date.now(), plan };
+    return plan;
   }
 
   /** stillAllowed, counting a failed check: past MAX_RECHECK_FAILURES in a row the socket is closed. */

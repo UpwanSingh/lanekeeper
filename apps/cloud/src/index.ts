@@ -20,6 +20,6 @@ export default {
       ctx.waitUntil(syncSeats(env));
       ctx.waitUntil(weeklyDigests(env));
     }
-    ctx.waitUntil(auditDaily(d1(env.DB), env.AUDIT_ARCHIVE));
+    ctx.waitUntil(auditDaily(d1(env.DB), env.AUDIT_ARCHIVE, new Date(), undefined, env));
   },
 } satisfies ExportedHandler<AppEnv>;
