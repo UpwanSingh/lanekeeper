@@ -173,6 +173,37 @@ describe("plan gating", () => {
     expect(await stored("p-ent")).toBe(1);
   });
 
+  it("won't finish a Slack install started on Team once the plan has lapsed", async () => {
+    const install = await fetch(`${cloud.url}/v1/orgs/p-team/slack/install`, {
+      headers: { Cookie: owner.cookie },
+      redirect: "manual",
+    });
+    expect(install.status).toBe(302);
+    const state = new URL(install.headers.get("location")!).searchParams.get("state")!;
+    const stateCookie = (install.headers.get("set-cookie") ?? "").split(";")[0]!;
+    await db.run(
+      "UPDATE subscriptions SET status = 'canceled' WHERE org_id = (SELECT id FROM orgs WHERE slug = 'p-team')",
+    );
+    try {
+      const callback = await fetch(
+        `${cloud.url}/v1/slack/oauth/callback?code=c&state=${encodeURIComponent(state)}`,
+        { headers: { Cookie: `${owner.cookie}; ${stateCookie}` }, redirect: "manual" },
+      );
+      expect(callback.status).toBe(403);
+      expect(((await callback.json()) as { error: { code: string; plan: string } }).error).toMatchObject({
+        code: "plan_required",
+        plan: "team",
+      });
+      expect(
+        await db.first(
+          "SELECT 1 FROM slack_installs WHERE org_id = (SELECT id FROM orgs WHERE slug = 'p-team')",
+        ),
+      ).toBeNull();
+    } finally {
+      await cloud.setPlan("p-team", "team");
+    }
+  });
+
   it("keeps the owner's retention on Enterprise, and at most 90 days below it", () => {
     expect(retentionFor("enterprise", null)).toBe(365);
     expect(retentionFor("enterprise", 730)).toBe(730);
