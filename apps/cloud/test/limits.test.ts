@@ -242,6 +242,7 @@ describe("history, reports and the daily job (AV-8)", () => {
   it("verifies the audit chain a page at a time", async () => {
     const s = await cloud.signIn(7401, "verifier");
     await s.call("POST", "/v1/orgs", { slug: "chain", name: "Chain" });
+    await cloud.setPlan("chain", "enterprise"); // the audit log is Enterprise
     const orgId = await orgIdOf("chain");
     await appendAuditMany(
       db,
@@ -266,6 +267,7 @@ describe("history, reports and the daily job (AV-8)", () => {
   it("exports at most 20,000 events per file, and the rest after it", async () => {
     const s = await cloud.signIn(7402, "exporter");
     await s.call("POST", "/v1/orgs", { slug: "big", name: "Big" });
+    await cloud.setPlan("big", "enterprise"); // the audit export is Enterprise
     const orgId = await orgIdOf("big");
     // Rows only (export doesn't verify): 20,001 events in one statement.
     await db.run(
@@ -299,6 +301,7 @@ describe("a weak SECRETS_KEY (CONFIG-5)", () => {
     expect(await (await fetch(`${weak.url}/v1/auth/config`)).json()).toMatchObject({ sso: false });
     const o = await weak.signIn(7501, "weak");
     await o.call("POST", "/v1/orgs", { slug: "weak", name: "Weak" });
+    await weak.setPlan("weak", "enterprise"); // SSO is Enterprise: the plan mustn't be what turns it off
     expect(await (await o.call("GET", "/v1/orgs/weak/sso")).json()).toMatchObject({ available: false });
     expect(await (await o.call("GET", "/v1/orgs/weak/slack")).json()).toMatchObject({ available: false });
     const put = await o.call("PUT", "/v1/orgs/weak/sso", {

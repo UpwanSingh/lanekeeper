@@ -1,11 +1,10 @@
 // The weekly Slack digest (M19): on Mondays the daily run sends every org with Slack connected and the Team plan
 // last week's team report (digestMessage), once per org and week.
 import type { AppEnv } from "./auth.ts";
-import { effectivePlan, planAllows } from "./billing/state.ts";
 import { d1 } from "./db.ts";
+import { orgPlanAllows } from "./plans.ts";
 import { isoWeek, weeklyReport } from "./report.ts";
 import { digestMessage, notify } from "./slack.ts";
-import { getBilling } from "./store.ts";
 
 /** Sends last week's digests when `now` is a Monday (UTC); returns how many were posted. */
 export async function weeklyDigests(env: AppEnv, now = new Date()): Promise<number> {
@@ -18,7 +17,7 @@ export async function weeklyDigests(env: AppEnv, now = new Date()): Promise<numb
   let sent = 0;
   for (const org of orgs) {
     try {
-      if (!planAllows(effectivePlan(await getBilling(db, org.id), now.toISOString()), "team")) continue;
+      if (!(await orgPlanAllows(env, db, org.id, "team"))) continue;
       const message = digestMessage(
         await weeklyReport(db, org.id, range),
         `${env.APP_URL}/${org.slug}/report?week=${range.week}`,

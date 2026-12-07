@@ -104,11 +104,11 @@ describe("self-hosted Lanekeeper server", () => {
     ).repo;
     expect(repo.id).toMatch(/.+/);
 
-    // A new org starts on the 14-day Team trial even on the self-host.
+    // Every org on the self-host is Enterprise (the license sets seats, not features), trial or not.
     const billing = (await (await owner.call("GET", "/v1/orgs/acme/billing")).json()) as {
       billing: { effectivePlan: string; status: string };
     };
-    expect(billing.billing).toMatchObject({ effectivePlan: "team", status: "trialing" });
+    expect(billing.billing).toMatchObject({ effectivePlan: "enterprise", status: "trialing" });
 
     // No machine has synced yet: the overview's live counts are zero.
     const overview = (await (await owner.call("GET", "/v1/orgs/acme/overview")).json()) as {
