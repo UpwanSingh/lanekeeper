@@ -13,6 +13,7 @@ import { decryptSecret, newId, secretsKey } from "./crypto.ts";
 import { d1 } from "./db.ts";
 import { orgPlanAllows } from "./plans.ts";
 import type { WeeklyReport } from "./report.ts";
+import type { TrialSummary } from "./trial.ts";
 
 export const SLACK_SCOPES = ["chat:write", "channels:read"];
 
@@ -297,6 +298,75 @@ export function digestMessage(r: WeeklyReport, reportLink: string): SlackMessage
             url: reportLink,
             action_id: "open_report",
           },
+        ],
+      },
+    ],
+  };
+}
+
+/** What stops when a Team trial ends without a subscription (PLAN.md §22; plans.ts). */
+const TRIAL_STOPS =
+  "When it ends, team sync, Slack alerts, the landing queue, the dashboard's pull request checks and weekly report, and history beyond 7 days stop. Local tools keep working.";
+
+/**
+ * The trial reminder (trial.ts): when the trial ends and what Lanekeeper did since it began, from the weekly report's
+ * numbers, with a button to subscribe. With nothing synced yet it says how to start instead of showing zeros.
+ */
+export function trialMessage(t: TrialSummary, links: { subscribe: string; start: string }): SlackMessage {
+  const end = new Date(t.endsAt);
+  const when =
+    t.daysLeft <= 1
+      ? `within a day (${end.getUTCDate()} ${MONTHS[end.getUTCMonth()]})`
+      : `in ${t.daysLeft} days (${end.getUTCDate()} ${MONTHS[end.getUTCMonth()]})`;
+  const start = new Date(`${t.since}T00:00:00Z`);
+  const since = `${start.getUTCDate()} ${MONTHS[start.getUTCMonth()]}`;
+  const r = t.report;
+  const active = r.clashes.caught || r.landing.landed || r.checks.prsChecked;
+  const head = active
+    ? `Your Lanekeeper Team trial ends ${when}. So far: ${count(r.clashes.caught, "clash", "clashes")} caught (${r.clashes.high} high), ${count(r.landing.landed, "pull request")} landed, about ${r.hoursSaved.hours} hours saved.`
+    : `Your Lanekeeper Team trial ends ${when}, and no repository has synced yet.`;
+  const body = active
+    ? [
+        `*Your Team trial ends ${when}*`,
+        `*${count(r.clashes.caught, "clash", "clashes")} caught* since ${since}, ${r.clashes.high} high, ${r.clashes.resolved} resolved`,
+        `*${count(r.landing.landed, "pull request")} landed* by the queue`,
+        `${count(r.checks.prsChecked, "pull request")} checked, ${r.checks.breaks} broke another`,
+      ].join("\n")
+    : `*Your Team trial ends ${when}*\nLink a repository and run \`lk sync on\` on two machines to see what Lanekeeper catches between them.`;
+  const h = r.hoursSaved.inputs;
+  return {
+    text: head.slice(0, 3000),
+    blocks: [
+      { type: "section", text: { type: "mrkdwn", text: body.slice(0, 3000) } },
+      {
+        type: "context",
+        elements: [
+          {
+            type: "mrkdwn",
+            text: (active
+              ? `About ${r.hoursSaved.hours} hours saved, estimated: ${count(h.highClashes, "high clash", "high clashes")} × ${h.minutesPerHighClash} min + ${count(h.landed, "landing")} × ${h.minutesPerLanding} min. ${TRIAL_STOPS}`
+              : TRIAL_STOPS
+            ).slice(0, 3000),
+          },
+        ],
+      },
+      {
+        type: "actions",
+        elements: [
+          active
+            ? {
+                type: "button",
+                text: { type: "plain_text", text: "Subscribe" },
+                url: links.subscribe,
+                action_id: "subscribe",
+                style: "primary",
+              }
+            : {
+                type: "button",
+                text: { type: "plain_text", text: "Link a repository" },
+                url: links.start,
+                action_id: "link_repository",
+              },
         ],
       },
     ],
