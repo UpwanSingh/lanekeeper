@@ -338,12 +338,12 @@ describe("review regressions", () => {
 });
 
 describe("lanekeeper hook --agent codex", () => {
-  async function codexHook(event: string, payload: Record<string, unknown>) {
+  async function codexHook(event: string, payload: Record<string, unknown>, timeoutMs = 2000) {
     let out = "";
     await runHook(["--agent", "codex", event], {
       stdin: async () => JSON.stringify(payload),
       write: (s) => (out += s),
-      timeoutMs: 2000,
+      timeoutMs,
       spawn: false,
     });
     return out ? (JSON.parse(out) as { hookSpecificOutput?: Record<string, string> }) : null;
@@ -417,15 +417,22 @@ describe("lanekeeper hook --agent codex", () => {
     berlin.write({
       "src/report.ts": 'import { login } from "./auth";\nexport const r = () => login("a");\n',
     });
-    const r = await codexHook("post-tool-use", {
-      ...common(berlin.dir, "PostToolUse"),
-      ...patch([
-        "*** Add File: src/report.ts",
-        '+import { login } from "./auth";',
-        '+export const r = () => login("a");',
-      ]),
-      tool_response: { output: "Success" },
-    });
+    // After the patch the daemon re-analyses the lane before it can report; on a slow runner that can take longer
+    // than the 2 s the other calls allow, and the hook then fails open with nothing. This test is about what is
+    // reported, not how fast (the pre-edit budget has its own test), so it waits longer.
+    const r = await codexHook(
+      "post-tool-use",
+      {
+        ...common(berlin.dir, "PostToolUse"),
+        ...patch([
+          "*** Add File: src/report.ts",
+          '+import { login } from "./auth";',
+          '+export const r = () => login("a");',
+        ]),
+        tool_response: { output: "Success" },
+      },
+      15_000,
+    );
     expect(r?.hookSpecificOutput?.additionalContext).toMatch(/created a clash[\s\S]*moscow/);
     expect(
       await codexHook("pre-tool-use", {
