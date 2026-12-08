@@ -4,7 +4,7 @@ import { repoIdFromRemote } from "@lanekeeper/protocol/ids";
 import { afterAll, describe, expect, it } from "vitest";
 import { makeRepo } from "../../../e2e/fixtures/make-repo.ts";
 import type { Analysis } from "../src/analyze.ts";
-import { cloudReport, orgPolicyYaml, reportToCloud, uploadSurface } from "../src/cloud.ts";
+import { cloudReport, orgPolicyYaml, reportToCloud, resolveRepo, uploadSurface } from "../src/cloud.ts";
 import type { Pull } from "../src/inputs.ts";
 
 const pull: Pull = {
@@ -280,5 +280,23 @@ describe("uploadSurface (ADR 0037)", () => {
     expect(out.join("\n")).toMatch(
       /::notice::.*surface upload returned 403: Clashes across repositories need the Team plan\./,
     );
+  });
+});
+
+describe("resolveRepo", () => {
+  it("looks the repository up once per run, whatever needs it, and not across separate fetches", async () => {
+    const routes = {
+      "/v1/orgs": { body: { orgs: [{ slug: "acme" }] } },
+      "/v1/orgs/acme/repos": { body: { repos: [{ id: "r1", repo_key: key }] } },
+    };
+    const m = mockFetch(routes);
+    const link = { apiBase: "https://lk.example", token: "lk_once", remote, write: () => {} };
+    expect(await resolveRepo(link, m.fetch)).toEqual({ id: "r1", org: "acme" });
+    expect(await resolveRepo(link, m.fetch)).toEqual({ id: "r1", org: "acme" });
+    expect(m.calls.filter((c) => c.url.endsWith("/v1/orgs"))).toHaveLength(1);
+    // Another caller with its own fetch asks again.
+    const other = mockFetch(routes);
+    await resolveRepo(link, other.fetch);
+    expect(other.calls.filter((c) => c.url.endsWith("/v1/orgs"))).toHaveLength(1);
   });
 });

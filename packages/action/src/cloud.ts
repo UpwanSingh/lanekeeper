@@ -55,11 +55,25 @@ export function cloudReport(a: Analysis, pull: Pull): Record<string, unknown> {
   return { summary, clashes };
 }
 
-/** Resolves the linked repository (its id and org) from the token's orgs by matching the remote's key. */
-export async function resolveRepo(
-  o: CloudLink,
-  f: typeof fetch,
-): Promise<{ id: string; org: string } | null> {
+/** Resolves the linked repository (its id and org) from the token's orgs by matching the remote's key, once per run. */
+export function resolveRepo(o: CloudLink, f: typeof fetch): Promise<{ id: string; org: string } | null> {
+  // One lookup per run: the policy, the report, the surface and the consumers all need it. Keyed by the fetch in use
+  // as well, so separate callers (and tests) with their own fetch never share an answer. A failed lookup isn't kept.
+  const byLink = resolved.get(f) ?? new Map<string, Promise<{ id: string; org: string } | null>>();
+  resolved.set(f, byLink);
+  const link = `${o.apiBase}\u0000${o.token}\u0000${o.remote}`;
+  let found = byLink.get(link);
+  if (!found) {
+    found = lookUpRepo(o, f);
+    byLink.set(link, found);
+    found.catch(() => byLink.delete(link));
+  }
+  return found;
+}
+
+const resolved = new WeakMap<typeof fetch, Map<string, Promise<{ id: string; org: string } | null>>>();
+
+async function lookUpRepo(o: CloudLink, f: typeof fetch): Promise<{ id: string; org: string } | null> {
   const key = repoIdFromRemote(o.remote);
   const call = async <T>(path: string, schema: z.ZodType<T>): Promise<T | null> => {
     const res = await f(`${o.apiBase}/v1${path}`, { headers: { Authorization: `Bearer ${o.token}` } });
