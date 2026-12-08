@@ -1,11 +1,11 @@
 ---
 title: Team sync
 description: Lanes on different machines see each other live, with a shared dashboard and Slack alerts.
-availability: Team plan, not hosted yet
+availability: Team plan
 ---
 
-Team sync is built but the hosted service isn't running yet. This page describes how it works; you can run the
-service yourself for testing (`pnpm --filter @lanekeeper/cloud dev`).
+Team sync runs on the hosted service at [app.lanekeeper.dev](https://app.lanekeeper.dev), or on your own server
+([self-hosting](/docs/self-host)). Your first team organization gets 14 days of the Team plan, no card needed.
 
 Today every developer's daemon sees the lanes on their own machine. With Team sync, each daemon also connects to
 your team's room, so a lane on a colleague's laptop clashes with yours exactly like a second local worktree would.
@@ -13,13 +13,14 @@ your team's room, so a lane on a colleague's laptop clashes with yours exactly l
 ## Turning it on
 
 ```sh
-lk login --server <url>      # confirm the code in the browser
+lk login                     # confirm the code in the browser
 lk sync on --org acme        # link this repository to your team
 ```
 
-Until the hosted service exists there is no default server: pass your own with `--server` (or set
-`LANEKEEPER_API_URL`), and `lk login` says so when neither is set. After that, `lk whoami`, `lk sync` and the
-daemon use the server you signed in to, as long as it is the only one.
+`lk login` signs in to the hosted service (`https://api.lanekeeper.dev`). For a self-hosted server pass
+`--server <url>` (or set `LANEKEEPER_API_URL`). After that, `lk whoami`, `lk sync` and the daemon use the server
+you signed in to, as long as it is the only one. Create the organization and invite teammates in the
+[dashboard](https://app.lanekeeper.dev).
 
 `lk sync on` links the repository on this machine and sets `sync.enabled: true` in `.lanekeeper/config.yml` if
 the file doesn't say otherwise; commit that so teammates sync too. `lk sync status` shows the connection, and
