@@ -557,6 +557,10 @@ in the Codex post-patch hook test (#136).
   An owner "reset room" action needs an API route. The per-member shares (50 lanes, 25 claims, 2.5 MB) are a
   choice: four members at their share still fill a room's 200 lanes.
 
+- The room package's coverage gate already fails on lines that predate R11, so it isn't met today; CI doesn't run
+  coverage for the room, so nothing enforces it. Either bring the room back to its threshold or let CI run it with
+  the threshold it actually meets. (Recorded 2026-12-08 by the release session while wiring R11 into the room.)
+
 ## Unverified in this environment
 
 - ADR 0025 room limits: measured in Node, not workerd. The DO memory limit, its CPU limits, the WebSocket limit for
