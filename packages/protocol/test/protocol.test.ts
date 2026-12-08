@@ -214,8 +214,21 @@ describe("schemas", () => {
     expect(() => ClashSchema.parse({ ...clash, lanes: ["a"] })).toThrow();
   });
 
-  it("names all ten rules", () => {
-    expect(Object.keys(RULE_NAMES)).toEqual(["R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8", "R9", "R10"]);
+  it("names all eleven rules", () => {
+    expect(Object.keys(RULE_NAMES)).toEqual([
+      "R1",
+      "R2",
+      "R3",
+      "R4",
+      "R5",
+      "R6",
+      "R7",
+      "R8",
+      "R9",
+      "R10",
+      "R11",
+    ]);
+    expect(RULE_NAMES.R11).toBe("CROSS_REPO_BREAK");
     expect(RULE_NAMES.R2).toBe("SIGNATURE_BREAK");
   });
 });
@@ -265,7 +278,7 @@ describe("config", () => {
   it("rejects unknown top-level keys and bad values", () => {
     expect(() => LanekeeperConfigSchema.parse({ mode: "deny" })).toThrow();
     expect(() => LanekeeperConfigSchema.parse({ colour: "red" })).toThrow();
-    expect(() => LanekeeperConfigSchema.parse({ rules: { R11: { enabled: true } } })).toThrow();
+    expect(() => LanekeeperConfigSchema.parse({ rules: { R12: { enabled: true } } })).toThrow();
     expect(() => LanekeeperConfigSchema.parse({ claims: { defaultTtl: "soon" } })).toThrow();
   });
 

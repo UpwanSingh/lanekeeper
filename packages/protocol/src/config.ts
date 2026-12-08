@@ -57,7 +57,7 @@ export const LanekeeperConfigSchema = z.strictObject({
     .partialRecord(RuleIdSchema, RuleOverrideSchema)
     .default({})
     .describe(
-      "Per-rule overrides by rule id (R1–R9): enabled, severity. R10 comes from CI and isn't affected.",
+      "Per-rule overrides by rule id (R1–R9, R11): enabled, severity. R10 comes from CI and isn't affected.",
     ),
   claims: z
     .strictObject({
