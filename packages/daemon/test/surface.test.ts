@@ -134,6 +134,27 @@ describe("surface upload", () => {
   });
 });
 
+describe("hashed parameter names", () => {
+  it("hashes required parameters' names like accepted keywords, leaving counts and an empty name as they are", () => {
+    const h = createHasher(KEY);
+    const plain = surface("1");
+    plain.produces[0]!.symbols[0]!.arity = {
+      min: 2,
+      max: 3,
+      keywords: ["user", "code"],
+      requiredPositional: ["", "code"],
+      requiredKeywords: ["otp"],
+    };
+    expect(hashSurface(h, plain).produces[0]!.symbols[0]!.arity).toEqual({
+      min: 2,
+      max: 3,
+      keywords: [h.token("user"), h.token("code")],
+      requiredPositional: ["", h.token("code")],
+      requiredKeywords: [h.token("otp")],
+    });
+  });
+});
+
 describe("hashed public symbol ids", () => {
   it("hashes a public symbol's id exactly as change sets hash symbol ids, so a hashed room matches hashed lanes", () => {
     const h = createHasher(KEY);

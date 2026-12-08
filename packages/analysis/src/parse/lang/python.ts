@@ -253,14 +253,23 @@ function paramSignature(params: Node | null, dropFirst: boolean): { parts: strin
   let first = dropFirst;
   // Names callers may pass by keyword; positional-only ones (before `/`) are dropped, `**kwargs` accepts any.
   let keywords: string[] | null = [];
+  // Which parameters a call must fill (Python requires the ones without a default to come first among positionals).
+  let requiredPositional: string[] = [];
+  const requiredKeywords: string[] = [];
   const param = (required: boolean, name: string) => {
     keywords?.push(name);
     if (afterStar) {
       keywordOnly++;
-      if (required) keywordRequired++;
+      if (required) {
+        keywordRequired++;
+        requiredKeywords.push(name);
+      }
     } else {
       positional++;
-      if (required) positionalMin = positional;
+      if (required) {
+        positionalMin = positional;
+        requiredPositional.push(name);
+      }
     }
   };
   for (const p of params?.namedChildren ?? []) {
@@ -281,6 +290,8 @@ function paramSignature(params: Node | null, dropFirst: boolean): { parts: strin
       case "positional_separator":
         parts.push("/");
         if (keywords) keywords = [];
+        // Everything before `/` is positional-only: no call can fill it by name.
+        requiredPositional = requiredPositional.map(() => "");
         break;
       case "keyword_separator":
         parts.push("*");
@@ -314,6 +325,8 @@ function paramSignature(params: Node | null, dropFirst: boolean): { parts: strin
       min: positionalMin + keywordRequired,
       max: variadic ? null : positional + keywordOnly,
       keywords,
+      ...(requiredPositional.length ? { requiredPositional } : {}),
+      ...(requiredKeywords.length ? { requiredKeywords } : {}),
     },
   };
 }

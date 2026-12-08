@@ -55,6 +55,11 @@ export const ConsumerUseSchema = z.strictObject({
   usage: z.enum(["call", "new", "type", "jsx", "decorator", "identifier", "extends", "implements", "member"]),
   /** Fewest and most arguments passed at call sites, for the arity test. */
   argCounts: z.strictObject({ min: z.number().int().min(0), max: z.number().int().min(0) }).optional(),
+  /**
+   * Fewest and most of them passed by position rather than by name (Python), for the required-parameter test: a call
+   * passing fewer than a new required parameter's position must name it.
+   */
+  positional: z.strictObject({ min: z.number().int().min(0), max: z.number().int().min(0) }).optional(),
   /** Keyword argument names passed (Python). */
   keywords: z.array(z.string().max(100)).max(50).optional(),
   count: z.number().int().min(1),

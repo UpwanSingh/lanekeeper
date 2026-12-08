@@ -72,6 +72,14 @@ export const AritySchema = z.object({
   max: z.number().int().min(0).nullable(),
   /** Names accepted as keyword arguments (Python); null when `**kwargs` accepts any. Absent = unknown. */
   keywords: z.array(z.string()).nullable().optional(),
+  /**
+   * Python: the required positional parameters in order ("" for a positional-only one, which can't be filled by
+   * keyword). Arguments fill them from the left; each one past them must come by keyword, or the call breaks even
+   * when its argument count fits. Absent = none, or unknown.
+   */
+  requiredPositional: z.array(z.string()).optional(),
+  /** Python: required keyword-only parameters (after `*` or `*args`), each of which a call must pass by name. */
+  requiredKeywords: z.array(z.string()).optional(),
 });
 export type Arity = z.infer<typeof AritySchema>;
 

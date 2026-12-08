@@ -621,6 +621,7 @@ describe("realistic-corpus regressions", () => {
       min: 2,
       max: 2,
       keywords: ["param_name", "default"],
+      requiredKeywords: ["param_name", "default"],
     });
   });
 });

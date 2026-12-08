@@ -18,8 +18,20 @@ export function hashSurface(h: Hasher, s: RepoSurface): RepoSurface {
         // The base symbol id, hashed as change sets hash theirs, so a hashed room matches hashed lanes (ADR 0037).
         ...(sym.id ? { id: h.symbolId(sym.id) } : {}),
         entry: entry(h, sym.entry),
-        ...(sym.arity?.keywords
-          ? { arity: { ...sym.arity, keywords: sym.arity.keywords.map(h.token) } }
+        // Parameter names (accepted keywords, required parameters) are names too; a positional-only "" stays "".
+        ...(sym.arity
+          ? {
+              arity: {
+                ...sym.arity,
+                ...(sym.arity.keywords ? { keywords: sym.arity.keywords.map(h.token) } : {}),
+                ...(sym.arity.requiredPositional
+                  ? { requiredPositional: sym.arity.requiredPositional.map((n) => (n ? h.token(n) : n)) }
+                  : {}),
+                ...(sym.arity.requiredKeywords
+                  ? { requiredKeywords: sym.arity.requiredKeywords.map(h.token) }
+                  : {}),
+              },
+            }
           : {}),
       })),
     })),
