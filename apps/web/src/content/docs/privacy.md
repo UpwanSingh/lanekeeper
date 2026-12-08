@@ -20,7 +20,11 @@ Team sync (Team plan, off unless you turn it on) shares lanes between machines b
 - symbol names and file paths, with content hashes and argument counts;
 - clash records: rule, severity, confidence, lanes, files and line numbers;
 - claims and their intent text;
-- each machine's daily agent usage per model and agent: token counts and the estimated cost.
+- each machine's daily agent usage per model and agent: token counts and the estimated cost;
+- for each repository's base branch: the packages it builds with their public symbol names, argument counts and
+  shape hashes, and the packages it imports from elsewhere by name, with how each name is used, how often, and up
+  to three file paths. The service compares these across your organization's repositories to find a change in
+  one that breaks code in another.
 
 It never sends source code, diffs, file contents, signature text or your prompts. The one-line session intent is
 shared only if you run `lk sync intents on` in your clone (your own choice; a setting in the repository's
