@@ -178,9 +178,14 @@ describe("dashboard", () => {
     await page.getByRole("button", { name: "Create organization" }).click();
 
     await page.getByRole("heading", { name: "Repositories" }).waitFor();
-    // The flow also walks the Enterprise pages (policies, audit log, cost): the org has that plan.
-    await cloud.setPlan("acme", "enterprise");
+    // A new org is on its Team trial: the banner says how long is left (its last days show the team's numbers).
+    await page.getByText(/Team trial: 14 days left/).waitFor();
     await audit("repos-empty");
+    // The flow also walks the Enterprise pages (policies, audit log, cost): the org has that plan from here on.
+    await cloud.setPlan("acme", "enterprise");
+    await page.reload();
+    await page.getByRole("heading", { name: "Repositories" }).waitFor();
+    expect(await page.getByText(/Team trial/).count()).toBe(0);
     const remote = "git@github.com:acme/app.git";
     await page.getByLabel("Git remote URL").fill(remote);
     await page.getByRole("button", { name: "Link repository" }).click();
@@ -471,10 +476,22 @@ describe("dashboard", () => {
     await page.keyboard.press("r");
     await page.getByRole("heading", { name: "Repositories" }).waitFor();
 
+    // A second org is on Free (one trial per person): its Enterprise pages say what they need, not an error.
+    await page.goto(`${app}/new`);
+    await page.getByLabel("Name", { exact: true }).fill("Beta");
+    await page.getByRole("button", { name: "Create organization" }).click();
+    await page.getByRole("heading", { name: "Repositories" }).waitFor();
+    expect(await page.getByText(/Team trial/).count()).toBe(0);
+    await page.getByRole("link", { name: "Usage and cost" }).click();
+    await page.getByText("Team cost needs the Enterprise plan.").waitFor();
+    await page.getByRole("link", { name: "Talk to us about Enterprise" }).waitFor();
+    await audit("plan-notice");
+
     a.ws.close();
     b.ws.close();
     expect(violations).toEqual([]);
-  });
+    // With LK_SCREENSHOTS (CI's Linux runner) every audited page is also captured at four widths and two themes.
+  }, 240_000);
 
   it("sends anonymous pageviews without queries or ids, none under Global Privacy Control, and error reports", async () => {
     const pageviews = () =>

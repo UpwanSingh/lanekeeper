@@ -35,6 +35,14 @@ jobs:
           # Wall-clock budgets are enforced on Linux and reported as warnings on the shared macOS and Windows
           # runners, whose Node start-up alone varies by tens of ms between runs (ADR 0028).
           LK_TIMING_ADVISORY: ${{ matrix.os != 'ubuntu-latest' && '1' || '' }}
+          # The dashboard flow's screenshots (DESIGN.md §11 widths, both themes), on one runner, for review.
+          LK_SCREENSHOTS: ${{ matrix.os == 'ubuntu-latest' && '1' || '' }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && matrix.os == 'ubuntu-latest'
+        with:
+          name: dashboard-screenshots
+          path: apps/dashboard/screenshots
+          if-no-files-found: ignore
 
   bench:
     name: bench (accuracy gates)
