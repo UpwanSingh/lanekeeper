@@ -9,6 +9,7 @@ export * from "./model.ts";
 export * from "./planner.ts";
 export * from "./repair.ts";
 export * from "./report.ts";
+export * from "./surface.ts";
 export * from "./sync.ts";
 export * from "./telemetry.ts";
 export * from "./triage.ts";
