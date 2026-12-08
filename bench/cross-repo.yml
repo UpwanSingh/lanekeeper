@@ -1,0 +1,287 @@
+# R11 (ADR 0037): a producer repository with one lane's edits, and a consumer repository that uses its package.
+# Verdicts written by hand from the ADR, before the detector ran on them. `expect: null` means no R11 clash.
+
+- id: r11-ts-removed
+  lang: ts
+  description: A public function the consumer calls is removed.
+  producer:
+    files: &tsAuth
+      package.json: '{"name":"@acme/auth","version":"2.1.0","exports":{".":"./src/index.ts"}}'
+      src/index.ts: |
+        export { login, logout } from "./session";
+        export { Client } from "./client";
+        export type { Opts } from "./types";
+      src/session.ts: |
+        export function login(user: string): boolean {
+          return user.length > 0;
+        }
+
+        export function logout(user: string): void {
+          void user;
+        }
+      src/client.ts: |
+        export class Client {
+          readonly url: string;
+          constructor(url: string) {
+            this.url = url;
+          }
+        }
+      src/types.ts: |
+        export interface Opts {
+          remember: boolean;
+          ttl: number;
+        }
+      src/internal.ts: |
+        export function hashPassword(password: string): string {
+          return password;
+        }
+    lane:
+      - file: src/session.ts
+        write: |
+          export function logout(user: string): void {
+            void user;
+          }
+      - file: src/index.ts
+        replace: { from: "export { login, logout }", to: "export { logout }" }
+  consumer:
+    files: &tsWeb
+      package.json: '{"name":"web","private":true,"dependencies":{"@acme/auth":"^2.0.0"}}'
+      src/app.ts: |
+        import { Client, login, type Opts } from "@acme/auth";
+
+        const opts: Opts = { remember: true, ttl: 60 };
+        export const ok = login("sam");
+        export const client = new Client("https://example.com");
+        export const settings = opts;
+  expect: { severity: high, symbols: ["ts:src/session.ts#login"] }
+
+- id: r11-ts-required-param
+  lang: ts
+  description: login gains a required parameter; the consumer calls it with one argument.
+  producer:
+    files: *tsAuth
+    lane:
+      - file: src/session.ts
+        replace: { from: "login(user: string)", to: "login(user: string, code: string)" }
+  consumer: { files: *tsWeb }
+  expect: { severity: high, symbols: ["ts:src/session.ts#login"] }
+
+- id: r11-ts-optional-param
+  lang: ts
+  description: login gains an optional parameter; every existing call still fits.
+  producer:
+    files: *tsAuth
+    lane:
+      - file: src/session.ts
+        replace: { from: "login(user: string)", to: "login(user: string, code?: string)" }
+  consumer: { files: *tsWeb }
+  expect: null
+
+- id: r11-ts-internal
+  lang: ts
+  description: A function no entry point exports changes its signature.
+  producer:
+    files: *tsAuth
+    lane:
+      - file: src/internal.ts
+        replace:
+          { from: "hashPassword(password: string)", to: "hashPassword(password: string, salt: string)" }
+  consumer: { files: *tsWeb }
+  expect: null
+
+- id: r11-ts-unused
+  lang: ts
+  description: A public function the consumer doesn't use is removed.
+  producer:
+    files: *tsAuth
+    lane:
+      - file: src/session.ts
+        write: |
+          export function login(user: string): boolean {
+            return user.length > 0;
+          }
+      - file: src/index.ts
+        replace: { from: "export { login, logout }", to: "export { login }" }
+  consumer: { files: *tsWeb }
+  expect: null
+
+- id: r11-ts-body
+  lang: ts
+  description: Only login's body changes.
+  producer:
+    files: *tsAuth
+    lane:
+      - file: src/session.ts
+        replace: { from: "return user.length > 0;", to: "return user.trim().length > 0;" }
+  consumer: { files: *tsWeb }
+  expect: null
+
+- id: r11-ts-constructor
+  lang: ts
+  description: Client's constructor gains a required parameter; the consumer constructs it with one argument.
+  producer:
+    files: *tsAuth
+    lane:
+      - file: src/client.ts
+        replace: { from: "constructor(url: string)", to: "constructor(url: string, token: string)" }
+  consumer: { files: *tsWeb }
+  expect: { severity: high, symbols: ["ts:src/client.ts#Client"] }
+
+- id: r11-ts-shape
+  lang: ts
+  description: An interface the consumer uses as a type loses a member.
+  producer:
+    files: *tsAuth
+    lane:
+      - file: src/types.ts
+        write: |
+          export interface Opts {
+            remember: boolean;
+          }
+  consumer: { files: *tsWeb }
+  expect: { severity: warn, symbols: ["ts:src/types.ts#Opts"] }
+
+- id: r11-ts-shape-additive
+  lang: ts
+  description: An interface gains an optional member; code that builds the old shape still compiles.
+  producer:
+    files: *tsAuth
+    lane:
+      - file: src/types.ts
+        write: |
+          export interface Opts {
+            remember: boolean;
+            ttl: number;
+            scope?: string;
+          }
+  consumer: { files: *tsWeb }
+  expect: null
+
+- id: r11-ts-pinned-old-major
+  lang: ts
+  description: login is removed, but the consumer asks for major version 1 of the package (now 2.x).
+  producer:
+    files: *tsAuth
+    lane:
+      - file: src/session.ts
+        write: |
+          export function logout(user: string): void {
+            void user;
+          }
+      - file: src/index.ts
+        replace: { from: "export { login, logout }", to: "export { logout }" }
+  consumer:
+    files:
+      package.json: '{"name":"web","private":true,"dependencies":{"@acme/auth":"^1.4.0"}}'
+      src/app.ts: |
+        import { login } from "@acme/auth";
+
+        export const ok = login("sam");
+  expect: { severity: warn, symbols: ["ts:src/session.ts#login"] }
+
+- id: r11-ts-undeclared
+  lang: ts
+  description: The consumer imports the package without declaring it, so its use isn't counted.
+  producer:
+    files: *tsAuth
+    lane:
+      - file: src/session.ts
+        replace: { from: "login(user: string)", to: "login(user: string, code: string)" }
+  consumer:
+    files:
+      package.json: '{"name":"web","private":true}'
+      src/app.ts: |
+        import { login } from "@acme/auth";
+
+        export const ok = login("sam");
+  expect: null
+
+- id: r11-py-required-param
+  lang: py
+  description: >-
+    A Python package's public login gains a required parameter; the consumer passes one argument and a keyword.
+    Known miss: arity counts the keyword as an argument and doesn't record which parameters are required, so the
+    call looks like it fits (two arguments for two to three). R2 has the same limit inside one repository.
+  producer:
+    files: &pyAuth
+      pyproject.toml: |
+        [project]
+        name = "acme-auth"
+        version = "2.0.0"
+      acme_auth/__init__.py: |
+        from .session import login
+
+        def _helper(value):
+            return value
+      acme_auth/session.py: |
+        def login(user, remember=False):
+            return bool(user)
+    lane:
+      - file: acme_auth/session.py
+        replace: { from: "def login(user, remember=False):", to: "def login(user, code, remember=False):" }
+  consumer:
+    files: &pyWeb
+      pyproject.toml: |
+        [project]
+        name = "web"
+        dependencies = ["acme-auth>=2"]
+      web/app.py: |
+        from acme_auth import login
+
+        def handler():
+            return login("sam", remember=True)
+  expect: { severity: high, symbols: ["py:acme_auth/session.py#login"] }
+
+- id: r11-py-keyword-removed
+  lang: py
+  description: login drops the keyword the consumer passes.
+  producer:
+    files: *pyAuth
+    lane:
+      - file: acme_auth/session.py
+        replace: { from: "def login(user, remember=False):", to: "def login(user):" }
+  consumer: { files: *pyWeb }
+  expect: { severity: high, symbols: ["py:acme_auth/session.py#login"] }
+
+- id: r11-py-private
+  lang: py
+  description: A private name in the package changes; nothing outside may rely on it.
+  producer:
+    files: *pyAuth
+    lane:
+      - file: acme_auth/__init__.py
+        replace: { from: "def _helper(value):", to: "def _helper(value, extra):" }
+  consumer: { files: *pyWeb }
+  expect: null
+
+- id: r11-py-default-added
+  lang: py
+  description: login gains a keyword with a default; existing calls still fit.
+  producer:
+    files: *pyAuth
+    lane:
+      - file: acme_auth/session.py
+        replace: { from: "def login(user, remember=False):", to: "def login(user, remember=False, ttl=60):" }
+  consumer: { files: *pyWeb }
+  expect: null
+
+- id: r11-py-required-param-positional
+  lang: py
+  description: The same new required parameter; the consumer calls login with one positional argument.
+  producer:
+    files: *pyAuth
+    lane:
+      - file: acme_auth/session.py
+        replace: { from: "def login(user, remember=False):", to: "def login(user, code, remember=False):" }
+  consumer:
+    files:
+      pyproject.toml: |
+        [project]
+        name = "web"
+        dependencies = ["acme-auth>=2"]
+      web/app.py: |
+        from acme_auth import login
+
+        def handler():
+            return login("sam")
+  expect: { severity: high, symbols: ["py:acme_auth/session.py#login"] }

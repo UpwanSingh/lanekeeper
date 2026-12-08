@@ -1,6 +1,6 @@
 # Bench report
 
-Generated 2026-12-01 by `pnpm bench`. 187 scenarios (33 realistic, from open-source snapshots).
+Generated 2026-12-08 by `pnpm bench`. 187 scenarios (33 realistic, from open-source snapshots).
 
 **Gates:** high precision ≥ 0.95, high recall ≥ 0.85, warn precision ≥ 0.85, triage contained precision ≥ 0.99, plan overlap precision ≥ 0.8 — **passed**.
 
@@ -44,6 +44,12 @@ Generated 2026-12-01 by `pnpm bench`. 187 scenarios (33 realistic, from open-sou
 ## Lane planner (PLAN-V3 F4)
 
 33 realistic scenarios, each lane's work as a task written before the planner ran (`bench/plan-tasks.yml`). **Plan overlap precision 94.4% (gate 80.0%)**, recall 63.0%: 17 right, 1 wrong, 10 missed. Two lanes really overlap when they share a changed file or symbol or the scenario labels a clash between them; against shared changes only, precision is 66.7% and recall 63.2%. Footprint: 52 of 72 predicted targets were really changed (72.2%). 11 task(s) couldn't be predicted and would run last. The bench repositories have one commit, so co-change adds nothing here: this measures mentions only.
+
+## Across repositories (R11, ADR 0037)
+
+16 two-repository cases (`bench/cross-repo.yml`): a producer repository with one lane's edits and a consumer repository that uses its package, each with the verdict written by hand. **High precision 100.0% (gate 95.0%)**, recall 83.3%; warn precision 100.0% (gate 85.0%), recall 100.0%.
+
+- `r11-py-required-param`: expected high on py:acme_auth/session.py#login, got none
 
 ## Scenarios that differ from expectations
 

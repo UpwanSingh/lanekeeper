@@ -52,7 +52,7 @@ export function loadScenarios(dir: string): Scenario[] {
     .sort((a, b) => (a.id < b.id ? -1 : 1));
 }
 
-function applyEdit(
+export function applyEdit(
   dir: string,
   edit: Edit,
   wt: ReturnType<ReturnType<typeof makeRepo>["addWorktree"]>,

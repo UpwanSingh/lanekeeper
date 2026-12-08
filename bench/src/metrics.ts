@@ -29,6 +29,8 @@ export interface Metrics {
     overlaps: Counts;
     strict: Counts;
   };
+  /** R11 across repositories (ADR 0037): two-repository cases from bench/cross-repo.yml, when they ran. */
+  crossRepo?: { cases: number; high: Counts; warn: Counts; off: { id: string; why: string }[] };
 }
 
 /** A lane wrongly called contained could land unreviewed, so that precision is gated (PLAN-V3 F1). */
@@ -39,6 +41,9 @@ export const GATES = {
   containedPrecision: 0.99,
   /** The lane planner (PLAN-V3 F4, ADR 0034): a predicted overlap that isn't real puts tasks in order for nothing. */
   planOverlapPrecision: 0.8,
+  /** R11 (ADR 0037): a false alarm tells a team its change breaks another repository when it doesn't. */
+  crossRepoHighPrecision: 0.95,
+  crossRepoWarnPrecision: 0.85,
 } as const;
 
 export const TIERS: TriageTier[] = ["contained", "coordinated", "needs_human"];
@@ -120,6 +125,14 @@ export function gateFailures(m: Metrics): string[] {
   const op = precision(m.plan.overlaps);
   if (m.plan.overlaps.tp + m.plan.overlaps.fp > 0 && op < GATES.planOverlapPrecision)
     out.push(`plan overlap precision ${op.toFixed(3)} < ${GATES.planOverlapPrecision}`);
+  if (m.crossRepo) {
+    const xh = precision(m.crossRepo.high);
+    const xw = precision(m.crossRepo.warn);
+    if (xh < GATES.crossRepoHighPrecision)
+      out.push(`R11 high precision ${xh.toFixed(3)} < ${GATES.crossRepoHighPrecision}`);
+    if (xw < GATES.crossRepoWarnPrecision)
+      out.push(`R11 warn precision ${xw.toFixed(3)} < ${GATES.crossRepoWarnPrecision}`);
+  }
   if (m.errors.length) out.push(`${m.errors.length} scenario(s) failed to run`);
   return out;
 }
@@ -182,6 +195,17 @@ export function renderReport(m: Metrics, results: readonly ScenarioResult[], whe
       "",
       `${p.scored} realistic scenarios, each lane's work as a task written before the planner ran (\`bench/plan-tasks.yml\`). **Plan overlap precision ${pct(precision(p.overlaps))} (gate ${pct(GATES.planOverlapPrecision)})**, recall ${pct(recall(p.overlaps))}: ${p.overlaps.tp} right, ${p.overlaps.fp} wrong, ${p.overlaps.fn} missed. Two lanes really overlap when they share a changed file or symbol or the scenario labels a clash between them; against shared changes only, precision is ${pct(precision(p.strict))} and recall ${pct(recall(p.strict))}. Footprint: ${p.hits} of ${p.predicted} predicted targets were really changed (${pct(p.predicted ? p.hits / p.predicted : 1)}). ${p.unknown} task(s) couldn't be predicted and would run last. The bench repositories have one commit, so co-change adds nothing here: this measures mentions only.`,
       "",
+    );
+  }
+  if (m.crossRepo) {
+    const x = m.crossRepo;
+    lines.push(
+      "## Across repositories (R11, ADR 0037)",
+      "",
+      `${x.cases} two-repository cases (\`bench/cross-repo.yml\`): a producer repository with one lane's edits and a consumer repository that uses its package, each with the verdict written by hand. **High precision ${pct(precision(x.high))} (gate ${pct(GATES.crossRepoHighPrecision)})**, recall ${pct(recall(x.high))}; warn precision ${pct(precision(x.warn))} (gate ${pct(GATES.crossRepoWarnPrecision)}), recall ${pct(recall(x.warn))}.`,
+      "",
+      ...x.off.map((o) => `- \`${o.id}\`: ${o.why}`),
+      ...(x.off.length ? [""] : []),
     );
   }
   const wrongTier = (r: ScenarioResult) => r.triage.filter((t) => t.got !== t.expected);
