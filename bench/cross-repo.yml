@@ -84,7 +84,8 @@
     files: *tsAuth
     lane:
       - file: src/internal.ts
-        replace: { from: "hashPassword(password: string)", to: "hashPassword(password: string, salt: string)" }
+        replace:
+          { from: "hashPassword(password: string)", to: "hashPassword(password: string, salt: string)" }
   consumer: { files: *tsWeb }
   expect: null
 
