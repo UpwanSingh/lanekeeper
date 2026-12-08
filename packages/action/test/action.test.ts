@@ -1,5 +1,6 @@
 // The Action end to end on a GitHub-like fixture: real git (bare origin, refs/pull/N/head, shallow checkout),
 // the real REST client against a local fake API, real build/test commands for the combined check.
+
 import { execFileSync } from "node:child_process";
 import {
   existsSync,
@@ -12,6 +13,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
+import { repoIdFromRemote } from "@lanekeeper/protocol/ids";
 import { afterEach, describe, expect, it } from "vitest";
 import { type GitHubFixture, githubFixture } from "../../../e2e/fixtures/github.ts";
 import { makeRepo } from "../../../e2e/fixtures/make-repo.ts";
@@ -254,6 +256,37 @@ describe("Lanekeeper GitHub Action", () => {
         .map((q) => q.split("/")[5])
         .sort(),
     ).toEqual(["1", "3", "5"]);
+  });
+
+  it("uploads the repository's surface on a push to the default branch only, with a cloud token (ADR 0037)", async () => {
+    const { gh, root } = await setup();
+    const key = repoIdFromRemote(`https://github.com/${gh.repository}`);
+    const puts: string[] = [];
+    const team: typeof fetch = async (input, init) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (!url.startsWith("https://lk.test")) return fetch(input, init);
+      const path = url.slice("https://lk.test".length);
+      if (init?.method === "PUT") puts.push(path);
+      const body =
+        path === "/v1/orgs"
+          ? { orgs: [{ slug: "acme" }] }
+          : path === "/v1/orgs/acme/repos"
+            ? { repos: [{ id: "r1", repo_key: key }] }
+            : { ok: true, stored: true };
+      return new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
+    };
+    const inputs = { "cloud-token": "lk_ci_t", "cloud-api-url": "https://lk.test", mode: "check" };
+    const push = (ref: string) => ({
+      name: "push",
+      payload: { ref, repository: { default_branch: "main" } },
+    });
+    const r = await action(gh, root, push("refs/heads/main"), inputs, { fetch: team });
+    expect(r.code).toBe(0);
+    expect(puts).toEqual(["/v1/repos/r1/surface"]);
+    expect(r.log).toContainEqual(expect.stringMatching(/uploaded the repository's surface/));
+    // Another branch moves no base other repositories compare with.
+    await action(gh, root, push("refs/heads/feature"), inputs, { fetch: team });
+    expect(puts).toHaveLength(1);
   });
 
   it("never fails the job on its own errors", async () => {

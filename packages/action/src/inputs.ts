@@ -149,6 +149,12 @@ export function toPull(p: PullPayload, repository: string): Pull {
 const EventSchema = z.looseObject({
   pull_request: PullSchema.optional(),
   ref: z.string().optional(),
+  /** Push events: the pushed commit. */
+  after: z
+    .string()
+    .regex(/^[0-9a-f]{40}$/)
+    .optional(),
+  repository: z.looseObject({ default_branch: z.string().optional() }).optional(),
 });
 
 export interface Context {
@@ -163,6 +169,10 @@ export interface Context {
   pull: Pull | null;
   /** Branch pushed to (push events). */
   pushedBranch: string | null;
+  /** The commit pushed (push events). */
+  pushedCommit: string | null;
+  /** The repository's default branch, as the event names it. */
+  defaultBranch: string | null;
   stepSummary: string | null;
   output: string | null;
   /** This workflow run's page, for the landing queue's entries (github.com only, as the queue accepts). */
@@ -184,6 +194,8 @@ export function readContext(env: NodeJS.ProcessEnv): Context {
     workspace: env.GITHUB_WORKSPACE ?? process.cwd(),
     pull: event.pull_request ? toPull(event.pull_request, repository) : null,
     pushedBranch: event.ref?.startsWith("refs/heads/") ? event.ref.slice("refs/heads/".length) : null,
+    pushedCommit: event.after ?? null,
+    defaultBranch: event.repository?.default_branch ?? null,
     stepSummary: env.GITHUB_STEP_SUMMARY ?? null,
     output: env.GITHUB_OUTPUT ?? null,
     runUrl:
