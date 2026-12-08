@@ -41,6 +41,7 @@ export const PLANS: Plan[] = [
       "Landing queue: labelled pull requests land in a safe order, each built and tested on the current base",
       "Dashboard and Slack alerts",
       "Pull request checks and the weekly report in the dashboard",
+      "Warnings when a change would break another of your repositories",
       "90 days of history",
     ],
     cta: { label: "Start the free trial", href: "https://app.lanekeeper.dev" },
