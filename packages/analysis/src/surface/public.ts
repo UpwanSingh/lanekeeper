@@ -61,6 +61,7 @@ export function publicSymbols(
     for (const [name, s] of exportsOf(file, parsedOf, view))
       out.push({
         name,
+        id: s.id,
         kind: s.kind,
         entry,
         ...(s.arity ? { arity: s.arity } : {}),
