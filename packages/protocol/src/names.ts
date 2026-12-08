@@ -10,6 +10,7 @@ export const RULE_NAMES = {
   R8: "DEPENDENCY_DIVERGENCE",
   R9: "ROUTE_OR_ENV_COLLISION",
   R10: "COMBINED_FAILURE",
+  R11: "CROSS_REPO_BREAK",
 } as const;
 
 export type RuleId = keyof typeof RULE_NAMES;

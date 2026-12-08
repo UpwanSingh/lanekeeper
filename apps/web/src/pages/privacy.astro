@@ -2,9 +2,9 @@
 import { SITE } from "../data/site.ts";
 import Page from "../layouts/Page.astro";
 ---
-<Page title="Privacy policy" description="Lanekeeper's privacy policy: what the website, the free local tools and the team service collect, why, and what we never collect." updated="December 6, 2026">
+<Page title="Privacy policy" description="Lanekeeper's privacy policy: what the website, the free local tools and the team service collect, why, and what we never collect." updated="December 8, 2026">
   <p>
-    <strong>Effective date:</strong> December 6, 2026. Lanekeeper is operated by Upwan Singh ("we", "us").
+    <strong>Effective date:</strong> December 8, 2026. Lanekeeper is operated by Upwan Singh ("we", "us").
     This policy explains what personal data we process when you use the website, the free tools and the paid
     team service, why we process it, and what choices you have.
   </p>
@@ -40,8 +40,11 @@ import Page from "../layouts/Page.astro";
       </tr>
       <tr>
         <td>Lane metadata</td>
-        <td>Branch names, symbol names, file paths, content hashes, clashes, claims. With hashed sync enabled,
-            names leave your machine as keyed hashes instead of plain text.</td>
+        <td>Branch names, symbol names, file paths, content hashes, clashes, claims. For finding changes that
+            break another repository of your organization: the packages a repository builds with their public
+            symbol names, and the packages it imports from elsewhere by name, with how often each name is used and
+            up to three file paths. With hashed sync enabled, names leave your machine as keyed hashes instead of
+            plain text.</td>
         <td>Contract</td>
       </tr>
       <tr>

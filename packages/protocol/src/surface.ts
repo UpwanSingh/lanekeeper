@@ -24,6 +24,11 @@ const Path = z.string().min(1).max(1024);
 export const PublicSymbolSchema = z.strictObject({
   /** The name consumers import ("login", "default", "Client"). */
   name: Name,
+  /**
+   * The symbol's id at the base ("ts:src/login.ts#login"), through re-exports to where it's defined: lanes'
+   * symbol changes name it, so R11 can tell which public name a change affects. Hashed in hashed mode.
+   */
+  id: z.string().min(1).max(1024).optional(),
   kind: SymbolKindSchema,
   entry: Entry,
   arity: AritySchema.optional(),

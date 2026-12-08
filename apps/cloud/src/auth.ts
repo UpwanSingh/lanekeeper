@@ -25,6 +25,8 @@ export interface RoomNamespace {
     summary(): Promise<{ lanes: number; agents: number; openHigh: number; openWarn: number }>;
     /** Closes the room's sockets and deletes everything it stores (the repository was deleted). */
     purge(): Promise<void>;
+    /** The org's surfaces changed: reload this repository's consumers before the next check (ADR 0037). */
+    surfaceChanged(): Promise<void>;
   };
 }
 

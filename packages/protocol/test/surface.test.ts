@@ -22,7 +22,13 @@ const surface: RepoSurface = {
       language: "ts",
       version: "2.1.0",
       symbols: [
-        { name: "login", kind: "function", entry: ".", arity: { min: 1, max: 1 } },
+        {
+          name: "login",
+          id: "ts:src/login.ts#login",
+          kind: "function",
+          entry: ".",
+          arity: { min: 1, max: 1 },
+        },
         { name: "Client", kind: "class", entry: "./server", shape: { fixed: "f1", members: ["m1", "m2?"] } },
       ],
     },

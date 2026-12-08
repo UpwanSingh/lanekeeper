@@ -2,7 +2,7 @@ import type { Clash, ClientMessage, RoomState, SyncedChangeSet, SyncedLane } fro
 import { applyDelta, createHasher, DEFAULT_CONFIG, type LaneChangeSet } from "@lanekeeper/protocol";
 import { rulesConfigFrom } from "@lanekeeper/rules";
 import { describe, expect, it } from "vitest";
-import { MAX_LANES_PER_MACHINE, Room, type RoomOutput } from "../src/index.ts";
+import { MAX_LANES_PER_MACHINE, Room, type RoomCrossRepo, type RoomOutput } from "../src/index.ts";
 
 const T0 = "2026-02-01T10:00:00.000Z";
 const at = (minutes: number) => new Date(Date.parse(T0) + minutes * 60_000).toISOString();
@@ -725,5 +725,106 @@ describe("Room", () => {
     apply(fresh, "mac-c", hello("mac-c", [c]));
     expect(apply(fresh, "mac-c", claim("C", "src/report.ts")).reply[0]).toMatchObject({ ok: true });
     expect(clashesIn(apply(fresh, "mac-b", update(b, caller("B")))).map((x) => x.rule)).toContain("R5");
+  });
+});
+
+describe("clashes across repositories (R11, ADR 0037)", () => {
+  const LOGIN = "ts:src/auth.ts#login";
+  const crossRepo = (hashed = false): RoomCrossRepo => ({
+    hashed,
+    produces: [
+      {
+        name: "@acme/auth",
+        language: "ts",
+        symbols: [{ name: "login", id: LOGIN, kind: "function", entry: ".", arity: { min: 1, max: 1 } }],
+      },
+    ],
+    consumers: [
+      {
+        repoId: "r-web",
+        displayName: "acme/web",
+        baseCommittedAt: "2026-12-03T09:00:00.000Z",
+        uses: [
+          {
+            package: "@acme/auth",
+            entry: ".",
+            symbol: "login",
+            usage: "call",
+            argCounts: { min: 1, max: 1 },
+            count: 3,
+            paths: ["src/a.ts"],
+          },
+        ],
+      },
+    ],
+  });
+  const withCross = (room: Room, machineId: string, msg: ClientMessage, cross?: RoomCrossRepo, now = T0) =>
+    room.apply(msg, {
+      machineId,
+      userId: `user-${machineId}`,
+      now,
+      config,
+      ...(cross ? { crossRepo: cross } : {}),
+    });
+  const r11 = (room: Room) => room.state().clashes.filter((c) => c.rule === "R11");
+
+  it("opens R11 when a lane breaks a public symbol another repository uses, its second lane being that repository", () => {
+    const room = new Room();
+    const a = lane("A", "mac-a", "moscow");
+    withCross(room, "mac-a", hello("mac-a", [a]), crossRepo());
+    const out = withCross(room, "mac-a", update(a, breaking("A")), crossRepo());
+    const opened = clashesIn(out).filter((c) => c.rule === "R11");
+    expect(opened).toHaveLength(1);
+    expect(opened[0]).toMatchObject({ severity: "high", lanes: ["A", "repo:r-web"], symbols: [LOGIN] });
+    expect(opened[0]!.summary).toContain("acme/web");
+    // The lane's owner can acknowledge it, although "repo:r-web" isn't a lane of the room.
+    const ack = apply(room, "mac-a", { id: id(), type: "clash_ack", clashId: opened[0]!.id });
+    expect(clashesIn(ack)[0]).toMatchObject({ state: "acknowledged" });
+  });
+
+  it("keeps R11 when the host has no surface for a message, and drops it when the lane leaves", () => {
+    const room = new Room();
+    const a = lane("A", "mac-a", "moscow");
+    const b = lane("B", "mac-b", "berlin");
+    withCross(room, "mac-a", hello("mac-a", [a]), crossRepo());
+    withCross(room, "mac-a", update(a, breaking("A")), crossRepo());
+    // Another machine's update arrives while the host couldn't load the surface: A's R11 stays.
+    withCross(room, "mac-b", hello("mac-b", [b]));
+    withCross(room, "mac-b", update(b, empty("B")));
+    expect(r11(room).map((c) => c.lanes[0])).toEqual(["A"]);
+    // Even without a surface, a lane that leaves takes its R11 with it.
+    withCross(room, "mac-a", { id: id(), type: "lane_remove", laneId: "A" });
+    expect(r11(room)).toEqual([]);
+  });
+
+  it("compares only lanes synced the way the surfaces are: plain with plain, hashed with hashed", () => {
+    const room = new Room();
+    const hasher = createHasher("ab".repeat(32));
+    const plain = lane("P", "mac-p", "plain");
+    const hashed = lane("H", "mac-h", "hashed", { keyFingerprint: hasher.fingerprint });
+    withCross(room, "mac-p", hello("mac-p", [plain]), crossRepo(true));
+    withCross(room, "mac-p", update(plain, breaking("P")), crossRepo(true));
+    expect(r11(room)).toEqual([]);
+    withCross(room, "mac-h", hello("mac-h", [hashed]), crossRepo(true));
+    withCross(room, "mac-h", update(hashed, breaking("H")), crossRepo(true));
+    expect(r11(room).map((c) => c.lanes[0])).toEqual(["H"]);
+  });
+
+  it("recomputes every lane against new consumers, opening and closing R11 without a lane update", () => {
+    const room = new Room();
+    const a = lane("A", "mac-a", "moscow");
+    withCross(room, "mac-a", hello("mac-a", [a]));
+    withCross(room, "mac-a", update(a, breaking("A")));
+    expect(r11(room)).toEqual([]);
+    // The org's consumers arrive (another repository uploaded its surface): R11 opens.
+    const opened = room.recompute(at(1), config, crossRepo());
+    expect(clashesIn(opened).map((c) => c.rule)).toContain("R11");
+    // That repository stops importing it: R11 closes.
+    const closed = room.recompute(at(2), config, { ...crossRepo(), consumers: [] });
+    const resolved = closed.broadcast.flatMap((m) =>
+      m.type === "delta" ? (m.delta.resolvedClashes ?? []) : [],
+    );
+    expect(resolved).toHaveLength(1);
+    expect(r11(room)).toEqual([]);
   });
 });

@@ -30,6 +30,7 @@
     "./crypto": "./src/crypto.ts",
     "./seats": "./src/seats.ts",
     "./room-core": "./src/room-core.ts",
-    "./audit": "./src/audit.ts"
+    "./audit": "./src/audit.ts",
+    "./surfaces": "./src/surfaces.ts"
   }
 }

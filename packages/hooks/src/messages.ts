@@ -107,6 +107,8 @@ export function headlineFor(clash: Clash, labels: Readonly<Record<string, string
         : `Both lanes declare ${ident(sym.slice("env:".length))} with different values (${files}).`;
     case "R10":
       return `Lanes ${la} and ${lb} fail together: each passes on its own, the combined build or tests fail.`;
+    case "R11":
+      return `Lane ${la} changes ${list(clash.symbols.map(nameOf))}, which ${lb} uses (${at}); this ${clash.severity === "high" ? "breaks" : "may break"} it there.`;
   }
 }
 
@@ -197,6 +199,11 @@ export function detailFor(clash: Clash, labels: Readonly<Record<string, string>>
       const failure = after(detail, "First failure: ");
       return `Each passes on its own; the combined build or tests fail.${failure ? ` First failure, ${output(failure)}` : ""}`;
     }
+    case "R11": {
+      // Only the date is taken from the rules' text, at its fixed words; the rest is built here.
+      const asOf = / imports as of (\d{1,2} [A-Z][a-z]{2})\b/.exec(detail)?.[1];
+      return `Another repository of your organization, ${lb}, imports it${asOf ? ` (its imports as of ${asOf})` : ""}.`;
+    }
   }
 }
 
@@ -257,6 +264,8 @@ export function suggestionFor(clash: Clash, labels: Readonly<Record<string, stri
         : `Agree on what ${ident(rest("env:"))} means, or rename one of them.`;
     case "R10":
       return "Merge one, rebase the other onto it, and fix the failure before merging.";
+    case "R11":
+      return `Keep ${name} compatible (an optional parameter, an overload, or a deprecation first), or change ${lb} in step before this is released.`;
   }
 }
 

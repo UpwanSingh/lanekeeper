@@ -1,7 +1,14 @@
 // Sends a pull request's verdict to Lanekeeper Team (the dashboard's PR checks page) when a `cloud-token` is set.
 // The token is org-scoped; the repository must already be linked (`lk sync on`, or the dashboard). Fails open:
 // a reporting problem is a notice, never a failed check. No code leaves the runner — names, paths and the verdict.
-import { type LandingQueue, LandingQueueSchema } from "@lanekeeper/protocol";
+import { createChangeContext, repoSurface } from "@lanekeeper/analysis";
+import { gitLine } from "@lanekeeper/analysis/git";
+import {
+  fitSurface,
+  type LandingQueue,
+  LandingQueueSchema,
+  type LanekeeperConfig,
+} from "@lanekeeper/protocol";
 import { repoIdFromRemote } from "@lanekeeper/protocol/ids";
 import { z } from "zod";
 import type { Analysis } from "./analyze.ts";
@@ -71,6 +78,69 @@ export async function resolveRepo(
     "::notice::Lanekeeper cloud: this repository isn't linked to your org yet; skipping the dashboard report.",
   );
   return null;
+}
+
+/**
+ * Uploads the repository's surface at `commit` (a push to the default branch) for clashes across repositories (ADR
+ * 0037): the packages it builds and its uses of packages from elsewhere, trimmed to the route's limit. In hashed mode
+ * the Action has no team key, so it leaves the upload to developers' machines. Never throws; problems are notices.
+ */
+export async function uploadSurface(
+  o: CloudLink & { repoDir: string; commit: string; config: LanekeeperConfig },
+): Promise<void> {
+  const f = o.fetch ?? fetch;
+  try {
+    if (o.config.sync.hashedSymbols) {
+      o.write(
+        "::notice::Lanekeeper cloud: hashed sync is on and the Action holds no team key, so developers' machines upload the repository's surface.",
+      );
+      return;
+    }
+    const repoId = (await resolveRepo(o, f))?.id;
+    if (!repoId) return;
+    const ctx = await createChangeContext(o.repoDir, o.commit, o.config);
+    const at = await gitLine(["show", "-s", "--format=%cI", o.commit], { cwd: o.repoDir });
+    const r = await repoSurface(ctx);
+    const { surface, trimmed } = fitSurface({
+      baseCommit: o.commit,
+      baseCommittedAt: new Date(at).toISOString(),
+      hashed: false,
+      produces: r.produces,
+      consumes: r.consumes,
+    });
+    const res = await f(`${o.apiBase}/v1/repos/${repoId}/surface`, {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${o.token}`, "Content-Type": "application/json" },
+      body: JSON.stringify(surface),
+    });
+    if (!res.ok) {
+      o.write(
+        `::notice::Lanekeeper cloud: the surface upload returned ${res.status}${await reason(res, o.write)}`,
+      );
+      return;
+    }
+    const kept = r.truncated || trimmed ? " (over the upload's limits: the most-used part was sent)" : "";
+    o.write(
+      `Lanekeeper: uploaded the repository's surface (${surface.produces.length} packages built, ${surface.consumes.length} uses of others)${kept}.`,
+    );
+  } catch (err) {
+    o.write(
+      `::warning::Lanekeeper cloud: could not upload the repository's surface: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+}
+
+/** ": <the server's message>" from an error answer, or "." when it has none. */
+async function reason(res: Response, write: (l: string) => void): Promise<string> {
+  const why = z.object({ error: z.object({ message: z.string() }) }).safeParse(
+    await res.json().catch((err: unknown) => {
+      write(
+        `::debug::Lanekeeper cloud: the refusal wasn't JSON: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return null;
+    }),
+  );
+  return why.success ? `: ${why.data.error.message.slice(0, 300)}` : ".";
 }
 
 /** Reports the verdict to the dashboard; never throws. */

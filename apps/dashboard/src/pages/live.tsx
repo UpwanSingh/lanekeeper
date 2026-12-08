@@ -3,6 +3,8 @@
 import type { Clash, RoomState } from "@lanekeeper/protocol";
 import { parseSymbolId } from "@lanekeeper/protocol/ids";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { api, ReposList } from "../api.ts";
+import { useResource } from "../data.ts";
 import type { LiveRoom } from "../room.ts";
 import { Ago, RuleBadge, SignalShape, severityShape } from "../ui/marks.tsx";
 import { Empty, ErrorState, PlanNotice, Skeleton } from "../ui/states.tsx";
@@ -64,8 +66,23 @@ export function RoomGate({
   return <>{children(room.state)}</>;
 }
 
+/**
+ * The name of one side of a clash: a lane's label, or for R11 (ADR 0037) the other repository of the organization
+ * whose code the change breaks (`repo:<id>`), named from the org's repositories.
+ */
+export function partyName(id: string, lanes: RoomState["lanes"], repos: ReadonlyMap<string, string>): string {
+  if (id.startsWith("repo:")) return repos.get(id.slice("repo:".length)) ?? "another repository";
+  return lanes.find((l) => l.id === id)?.label ?? "a lane that left";
+}
+
 export function LiveTab({ room, orgSlug }: { room: LiveRoom; orgSlug: string }) {
   const [selected, setSelected] = useState<string | null>(null);
+  // R11's other side is a repository, not a lane: name it from the org's repositories.
+  const repoList = useResource(() => api(ReposList, `/orgs/${orgSlug}/repos`), [orgSlug]);
+  const repos = useMemo(
+    () => new Map(repoList.state === "ready" ? repoList.data.repos.map((r) => [r.id, r.display_name]) : []),
+    [repoList],
+  );
   const map = useMemo(() => (room.state ? layoutLaneMap(room.state) : null), [room.state]);
   const clash = room.state?.clashes.find((c) => c.id === selected) ?? null;
 
@@ -99,10 +116,16 @@ export function LiveTab({ room, orgSlug }: { room: LiveRoom; orgSlug: string }) 
             <div style={{ minWidth: 0 }}>
               {map ? <LaneMapView map={map} selected={selected} onSelect={setSelected} /> : null}
               <MapLegend />
-              <ClashTable state={state} selected={selected} onSelect={setSelected} />
+              <ClashTable state={state} repos={repos} selected={selected} onSelect={setSelected} />
             </div>
             {clash ? (
-              <ClashPanel clash={clash} state={state} room={room} onClose={() => setSelected(null)} />
+              <ClashPanel
+                clash={clash}
+                state={state}
+                repos={repos}
+                room={room}
+                onClose={() => setSelected(null)}
+              />
             ) : null}
           </div>
         )}
@@ -356,14 +379,16 @@ const SEV_RANK = { high: 0, warn: 1, info: 2 } as const;
 
 function ClashTable({
   state,
+  repos,
   selected,
   onSelect,
 }: {
   state: RoomState;
+  repos: ReadonlyMap<string, string>;
   selected: string | null;
   onSelect: (id: string) => void;
 }) {
-  const label = (id: string) => state.lanes.find((l) => l.id === id)?.label ?? "a lane that left";
+  const label = (id: string) => partyName(id, state.lanes, repos);
   const clashes = [...state.clashes].sort(
     (a, b) => SEV_RANK[a.severity] - SEV_RANK[b.severity] || b.lastSeenAt.localeCompare(a.lastSeenAt),
   );
@@ -425,11 +450,13 @@ function symbolText(id: string): string {
 function ClashPanel({
   clash,
   state,
+  repos,
   room,
   onClose,
 }: {
   clash: Clash;
   state: RoomState;
+  repos: ReadonlyMap<string, string>;
   room: LiveRoom;
   onClose: () => void;
 }) {
@@ -444,10 +471,13 @@ function ClashPanel({
   const side = (laneId: string) => {
     const lane = state.lanes.find((l) => l.id === laneId);
     const where = (clash.locations ?? []).filter((l) => l.laneId === laneId);
+    const name = partyName(laneId, state.lanes, repos);
     return (
       <div>
-        <strong>{lane?.label ?? "A lane that left"}</strong>
-        <span className="muted small">{lane?.owner.login ?? ""}</span>
+        <strong>{name.charAt(0).toUpperCase() + name.slice(1)}</strong>
+        <span className="muted small">
+          {laneId.startsWith("repo:") ? "another repository in your organization" : (lane?.owner.login ?? "")}
+        </span>
         {where.length ? (
           <ul>
             {where.map((l) => (

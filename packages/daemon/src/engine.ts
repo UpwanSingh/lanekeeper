@@ -18,6 +18,7 @@ import {
   mergeTree,
   type PendingEdit,
   projectEdit,
+  repoSurface,
   revParse,
   runGit,
 } from "@lanekeeper/analysis";
@@ -41,6 +42,7 @@ import {
   parseSymbolId,
   type RepairBrief,
   type RepairOutcome,
+  type RepoSurface,
   repoIdFromCommonDir,
   repoIdFromRemote,
   SEVERITY_RANK,
@@ -413,6 +415,8 @@ export class Engine {
   onLocalChange: (() => void) | null = null;
   /** Called after usage is recorded (team sync uploads the daily totals). */
   onUsage: (() => void) | null = null;
+  /** Called when the base branch moved (team sync uploads the repository's surface then, ADR 0037). */
+  onBaseMoved: (() => void) | null = null;
 
   private constructor(opts: EngineOptions, commonDir: string, repoId: string, store: Store) {
     this.repoRoot = opts.repoRoot;
@@ -517,7 +521,31 @@ export class Engine {
     // start), leaving room for the whole tree twice over so the base index stays warm across restarts.
     const pruned = this.store.pruneParseCache(Math.max(PARSE_CACHE_MIN_ROWS, 2 * ctx.index.paths.size));
     if (pruned) this.log(`parse cache: dropped ${pruned} old entries`);
+    this.onBaseMoved?.();
     return true;
+  }
+
+  /**
+   * The repository's surface at the base commit (ADR 0037): the packages it builds and its uses of packages from
+   * elsewhere, plain (team sync hashes it in hashed mode). Runs in the serial queue; null before the first index.
+   */
+  baseSurface(): Promise<{ surface: RepoSurface; truncated: boolean } | null> {
+    return this.serial(async () => {
+      if (!this.ctx) return null;
+      const ctx = this.ctx;
+      const at = await runGit(["show", "-s", "--format=%cI", ctx.baseCommit], { cwd: this.repoRoot });
+      const r = await repoSurface(ctx);
+      return {
+        surface: {
+          baseCommit: ctx.baseCommit,
+          baseCommittedAt: new Date(at.stdout.trim()).toISOString(),
+          hashed: false,
+          produces: r.produces,
+          consumes: r.consumes,
+        },
+        truncated: r.truncated,
+      };
+    });
   }
 
   private context(): ChangeContext {

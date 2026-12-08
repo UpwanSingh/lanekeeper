@@ -3,12 +3,14 @@
 // message), per-user message and byte limits, the one-time room state, connection caps, failed sends, and how
 // clash history and audit writes are batched.
 import type { AppEnv, Database } from "@lanekeeper/cloud/auth";
+import { d1 } from "@lanekeeper/cloud/db";
 import {
   type Attachment,
   MAX_SOCKETS_PER_USER,
   RoomCore,
   type RoomSocket,
 } from "@lanekeeper/cloud/room-core";
+import { storeSurface } from "@lanekeeper/cloud/surfaces";
 import type { ServerMessage, SyncedChangeSet, SyncedLane } from "@lanekeeper/protocol";
 import { openDb } from "@lanekeeper/store/sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -529,5 +531,46 @@ describe("clash history and audit writes (AV-4)", () => {
     const second = await audits();
     expect(second - first).toBeLessThanOrEqual(100);
     expect(second).toBeGreaterThan(first);
+  });
+});
+
+describe("consumers across repositories (ADR 0037)", () => {
+  it("loads the org's consumers of what this repository builds, keeps them, and reloads after surfaceChanged()", async () => {
+    const db = d1(h.db);
+    await db.run(
+      "INSERT INTO repos (id, org_id, repo_key, display_name, created_at) VALUES ('web', ?, 'k2', 'acme/web', ?)",
+      ORG,
+      new Date().toISOString(),
+    );
+    const surface = (n: number, extra: object) => ({
+      baseCommit: String(n).padStart(40, "0"),
+      baseCommittedAt: `2026-12-0${n}T00:00:00.000Z`,
+      hashed: false,
+      produces: [],
+      consumes: [],
+      ...extra,
+    });
+    const login = {
+      package: "@acme/auth",
+      entry: ".",
+      symbol: "login",
+      usage: "call" as const,
+      count: 1,
+      paths: [],
+    };
+    await storeSurface(
+      db,
+      { id: REPO, org_id: ORG },
+      surface(1, { produces: [{ name: "@acme/auth", language: "ts", symbols: [] }] }),
+    );
+    await storeSurface(db, { id: "web", org_id: ORG }, surface(1, { consumes: [login] }));
+    const names = async () => (await h.core.consumers()).consumers.map((c) => c.displayName);
+    expect(await names()).toEqual(["acme/web"]);
+    // web stops importing it: the room keeps its copy until it's told (or the TTL passes)…
+    await storeSurface(db, { id: "web", org_id: ORG }, surface(2, { consumes: [] }));
+    expect(await names()).toEqual(["acme/web"]);
+    // …and reloads once it is.
+    h.core.surfaceChanged();
+    expect(await names()).toEqual([]);
   });
 });
