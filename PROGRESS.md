@@ -459,6 +459,54 @@ the Playwright flow against the local Worker). For the owner: whether to publish
 e-commerce rules ask sellers for one), and an Enterprise pricing sheet if Paddle's review asks (Enterprise is
 "Custom").
 
+## Plan gating checked end to end (2026-12-07)
+
+The server now enforces what the pricing page sells (#116, release session): Team for sync, history beyond 7 days,
+the landing queue, the weekly report, Slack and CI reports in the dashboard; Enterprise for org policy, the audit
+log, SSO, SCIM, verified domains and team cost. Every refusal is `403 plan_required` naming the plan. Downgrades
+fail open: the org policy answers no policy, SSO still signs in but isn't required, the audit log keeps recording
+at ≤ 90 days, and usage uploads are dropped. Self-hosted orgs are always Enterprise. Then every client was checked
+against the gates. Dashboard: a plan notice instead of an error (#114), the Policies page and the live view too
+(#120). Daemon: a refused room upgrade is probed with a plain GET, its reason becomes `lk status`, and it retries
+every 15 minutes, not twice a minute (#119). Action: a refused report says why (#119). Slack's OAuth callback
+checks the plan (#117). Docs say which plan each feature needs and what a downgrade keeps (#118). Pricing: the
+Action is free on any repository (#121).
+
+## Conversion: trial value and teammates' pushed branches (2026-12-08)
+
+The owner asked what would make teams pay. Two features shipped to master, each reviewed by the other session.
+**Trial value (#122):** `GET /v1/orgs/:org/trial` gives the days left and the weekly report's numbers over the
+trial. The dashboard shows a banner on every org page during the trial, with the team's numbers in the last
+3 days, and the daily run posts the same to Slack at 3 days and on the last day (once each). **Pushed branches
+(#123, ADR 0036):** the daemon also compares lanes with teammates' recent remote-tracking branches. It's free,
+local, never fetches, capped at 10 branches from the last 14 days, and reads refs outside its serial queue every
+30 s. `lk status` lists them, with one line on what Team sync adds, never in agent text.
+
+## Clashes across repositories: R11 (2026-12-08)
+
+ADR 0037: a change to a package's public API that would break code in another repository of the org is an R11
+clash (Team). The pieces:
+- the surface schema with upload caps and `fitSurface` (#125);
+- the analysis: built packages from `exports`, `main` or `pyproject`, public symbols through barrels, never
+  guessed; uses of declared dependencies only (#127);
+- the uploads: the daemon on base moves (#128), the Action on default-branch pushes (#129), and the cloud
+  index in D1 with the consumers route (#126);
+- the detector (#130), the room running it live (#133, #137), the daemon running it before the edit, including
+  the pre-edit hook and hashed mode (#135), the dashboard naming the other repository (#132), and the Action's PR
+  report (#138);
+- the privacy policy disclosing what's shared (#131).
+
+**Bench (#134):** 16 two-repository cases written by hand. High precision 100% (gate 95%), recall 83.3%; warn
+precision 100% (gate 85%). The one miss is documented: a Python call passing a keyword to a function that gained a
+required positional parameter looks like it fits, because arity doesn't record which parameters are required. R2
+has the same limit inside one repository.
+
+Staging is deployed at 7d88b42 (#126, #132, #133, #137; migration 0014_surfaces applied; smoke passed; the surface
+and consumers routes answer 401 without auth). Not verified here: R11 against real organizations, which needs the
+hosted service and two linked repositories. The R11 docs and the Team
+pricing line are in the flip-day drafts #115 and #34, because R11 ships with 0.5.0. Also fixed: a Windows-only flake
+in the Codex post-patch hook test (#136).
+
 ## Environment (build machine)
 
 - macOS 26.7 arm64, Node 26.12.1, pnpm 12.23 (installed globally via npm; no corepack in Node 26), git 2.56.
@@ -509,6 +557,10 @@ e-commerce rules ask sellers for one), and an Enterprise pricing sheet if Paddle
   D1/DO daily write quotas. Launch team sync on Workers Paid, or measure in workerd and add per-org quotas first.
   An owner "reset room" action needs an API route. The per-member shares (50 lanes, 25 claims, 2.5 MB) are a
   choice: four members at their share still fill a room's 200 lanes.
+
+- The room package's coverage gate already fails on lines that predate R11, so it isn't met today; CI doesn't run
+  coverage for the room, so nothing enforces it. Either bring the room back to its threshold or let CI run it with
+  the threshold it actually meets. (Recorded 2026-12-08 by the release session while wiring R11 into the room.)
 
 ## Unverified in this environment
 
