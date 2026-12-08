@@ -43,6 +43,7 @@ jobs:
           name: dashboard-screenshots
           path: apps/dashboard/screenshots
           if-no-files-found: ignore
+          retention-days: 14
 
   bench:
     name: bench (accuracy gates)
