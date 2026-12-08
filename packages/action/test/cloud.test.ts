@@ -1,8 +1,10 @@
 // The cloud reporter resolves the linked repository by its remote key and posts the verdict; it never throws.
+import { DEFAULT_CONFIG, type RepoSurface } from "@lanekeeper/protocol";
 import { repoIdFromRemote } from "@lanekeeper/protocol/ids";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
+import { makeRepo } from "../../../e2e/fixtures/make-repo.ts";
 import type { Analysis } from "../src/analyze.ts";
-import { cloudReport, orgPolicyYaml, reportToCloud } from "../src/cloud.ts";
+import { cloudReport, orgPolicyYaml, reportToCloud, uploadSurface } from "../src/cloud.ts";
 import type { Pull } from "../src/inputs.ts";
 
 const pull: Pull = {
@@ -213,5 +215,70 @@ describe("orgPolicyYaml", () => {
     expect(lines.some((l) => l.includes("organization policy returned 403"))).toBe(true);
     const down = (() => Promise.reject(new Error("network down"))) as unknown as typeof globalThis.fetch;
     expect(await orgPolicyYaml({ ...base, fetch: down })).toBeNull();
+  });
+});
+
+describe("uploadSurface (ADR 0037)", () => {
+  const repo = makeRepo({
+    "package.json": JSON.stringify({
+      name: "@acme/app",
+      version: "1.0.0",
+      dependencies: { "@acme/auth": "^2.0.0" },
+    }),
+    "src/use.ts": 'import { login } from "@acme/auth";\n\nexport const go = () => login("a");\n',
+  });
+  afterAll(() => repo.cleanup());
+  const commit = repo.git("rev-parse", "HEAD").trim();
+  const routes = (put: { status?: number; body: unknown }) => ({
+    "/v1/orgs": { body: { orgs: [{ slug: "acme" }] } },
+    "/v1/orgs/acme/repos": { body: { repos: [{ id: "r1", repo_key: key }] } },
+    "/v1/repos/r1/surface": put,
+  });
+  const link = (f: typeof fetch, out: string[], hashed = false) => ({
+    apiBase: "https://lk.example",
+    token: "lk_t",
+    remote,
+    fetch: f,
+    write: (l: string) => out.push(l),
+    repoDir: repo.dir,
+    commit,
+    config: { ...DEFAULT_CONFIG, sync: { ...DEFAULT_CONFIG.sync, hashedSymbols: hashed } },
+  });
+
+  it("uploads the default branch's surface at the pushed commit to the linked repository", async () => {
+    const m = mockFetch(routes({ body: { ok: true, stored: true } }));
+    const out: string[] = [];
+    await uploadSurface(link(m.fetch, out));
+    const put = m.calls.find((c) => c.method === "PUT")!;
+    expect(put.url).toBe("https://lk.example/v1/repos/r1/surface");
+    const body = put.body as RepoSurface;
+    expect(body).toMatchObject({ baseCommit: commit, hashed: false });
+    expect(Date.parse(body.baseCommittedAt)).not.toBeNaN();
+    expect(body.consumes).toContainEqual(expect.objectContaining({ package: "@acme/auth", symbol: "login" }));
+    expect(out.some((l) => /uploaded the repository's surface/.test(l))).toBe(true);
+  });
+
+  it("leaves the upload to machines in hashed mode, since the Action has no team key", async () => {
+    const m = mockFetch(routes({ body: {} }));
+    const out: string[] = [];
+    await uploadSurface(link(m.fetch, out, true));
+    expect(m.calls).toEqual([]);
+    expect(out.join("\n")).toMatch(/holds no team key/);
+  });
+
+  it("turns a refusal into a notice with the server's reason, never a failure", async () => {
+    const m = mockFetch(
+      routes({
+        status: 403,
+        body: {
+          error: { code: "plan_required", message: "Clashes across repositories need the Team plan." },
+        },
+      }),
+    );
+    const out: string[] = [];
+    await uploadSurface(link(m.fetch, out));
+    expect(out.join("\n")).toMatch(
+      /::notice::.*surface upload returned 403: Clashes across repositories need the Team plan\./,
+    );
   });
 });

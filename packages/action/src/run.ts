@@ -10,7 +10,7 @@ import type { LanekeeperConfig } from "@lanekeeper/protocol";
 import { evaluateCi, mergePolicies, type Policy, parsePolicy } from "@lanekeeper/rules/policy";
 import { parse as parseYaml } from "yaml";
 import { type Analysis, analyze } from "./analyze.ts";
-import { orgPolicyYaml, reportToCloud } from "./cloud.ts";
+import { orgPolicyYaml, reportToCloud, uploadSurface } from "./cloud.ts";
 
 /** The organization's policy YAML as a Policy; an invalid one enforces nothing and says so (as on machines). */
 function parseOrgPolicy(yaml: string, write: (l: string) => void): Policy | null {
@@ -68,7 +68,7 @@ export async function run(env: NodeJS.ProcessEnv = process.env, deps: RunDeps = 
       return 0;
     }
     if (ctx.pull) return await onPullRequest(ctx, ctx.pull, inputs, gh, now, write, env, deps.fetch);
-    if (ctx.pushedBranch) return await onPush(ctx, ctx.pushedBranch, inputs, gh, now, write);
+    if (ctx.pushedBranch) return await onPush(ctx, ctx.pushedBranch, inputs, gh, now, write, deps.fetch);
     write(`::notice::Lanekeeper runs on pull_request and push events; nothing to do for "${ctx.eventName}".`);
     return 0;
   } catch (err) {
@@ -421,7 +421,23 @@ async function onPush(
   gh: GitHub,
   now: string,
   write: (l: string) => void,
+  fetchImpl?: typeof fetch,
 ): Promise<number> {
+  // A push to the default branch moves the base other repositories compare with (ADR 0037): with a cloud token, its
+  // surface goes to the team service, in every mode.
+  const cloud = branch === ctx.defaultBranch ? cloudLink(ctx, null, inputs, write, []) : null;
+  if (cloud) {
+    const commit = ctx.pushedCommit ?? (await gitLine(["rev-parse", "HEAD"], { cwd: ctx.workspace }));
+    const { config } = await baseSettings(ctx, inputs, commit, write);
+    await uploadSurface({
+      ...cloud,
+      write,
+      repoDir: ctx.workspace,
+      commit,
+      config,
+      ...(fetchImpl ? { fetch: fetchImpl } : {}),
+    });
+  }
   // A push only updates comments, so a check-only setup has nothing to do.
   if (inputs.mode === "check") return 0;
   const open = (await gh.openPulls(branch)).filter((p) => inputs.includeDrafts || !p.draft);
