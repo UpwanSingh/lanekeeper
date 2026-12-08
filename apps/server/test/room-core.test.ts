@@ -602,4 +602,36 @@ describe("consumers across repositories (ADR 0037)", () => {
     expect(r11()).toBe(1);
     expect(ws.inbox.some((m) => m.type === "delta" && JSON.stringify(m).includes("repo:web"))).toBe(true);
   });
+
+  it("keeps the last surface through a database outage and asks again only after a minute", async () => {
+    const db = d1(h.db);
+    await storeSurface(
+      db,
+      { id: REPO, org_id: ORG },
+      {
+        baseCommit: "1".padStart(40, "0"),
+        baseCommittedAt: "2026-12-01T00:00:00.000Z",
+        hashed: false,
+        produces: [{ name: "@acme/auth", language: "ts", symbols: [] }],
+        consumes: [],
+      },
+    );
+    const ws = h.connect("ana", "t-ana");
+    await h.send(ws, hello("mac-ana")); // the room learns its repository
+    const before = await h.core.crossRepo();
+    expect(before?.produces.map((p) => p.name)).toEqual(["@acme/auth"]);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + 11 * 60_000); // past the 10-minute cache
+    h.breakDb(true);
+    const q0 = h.queries();
+    expect(await h.core.crossRepo()).toEqual(before); // the last value, not null
+    const q1 = h.queries();
+    expect(await h.core.crossRepo()).toEqual(before);
+    expect(h.queries()).toBe(q1); // no new attempt within the minute
+    expect(q1).toBeGreaterThan(q0);
+    vi.setSystemTime(Date.now() + 61_000);
+    h.breakDb(false);
+    expect(await h.core.crossRepo()).toEqual(before); // asked again, and the database answered
+    expect(h.queries()).toBeGreaterThan(q1);
+  });
 });

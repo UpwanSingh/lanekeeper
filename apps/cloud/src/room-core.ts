@@ -82,6 +82,8 @@ const RULES = rulesConfigFrom(DEFAULT_CONFIG);
 const RECHECK_MS = 60_000;
 /** How long a room keeps other repositories' consumers before loading them again (ADR 0037). */
 const CONSUMERS_TTL_MS = 10 * 60_000;
+/** After a failed load, how long until the room tries again (it keeps the last value meanwhile). */
+const RETRY_AFTER_MS = 60_000;
 /**
  * Due sockets re-checked per message or alarm, oldest check first (one database query each, plus the org's plan
  * once per window): bounded, so a room with many sockets stays within a request's subrequest budget. The rest are
@@ -679,7 +681,7 @@ export class RoomCore {
   /**
    * What R11 compares lanes with (ADR 0037): the packages this repository builds (its last surface upload) and the
    * org's other repositories that use them. Cached; reloaded after surfaceChanged() or CONSUMERS_TTL_MS. Null when
-   * the repository has no surface yet, or when it can't be read (logged; the room then keeps the R11 it has).
+   * the repository has no surface yet. A failed read is logged; the last value is kept and retried after a minute.
    */
   async crossRepo(): Promise<RoomCrossRepo | null> {
     if (this.crossRepoCache && Date.now() - this.crossRepoCache.at < CONSUMERS_TTL_MS)
@@ -705,7 +707,10 @@ export class RoomCore {
       console.error(
         `room: cross-repository surface for ${repoId}: ${err instanceof Error ? err.message : String(err)}`,
       );
-      return null;
+      // Keep what it had (or nothing) and try again in a minute, not on every message while the database is out.
+      const value = this.crossRepoCache?.value ?? null;
+      this.crossRepoCache = { at: Date.now() - CONSUMERS_TTL_MS + RETRY_AFTER_MS, value };
+      return value;
     }
   }
 
