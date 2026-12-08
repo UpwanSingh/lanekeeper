@@ -501,8 +501,9 @@ precision 100% (gate 85%). The one miss is documented: a Python call passing a k
 required positional parameter looks like it fits, because arity doesn't record which parameters are required. R2
 has the same limit inside one repository.
 
-Not verified here: R11 against real organizations (needs the hosted service and two linked repositories), and
-staging needs a cloud and dashboard deploy for #126, #133 and #137 (migration 0014). The R11 docs and the Team
+Staging is deployed at 7d88b42 (#126, #132, #133, #137; migration 0014_surfaces applied; smoke passed; the surface
+and consumers routes answer 401 without auth). Not verified here: R11 against real organizations, which needs the
+hosted service and two linked repositories. The R11 docs and the Team
 pricing line are in the flip-day drafts #115 and #34, because R11 ships with 0.5.0. Also fixed: a Windows-only flake
 in the Codex post-patch hook test (#136).
 
