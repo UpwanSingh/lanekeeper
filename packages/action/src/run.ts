@@ -3,14 +3,15 @@
 // requests and edit their comments only when the result changed. Lanekeeper's own failures never fail the job.
 import { appendFileSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
-import { createChangeContext } from "@lanekeeper/analysis";
+import { type ChangeContext, createChangeContext, repoSurface } from "@lanekeeper/analysis";
 import { gitLine, runGit } from "@lanekeeper/analysis/git";
 import { loadConfig, parseConfigText, parsePolicyText } from "@lanekeeper/daemon";
 import type { LanekeeperConfig } from "@lanekeeper/protocol";
+import { crossRepoClashes, rulesConfigFrom } from "@lanekeeper/rules";
 import { evaluateCi, mergePolicies, type Policy, parsePolicy } from "@lanekeeper/rules/policy";
 import { parse as parseYaml } from "yaml";
-import { type Analysis, analyze } from "./analyze.ts";
-import { orgPolicyYaml, reportToCloud, uploadSurface } from "./cloud.ts";
+import { type Analysis, analyze, laneOf } from "./analyze.ts";
+import { fetchConsumers, orgPolicyYaml, reportToCloud, uploadSurface } from "./cloud.ts";
 
 /** The organization's policy YAML as a Policy; an invalid one enforces nothing and says so (as on machines). */
 function parseOrgPolicy(yaml: string, write: (l: string) => void): Policy | null {
@@ -333,7 +334,9 @@ async function onPullRequest(
     return 1;
   }
   const others = present.filter((p) => p.number !== pull.number);
-  const a = await analyze({
+  // One base index for the analysis and, with a team server, the repository's public surface (R11).
+  const context = await createChangeContext(ctx.workspace, baseCommit, cfg);
+  const analysed = await analyze({
     repoDir: ctx.workspace,
     baseCommit,
     pull,
@@ -347,9 +350,44 @@ async function onPullRequest(
     log: (m) => write(m),
     env,
     policy: mergePolicies(orgPolicy, policy),
+    context,
   });
+  const a = cloud
+    ? await withCrossRepo(analysed, pull, cfg, context, now, {
+        ...cloud,
+        write,
+        ...(fetchImpl ? { fetch: fetchImpl } : {}),
+      })
+    : analysed;
   await report(ctx, pull, a, others.length, inputs, gh, write, { cloud, notes, fetchImpl });
   return shouldFail(a, inputs.failOn) || triageFails(a, inputs.failOnTriage) ? 1 : 0;
+}
+
+/**
+ * Adds R11 (ADR 0037) to a pull request's analysis: its change against the org's other repositories that use what
+ * this one builds, with each consumer named in the labels. In hashed sync the server's names are team-key tokens the
+ * Action can't produce, so it leaves R11 to developers' machines and the room.
+ */
+export async function withCrossRepo(
+  a: Analysis,
+  pull: Pull,
+  cfg: LanekeeperConfig,
+  context: ChangeContext,
+  now: string,
+  link: Parameters<typeof fetchConsumers>[0],
+): Promise<Analysis> {
+  if (cfg.sync.hashedSymbols) return a;
+  const consumers = await fetchConsumers(link);
+  if (!consumers?.length) return a;
+  const { produces } = await repoSurface(context);
+  const mine = a.changeSets.filter((cs) => cs.laneId === laneOf(pull.number));
+  const r11 = crossRepoClashes(mine, { produces, consumers }, rulesConfigFrom(cfg), { now });
+  if (!r11.length) return a;
+  return {
+    ...a,
+    clashes: [...a.clashes, ...r11],
+    labels: { ...a.labels, ...Object.fromEntries(consumers.map((c) => [`repo:${c.repoId}`, c.displayName])) },
+  };
 }
 
 async function report(
