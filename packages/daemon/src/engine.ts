@@ -38,10 +38,13 @@ import {
   LanekeeperConfigSchema,
   laneIdFor,
   type MergePlan,
+  type ProducedPackage,
   parseDuration,
   parseSymbolId,
   type RepairBrief,
   type RepairOutcome,
+  type RepoConsumers,
+  RepoConsumersSchema,
   type RepoSurface,
   repoIdFromCommonDir,
   repoIdFromRemote,
@@ -55,9 +58,11 @@ import {
   unhashDeep,
 } from "@lanekeeper/protocol";
 import {
+  type CrossRepoSurface,
   claimTargetsOverlap,
   clashUses,
   costOf,
+  crossRepoClashes,
   DEFAULT_PRICING,
   decide,
   detectClashes,
@@ -255,6 +260,8 @@ const LANE_STALE_MS = 24 * 60 * 60_000;
 
 /** Store key for the organization's policy YAML as last fetched. */
 const ORG_POLICY_KEY = "org_policy_yaml";
+/** Store key for the org's consumers of this repository's packages as last fetched (ADR 0037). */
+const CONSUMERS_KEY = "cross_repo_consumers";
 
 /** CODEOWNERS where GitHub looks for it: .github/, the root, then docs/ (the first found wins). */
 export function loadCodeowners(repoRoot: string): OwnerRule[] {
@@ -403,6 +410,12 @@ export class Engine {
   private pushed: PushedBranch[] = [];
   private pushedPrint = "";
   private readonly pushedChangeSets = new Map<string, LaneChangeSet>();
+  /** The org's other repositories using this one's packages (ADR 0037), as the server sent them, and if hashed. */
+  private consumers: { hashed: boolean; list: RepoConsumers["consumers"] } = { hashed: false, list: [] };
+  /** This repository's public symbols at a base commit, from the last baseSurface(). */
+  private produced: { base: string; produces: ProducedPackage[] } | null = null;
+  /** consumers translated for R11 against `produced` (null: not built since either changed). */
+  private crossCache: CrossRepoSurface | null = null;
   /** merge-tree conflicts by snapshot pair: commits don't change, so neither does the answer. */
   private readonly mergeCache = new Map<string, string[]>();
   private arbiter: ClaimArbiter | null = null;
@@ -436,6 +449,7 @@ export class Engine {
     this.policyError = loaded.error;
     if (loaded.error) this.log(`policy: ${loaded.error} (ignoring the policy file)`);
     this.applyOrgPolicy(store.getMeta(ORG_POLICY_KEY));
+    this.loadConsumers(store.getMeta(CONSUMERS_KEY));
     if (this.repoPolicy.owners?.from === "CODEOWNERS") {
       try {
         this.owners = loadCodeowners(opts.repoRoot);
@@ -526,6 +540,87 @@ export class Engine {
   }
 
   /**
+   * The org's consumers of this repository's packages (GET /v1/repos/:id/consumers; ADR 0037), kept for restarts.
+   * Recomputes the clash set, so an R11 opens or closes without waiting for an edit.
+   */
+  setConsumers(list: RepoConsumers["consumers"], hashed: boolean): Promise<void> {
+    return this.serial(async () => {
+      const value = JSON.stringify({ hashed, consumers: list });
+      if (value === this.store.getMeta(CONSUMERS_KEY)) return;
+      this.store.setMeta(CONSUMERS_KEY, value);
+      this.consumers = { hashed, list };
+      this.crossCache = null;
+      if (this.ctx) this.lastOpened = await this.recomputeClashes();
+    });
+  }
+
+  private loadConsumers(text: string | null): void {
+    if (!text) return;
+    try {
+      const raw = JSON.parse(text) as { hashed?: unknown; consumers?: unknown };
+      const list = RepoConsumersSchema.shape.consumers.parse(raw.consumers);
+      this.consumers = { hashed: raw.hashed === true, list };
+    } catch (err) {
+      // A cached copy we can't read only means no R11 until the next fetch.
+      this.log(
+        `cross-repo consumers: cached copy unreadable, ignored: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  /**
+   * What R11 compares lanes with (ADR 0037): this repository's public symbols at the current base and the org's
+   * consumers of them. In hashed mode the server's names are team-key tokens: the ones that can matter are this
+   * repository's own package, entry, symbol and keyword names, so they're turned back by hashing those; anything
+   * else can't match and is dropped. Consumers' paths stay unreadable and read "a file in <repository>".
+   */
+  private crossRepo(): CrossRepoSurface | null {
+    if (!this.produced || this.produced.base !== this.baseCommit || this.consumers.list.length === 0)
+      return null;
+    if (this.crossCache) return this.crossCache;
+    const produces = this.produced.produces;
+    let consumers = this.consumers.list;
+    if (this.consumers.hashed) {
+      const h = this.hasher;
+      if (!h) return null;
+      const entry = (e: string) => (e === "." ? e : `./${h.path(e.replace(/^\.\//, ""))}`);
+      const pkgs = new Map(produces.map((p) => [h.path(p.name), p.name]));
+      const entries = new Map(
+        produces.flatMap((p) => p.symbols.map((s) => [entry(s.entry), s.entry] as const)),
+      );
+      const names = new Map(produces.flatMap((p) => p.symbols.map((s) => [h.name(s.name), s.name] as const)));
+      const keywords = new Map(
+        produces.flatMap((p) =>
+          p.symbols.flatMap((s) => (s.arity?.keywords ?? []).map((k) => [h.token(k), k] as const)),
+        ),
+      );
+      consumers = consumers.map((c) => ({
+        ...c,
+        uses: c.uses.flatMap((u) => {
+          const pkg = pkgs.get(u.package);
+          const symbol = names.get(u.symbol);
+          const at = entries.get(u.entry) ?? (u.entry === "." ? "." : undefined);
+          if (!pkg || !symbol || at === undefined) return [];
+          const known = (u.keywords ?? []).flatMap((k) => (keywords.has(k) ? [keywords.get(k)!] : []));
+          const { keywords: _, ...rest } = u;
+          return [
+            {
+              ...rest,
+              package: pkg,
+              entry: at,
+              symbol,
+              paths: [`a file in ${c.displayName}`],
+              ...(known.length ? { keywords: known } : {}),
+            },
+          ];
+        }),
+      }));
+    }
+    this.crossCache = { produces, consumers };
+    return this.crossCache;
+  }
+
+  /**
    * The repository's surface at the base commit (ADR 0037): the packages it builds and its uses of packages from
    * elsewhere, plain (team sync hashes it in hashed mode). Runs in the serial queue; null before the first index.
    */
@@ -535,6 +630,10 @@ export class Engine {
       const ctx = this.ctx;
       const at = await runGit(["show", "-s", "--format=%cI", ctx.baseCommit], { cwd: this.repoRoot });
       const r = await repoSurface(ctx);
+      // R11 compares lanes with the public symbols at this base (ADR 0037): keep them, and recheck the lanes.
+      this.produced = { base: ctx.baseCommit, produces: r.produces };
+      this.crossCache = null;
+      if (this.consumers.list.length) this.lastOpened = await this.recomputeClashes();
       return {
         surface: {
           baseCommit: ctx.baseCommit,
@@ -927,12 +1026,25 @@ export class Engine {
     sets: readonly LaneChangeSet[],
     inputs: { claims: Claim[]; previous: Clash[]; mergeConflicts?: Map<string, string[]> },
   ): Clash[] {
-    const clashes = detectClashes(sets, inputs.claims, rulesConfigFrom(this.config), {
-      now: this.iso(),
-      lanes: this.laneInfos(),
-      previous: inputs.previous,
-      ...(inputs.mergeConflicts ? { mergeConflicts: inputs.mergeConflicts } : {}),
-    });
+    const config = rulesConfigFrom(this.config);
+    const cross = this.crossRepo();
+    const clashes = [
+      ...detectClashes(sets, inputs.claims, config, {
+        now: this.iso(),
+        lanes: this.laneInfos(),
+        previous: inputs.previous,
+        ...(inputs.mergeConflicts ? { mergeConflicts: inputs.mergeConflicts } : {}),
+      }),
+      // R11 for this machine's lanes (ADR 0037): the same detector the room runs.
+      ...(cross
+        ? crossRepoClashes(
+            sets.filter((cs) => this.lanes.has(cs.laneId)),
+            cross,
+            config,
+            { now: this.iso(), previous: inputs.previous },
+          )
+        : []),
+    ];
     return this.owners.length ? clashes.map((c) => this.withOwners(c)) : clashes;
   }
 
@@ -1575,7 +1687,10 @@ export class Engine {
   }
 
   labels(): LaneLabels {
-    return Object.fromEntries(this.laneInfos().map((l) => [l.id, l.label]));
+    return {
+      ...Object.fromEntries(this.consumers.list.map((c) => [`repo:${c.repoId}`, c.displayName])),
+      ...Object.fromEntries(this.laneInfos().map((l) => [l.id, l.label])),
+    };
   }
 
   private renewClaims(laneId: string, sessionId: string): void {

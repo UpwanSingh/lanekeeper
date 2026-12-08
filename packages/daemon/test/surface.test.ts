@@ -51,9 +51,13 @@ afterEach(() => {
 
 function client(base: () => RepoSurface, opts: { hashed?: boolean } = {}) {
   const logs: string[] = [];
+  const consumers: { list: unknown[]; hashed: boolean }[] = [];
   const engine = {
     baseSurface: async () => ({ surface: base(), truncated: false }),
     setClaimArbiter: () => {},
+    setConsumers: async (list: unknown[], hashed: boolean) => {
+      consumers.push({ list, hashed });
+    },
   } as unknown as Engine;
   const sync = new SyncClient({
     link: { apiUrl: "http://127.0.0.1:9/", org: "acme", repoId: "r1" },
@@ -67,7 +71,7 @@ function client(base: () => RepoSurface, opts: { hashed?: boolean } = {}) {
     usageDelayMs: { debounce: 10, retry: 60_000 },
     ...(opts.hashed ? { hasher: createHasher(KEY) } : {}),
   });
-  return { sync, logs };
+  return { sync, logs, consumers };
 }
 
 describe("surface upload", () => {
@@ -127,5 +131,62 @@ describe("surface upload", () => {
     expect(await sync.uploadSurface()).toBe(false);
     expect(calls).toBe(2);
     sync.stop();
+  });
+});
+
+describe("hashed public symbol ids", () => {
+  it("hashes a public symbol's id exactly as change sets hash symbol ids, so a hashed room matches hashed lanes", () => {
+    const h = createHasher(KEY);
+    const plain = surface("1");
+    plain.produces[0]!.symbols[0]!.id = "ts:src/session.ts#login";
+    expect(hashSurface(h, plain).produces[0]!.symbols[0]!.id).toBe(h.symbolId("ts:src/session.ts#login"));
+  });
+});
+
+describe("consumers in other repositories (ADR 0037)", () => {
+  const answer = (status: number, body: unknown) =>
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (!String(url).endsWith("/consumers")) throw new Error(`unexpected ${url}`);
+      return new Response(JSON.stringify(body), { status });
+    });
+  const consumer = {
+    repoId: "r-web",
+    displayName: "acme/web",
+    baseCommittedAt: "2026-12-03T09:00:00.000Z",
+    uses: [
+      { package: "@acme/auth", entry: ".", symbol: "login", usage: "call", count: 1, paths: ["src/a.ts"] },
+    ],
+  };
+
+  it("hands the consumers to the engine, saying whether they're hashed", async () => {
+    answer(200, { consumers: [consumer] });
+    const plain = client(() => surface("1"));
+    expect(await plain.sync.refreshConsumers()).toBe(true);
+    expect(plain.consumers).toEqual([{ list: [consumer], hashed: false }]);
+    const hashed = client(() => surface("1"), { hashed: true });
+    await hashed.sync.refreshConsumers();
+    expect(hashed.consumers[0]?.hashed).toBe(true);
+  });
+
+  it("clears them when the plan refuses, and says so once", async () => {
+    answer(403, { error: { code: "plan_required", message: "Team plan", plan: "team" } });
+    const c = client(() => surface("1"));
+    await c.sync.refreshConsumers();
+    await c.sync.refreshConsumers();
+    expect(c.consumers).toEqual([
+      { list: [], hashed: false },
+      { list: [], hashed: false },
+    ]);
+    expect(c.logs.filter((l) => l.includes("need the Team plan"))).toHaveLength(1);
+  });
+
+  it("keeps the last copy when the server can't be reached (offline-first), and logs why", async () => {
+    vi.stubGlobal("fetch", async () => {
+      throw new Error("offline");
+    });
+    const c = client(() => surface("1"));
+    expect(await c.sync.refreshConsumers()).toBe(false);
+    expect(c.consumers).toEqual([]);
+    expect(c.logs).toContain("sync: consumers in other repositories not refreshed: offline");
   });
 });
