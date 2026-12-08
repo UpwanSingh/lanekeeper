@@ -83,7 +83,7 @@ export class UseCollector {
               ? b.imported
               : null;
           if (!symbol) continue;
-          this.record(pkg, entry, symbol, r.kind, file.path, range, r.argCount, r.keywords);
+          this.record(pkg, entry, symbol, r.kind, file.path, range, r.argCount, r.keywords, py);
         }
       }
     }
@@ -98,6 +98,7 @@ export class UseCollector {
     range: string,
     argCount: number | undefined,
     keywords: string[] | undefined,
+    py: boolean,
   ): void {
     const key = `${pkg}\0${entry}\0${symbol}\0${usage}`;
     let a = this.acc.get(key);
@@ -115,6 +116,13 @@ export class UseCollector {
       a.use.argCounts = a.use.argCounts
         ? { min: Math.min(a.use.argCounts.min, argCount), max: Math.max(a.use.argCounts.max, argCount) }
         : { min: argCount, max: argCount };
+    // Python: how many of them came by position, for R11's required-parameter test.
+    if (py && argCount !== undefined) {
+      const n = argCount - (keywords?.length ?? 0);
+      a.use.positional = a.use.positional
+        ? { min: Math.min(a.use.positional.min, n), max: Math.max(a.use.positional.max, n) }
+        : { min: n, max: n };
+    }
     for (const k of keywords ?? []) if (a.keywords.size < 50) a.keywords.add(k);
   }
 

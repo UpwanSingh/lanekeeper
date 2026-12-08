@@ -200,8 +200,7 @@
   lang: py
   description: >-
     A Python package's public login gains a required parameter; the consumer passes one argument and a keyword.
-    Known miss: arity counts the keyword as an argument and doesn't record which parameters are required, so the
-    call looks like it fits (two arguments for two to three). R2 has the same limit inside one repository.
+    The count fits (two for two to three), but the new parameter is filled neither by position nor by name.
   producer:
     files: &pyAuth
       pyproject.toml: |

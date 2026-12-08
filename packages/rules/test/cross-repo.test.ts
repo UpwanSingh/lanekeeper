@@ -118,6 +118,84 @@ describe("R11", () => {
     ).toEqual([]);
   });
 
+  it("is high when Python calls leave a new required parameter unfilled by position and by name", () => {
+    const PY = "py:acme_auth/session.py#login";
+    const py: ProducedPackage = {
+      name: "acme_auth",
+      language: "py",
+      symbols: [{ name: "login", id: PY, kind: "function", entry: "." }],
+    };
+    const gainsCode = change(PY, "signature_changed", {
+      arityBefore: { min: 1, max: 2, keywords: ["user", "remember"], requiredPositional: ["user"] },
+      arityAfter: {
+        min: 2,
+        max: 3,
+        keywords: ["user", "code", "remember"],
+        requiredPositional: ["user", "code"],
+      },
+    });
+    const call = (extra: Partial<ConsumerUse>) =>
+      run(
+        [gainsCode],
+        surface(
+          [
+            use("login", {
+              package: "acme_auth",
+              argCounts: { min: 2, max: 2 },
+              positional: { min: 1, max: 1 },
+              ...extra,
+            }),
+          ],
+          [py],
+        ),
+      )[0]?.severity;
+    // login("sam", remember=True): the count fits, but `code` is filled neither by position nor by name.
+    expect(call({ keywords: ["remember"] })).toBe("high");
+    // Some call names it: the one passing one positional argument may be that one, so nothing is claimed.
+    expect(call({ keywords: ["code", "remember"] })).toBeUndefined();
+    // Every call passes two by position: `code` is filled.
+    expect(call({ positional: { min: 2, max: 2 } })).toBeUndefined();
+    // A required keyword-only parameter no call names.
+    const otp = change(PY, "signature_changed", {
+      arityAfter: { min: 2, max: 3, keywords: ["user", "remember", "otp"], requiredKeywords: ["otp"] },
+    });
+    expect(
+      run(
+        [otp],
+        surface(
+          [
+            use("login", {
+              package: "acme_auth",
+              argCounts: { min: 2, max: 2 },
+              positional: { min: 1, max: 1 },
+              keywords: ["remember"],
+            }),
+          ],
+          [py],
+        ),
+      )[0]?.severity,
+    ).toBe("high");
+    // A positional-only one can't be named.
+    const positionalOnly = change(PY, "signature_changed", {
+      arityAfter: { min: 2, max: 2, keywords: [], requiredPositional: ["", ""] },
+    });
+    expect(
+      run(
+        [positionalOnly],
+        surface(
+          [
+            use("login", {
+              package: "acme_auth",
+              argCounts: { min: 2, max: 2 },
+              positional: { min: 1, max: 1 },
+            }),
+          ],
+          [py],
+        ),
+      )[0]?.severity,
+    ).toBe("high");
+  });
+
   it("without argument counts, warns when old calls may not fit, and stays quiet when they all do", () => {
     const narrowed = change(LOGIN, "signature_changed", {
       arityBefore: { min: 1, max: 1 },

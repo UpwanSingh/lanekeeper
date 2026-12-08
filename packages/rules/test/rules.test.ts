@@ -217,6 +217,50 @@ describe("R2 SIGNATURE_BREAK", () => {
     expect(c.severity).toBe("warn");
   });
 
+  describe("Python required parameters", () => {
+    const PY = "py:auth.py#login";
+    const severity = (after: SymbolChange["arityAfter"], call: Partial<ReferenceAdded>) =>
+      only(
+        detect([
+          cs("A", {
+            symbolChanges: [
+              change("A", PY, "signature_changed", {
+                arityBefore: { min: 1, max: 2, keywords: ["user", "remember"], requiredPositional: ["user"] },
+                arityAfter: after,
+              }),
+            ],
+          }),
+          cs("B", { referencesAdded: [ref("B", PY, { argCount: 2, ...call })] }),
+        ]),
+        "R2",
+      ).severity;
+    const gainsCode = {
+      min: 2,
+      max: 3,
+      keywords: ["user", "code", "remember"],
+      requiredPositional: ["user", "code"],
+    };
+
+    it("is high when a call fills a new required parameter by neither position nor name", () => {
+      // login("sam", remember=True): two arguments fit 2–3, but `code` is left unfilled.
+      expect(severity(gainsCode, { keywords: ["remember"] })).toBe("high");
+      // Naming it fills it, and two positional arguments fill it by position.
+      expect(severity(gainsCode, { keywords: ["code"] })).toBe("warn");
+      expect(severity(gainsCode, {})).toBe("warn");
+    });
+
+    it("can't fill a positional-only parameter by name", () => {
+      const positionalOnly = { ...gainsCode, keywords: ["remember"], requiredPositional: ["", ""] };
+      expect(severity(positionalOnly, { keywords: ["remember"] })).toBe("high");
+    });
+
+    it("is high when a required keyword-only parameter isn't passed", () => {
+      const otp = { min: 2, max: 3, keywords: ["user", "remember", "otp"], requiredKeywords: ["otp"] };
+      expect(severity(otp, { keywords: ["remember"] })).toBe("high");
+      expect(severity(otp, { keywords: ["otp"] })).toBe("warn");
+    });
+  });
+
   it("matches an unresolved reference by unique name at confidence 0.8", () => {
     const c = only(
       detect([

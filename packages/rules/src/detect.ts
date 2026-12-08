@@ -250,7 +250,12 @@ function fits(arity: Arity, n: number, keywords?: readonly string[]): boolean {
   if (n < arity.min || (arity.max !== null && n > arity.max)) return false;
   // A keyword the new signature no longer accepts breaks the call (Python), whatever the count.
   const accepted = arity.keywords;
-  return !keywords || !accepted || keywords.every((k) => accepted.includes(k));
+  if (keywords && accepted && !keywords.every((k) => accepted.includes(k))) return false;
+  // Python: positional arguments fill the required positional parameters from the left; each one past them must be
+  // named (a positional-only one, "", can't be), as must every required keyword-only one.
+  const named = keywords ?? [];
+  const unfilled = (arity.requiredPositional ?? []).slice(Math.max(0, n - named.length));
+  return [...unfilled, ...(arity.requiredKeywords ?? [])].every((p) => p !== "" && named.includes(p));
 }
 
 /** The new arity accepts every argument count the old one did, so existing-style uses keep working. */

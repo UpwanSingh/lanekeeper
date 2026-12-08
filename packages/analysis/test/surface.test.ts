@@ -211,6 +211,10 @@ describe("repoSurface", () => {
       ["acme_billing", "./http", "post", "call", 1],
     ]);
     expect(s.consumes[0]!.keywords).toEqual(["currency"]);
+    // charge(1, currency='eur'): two arguments, one of them by position.
+    expect(s.consumes[0]).toMatchObject({ argCounts: { min: 2, max: 2 }, positional: { min: 1, max: 1 } });
+    // TypeScript calls are all positional: no separate count.
+    expect(s.consumes.some((u) => u.package.startsWith("@") && u.positional)).toBe(false);
   });
 
   it("is empty for a repository that builds nothing and imports nothing declared", async () => {
