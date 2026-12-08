@@ -9,6 +9,7 @@ import {
   type ClaimTarget,
   type ClientMessage,
   canonicalJson,
+  fitSurface,
   type Hasher,
   hex16,
   type LaneChangeSet,
@@ -28,6 +29,7 @@ import {
 import type { Store } from "@lanekeeper/store";
 import { z } from "zod";
 import type { ClaimArbiter, Engine, RemoteLane } from "./engine.ts";
+import { hashSurface } from "./surface.ts";
 
 export interface SyncLink {
   apiUrl: string;
@@ -126,6 +128,9 @@ export class SyncClient {
   private catchingUp = false;
   private readonly o: SyncOptions;
   private usageTimer: ReturnType<typeof setTimeout> | null = null;
+  private surfaceTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The base commit whose surface this machine last sent. */
+  private surfaceSent: string | null = null;
   private policyTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(o: SyncOptions) {
@@ -156,6 +161,7 @@ export class SyncClient {
     if (this.retry) clearTimeout(this.retry);
     this.resetHold();
     if (this.usageTimer) clearTimeout(this.usageTimer);
+    if (this.surfaceTimer) clearTimeout(this.surfaceTimer);
     if (this.policyTimer) clearInterval(this.policyTimer);
     this.policyTimer = null;
     this.o.engine.setClaimArbiter(null);
@@ -224,6 +230,52 @@ export class SyncClient {
         `sync: usage upload failed, will retry: ${err instanceof Error ? err.message : String(err)}`,
       );
       this.uploadUsageSoon(this.o.usageDelayMs?.retry ?? 5 * 60_000);
+      return false;
+    }
+  }
+
+  /** Uploads the repository's surface after `delayMs` (debounced), once per base commit (ADR 0037). */
+  uploadSurfaceSoon(delayMs = this.o.usageDelayMs?.debounce ?? 2000): void {
+    if (this.state === "stopped") return;
+    if (this.surfaceTimer) clearTimeout(this.surfaceTimer);
+    this.surfaceTimer = setTimeout(() => {
+      this.surfaceTimer = null;
+      void this.uploadSurface();
+    }, delayMs);
+    this.surfaceTimer.unref?.();
+  }
+
+  /**
+   * Sends the base branch's surface (`PUT /v1/repos/:id/surface`): hashed in hashed mode, trimmed to the route's body
+   * limit. The server keeps the newest base commit's upload, so every machine sending it is harmless. A failure is
+   * logged and retried later (fail open); a base already sent from here isn't sent again.
+   */
+  async uploadSurface(): Promise<boolean> {
+    try {
+      const base = await this.o.engine.baseSurface();
+      if (!base || base.surface.baseCommit === this.surfaceSent) return true;
+      const plain = base.surface;
+      const h = this.o.hasher;
+      const { surface, trimmed } = fitSurface(h ? hashSurface(h, plain) : plain);
+      if (base.truncated || trimmed)
+        this.o.log("sync: the repository's surface is over the upload's limits; sent the most-used part");
+      const res = await fetch(
+        `${this.o.link.apiUrl.replace(/\/$/, "")}/v1/repos/${this.o.link.repoId}/surface`,
+        {
+          method: "PUT",
+          headers: { Authorization: `Bearer ${this.o.token}`, "Content-Type": "application/json" },
+          body: JSON.stringify(surface),
+          signal: AbortSignal.timeout(30_000),
+        },
+      );
+      if (!res.ok) throw new Error(`the server answered ${res.status}`);
+      this.surfaceSent = plain.baseCommit;
+      return true;
+    } catch (err) {
+      this.o.log(
+        `sync: surface upload failed, will retry: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      this.uploadSurfaceSoon(this.o.usageDelayMs?.retry ?? 5 * 60_000);
       return false;
     }
   }

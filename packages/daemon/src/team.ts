@@ -241,8 +241,10 @@ export function startTeamSync(
   });
   engine.onLocalChange = () => client.publish();
   engine.onUsage = () => client.uploadUsageSoon();
+  engine.onBaseMoved = () => client.uploadSurfaceSoon();
   client.start();
   client.uploadUsageSoon();
+  client.uploadSurfaceSoon();
   const current = link;
   return {
     status: () => ({

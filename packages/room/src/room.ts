@@ -19,7 +19,13 @@ import {
   shrinkChangeSet,
   syncClaimId,
 } from "@lanekeeper/protocol";
-import { claimTargetsOverlap, detectClashes, type RulesConfig } from "@lanekeeper/rules";
+import {
+  type CrossRepoSurface,
+  claimTargetsOverlap,
+  crossRepoClashes,
+  detectClashes,
+  type RulesConfig,
+} from "@lanekeeper/rules";
 
 export { MAX_CHANGE_SET_BYTES } from "@lanekeeper/protocol";
 
@@ -70,6 +76,16 @@ export interface RoomContext {
    * machine, so connected machines can't evict each other by reconnecting.
    */
   connected?: ReadonlySet<string>;
+  /**
+   * This repository's surface and the org's consumers of it (ADR 0037), from the host. With it, lanes are also checked
+   * against other repositories (R11); without it, the room keeps the R11 clashes it has.
+   */
+  crossRepo?: RoomCrossRepo;
+}
+
+/** The cross-repository input for R11: whether the surfaces are hashed, so only lanes synced the same way compare. */
+export interface RoomCrossRepo extends CrossRepoSurface {
+  hashed: boolean;
 }
 
 export interface RoomOutput {
@@ -197,8 +213,8 @@ export class Room {
    * Recomputes every clash from scratch (the room normally recomputes only what a change touches); returns the
    * broadcast of whatever differs, which is nothing when the incremental results were right.
    */
-  recompute(now: string, config: RulesConfig): RoomOutput {
-    return this.changed({}, { now, config }, new Set(this.lanes.keys()));
+  recompute(now: string, config: RulesConfig, crossRepo?: RoomCrossRepo): RoomOutput {
+    return this.changed({}, { now, config, ...(crossRepo ? { crossRepo } : {}) }, new Set(this.lanes.keys()));
   }
 
   /** The remembered answer to a claim_create, for persistence. */
@@ -713,7 +729,7 @@ export class Room {
    */
   private changed(
     delta: Delta,
-    ctx?: Pick<RoomContext, "now" | "config">,
+    ctx?: Pick<RoomContext, "now" | "config" | "crossRepo">,
     lanes: Set<string> = new Set(),
     removedClaims: readonly Claim[] = [],
   ): RoomOutput {
@@ -747,7 +763,11 @@ export class Room {
       const affected = (c: Clash) =>
         c.rule === "R5"
           ? lanes.has(c.lanes[1]) || claimed.has(c.lanes[0]) || removedR5.has(c.id)
-          : lanes.has(c.lanes[0]) || lanes.has(c.lanes[1]);
+          : c.rule === "R11"
+            ? // Its second lane is another repository ("repo:<id>"), never a room lane. Without the surface (a host
+              // that couldn't load it) the room keeps what it has, except for a lane that left.
+              !this.lanes.has(c.lanes[0]) || (ctx.crossRepo !== undefined && lanes.has(c.lanes[0]))
+            : lanes.has(c.lanes[0]) || lanes.has(c.lanes[1]);
       const info = [...this.lanes.values()].map((l) => ({
         id: l.id,
         label: labels.get(l.id) ?? l.id,
@@ -770,7 +790,23 @@ export class Room {
           maxListed: MAX_LISTED,
         });
       });
-      const next = [...previous.filter((c) => !affected(c)), ...fresh].sort(bySeverity).slice(0, MAX_CLASHES);
+      // Against other repositories (R11): the changed lanes synced the way the surfaces are (plain with plain, hashed
+      // with hashed), each against the org's consumers of what this repository builds.
+      const cross = ctx.crossRepo;
+      const crossFresh = cross
+        ? crossRepoClashes(
+            [...this.changeSets.values()].filter((c) => {
+              const l = this.lanes.get(c.laneId);
+              return l !== undefined && lanes.has(c.laneId) && (keyOf(l) !== "plain") === cross.hashed;
+            }),
+            cross,
+            ctx.config,
+            { now: ctx.now, previous },
+          )
+        : [];
+      const next = [...previous.filter((c) => !affected(c)), ...fresh, ...crossFresh]
+        .sort(bySeverity)
+        .slice(0, MAX_CLASHES);
       const before = new Map(previous.map((c) => [c.id, c]));
       const after = new Map(next.map((c) => [c.id, c]));
       const opened = next.filter((c) => !sameClash(before.get(c.id), c));
