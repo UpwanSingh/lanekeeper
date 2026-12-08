@@ -60,6 +60,12 @@ A new rule, **R11 — breaks consumers in other repositories**, a Team feature, 
   member) raises nothing.
 - **The Action** on a pull request in the producing repository reports the same, so the check fails or warns
   before the library change merges.
+- **Each developer's daemon** in the producing repository runs the same detector on its lanes, so `lk status`, the
+  MCP tools and the hooks show R11, and the pre-edit hook warns (or blocks, in block mode) *before* the breaking
+  edit is written. It fetches the consumers every 10 minutes and after each surface upload, and keeps the last copy
+  offline. A 403 (no Team plan) or team sync turned off clears them. In hashed mode it reads the server's tokens by
+  hashing its own public names, since only those can match. Consumers' paths stay unreadable and show as "a file in
+  <repository>".
 - **The consuming side** sees nothing new until the producer's change lands. A later step could show "a pending
   change in acme/auth will break you".
 

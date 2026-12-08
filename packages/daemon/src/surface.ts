@@ -15,6 +15,8 @@ export function hashSurface(h: Hasher, s: RepoSurface): RepoSurface {
       symbols: p.symbols.map((sym) => ({
         ...sym,
         name: h.name(sym.name),
+        // The base symbol id, hashed as change sets hash theirs, so a hashed room matches hashed lanes (ADR 0037).
+        ...(sym.id ? { id: h.symbolId(sym.id) } : {}),
         entry: entry(h, sym.entry),
         ...(sym.arity?.keywords
           ? { arity: { ...sym.arity, keywords: sym.arity.keywords.map(h.token) } }

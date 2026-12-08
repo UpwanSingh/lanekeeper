@@ -15,6 +15,7 @@ import {
   type LaneChangeSet,
   MAX_SYNC_MESSAGE_BYTES,
   PROTOCOL_VERSION,
+  RepoConsumersSchema,
   type RoomState,
   type ServerMessage,
   ServerMessageSchema,
@@ -132,6 +133,8 @@ export class SyncClient {
   /** The base commit whose surface this machine last sent. */
   private surfaceSent: string | null = null;
   private policyTimer: ReturnType<typeof setInterval> | null = null;
+  /** Set once a 403 for the consumers has been logged, so a Free org's machine says it once, not every 10 minutes. */
+  private consumersRefused = false;
 
   constructor(o: SyncOptions) {
     this.o = o;
@@ -149,8 +152,12 @@ export class SyncClient {
     this.compactRenewals();
     this.connect();
     void this.refreshOrgPolicy();
+    void this.refreshConsumers();
     this.policyTimer ??= setInterval(
-      () => void this.refreshOrgPolicy(),
+      () => {
+        void this.refreshOrgPolicy();
+        void this.refreshConsumers();
+      },
       this.o.policyRefreshMs ?? 10 * 60_000,
     );
     this.policyTimer.unref?.();
@@ -234,6 +241,37 @@ export class SyncClient {
     }
   }
 
+  /**
+   * Fetches the org's consumers of this repository's packages (`GET /v1/repos/:id/consumers`, ADR 0037) for the
+   * engine's R11. Refused (403: no Team plan) clears them, said once; any other failure keeps the last copy
+   * (offline-first) and is logged.
+   */
+  async refreshConsumers(): Promise<boolean> {
+    try {
+      const res = await fetch(
+        `${this.o.link.apiUrl.replace(/\/$/, "")}/v1/repos/${this.o.link.repoId}/consumers`,
+        { headers: { Authorization: `Bearer ${this.o.token}` }, signal: AbortSignal.timeout(10_000) },
+      );
+      if (res.status === 403) {
+        if (!this.consumersRefused)
+          this.o.log("sync: clashes across repositories need the Team plan; not checking them");
+        this.consumersRefused = true;
+        await this.o.engine.setConsumers([], false);
+        return false;
+      }
+      if (!res.ok) throw new Error(`the server answered ${res.status}`);
+      this.consumersRefused = false;
+      const body = RepoConsumersSchema.parse(await res.json());
+      await this.o.engine.setConsumers(body.consumers, !!this.o.hasher);
+      return true;
+    } catch (err) {
+      this.o.log(
+        `sync: consumers in other repositories not refreshed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return false;
+    }
+  }
+
   /** Uploads the repository's surface after `delayMs` (debounced), once per base commit (ADR 0037). */
   uploadSurfaceSoon(delayMs = this.o.usageDelayMs?.debounce ?? 2000): void {
     if (this.state === "stopped") return;
@@ -270,6 +308,8 @@ export class SyncClient {
       );
       if (!res.ok) throw new Error(`the server answered ${res.status}`);
       this.surfaceSent = plain.baseCommit;
+      // A new base can change who uses what this repository builds.
+      void this.refreshConsumers();
       return true;
     } catch (err) {
       this.o.log(
