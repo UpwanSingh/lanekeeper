@@ -37,7 +37,7 @@ Rust, Java, Kotlin, Swift, Ruby, C# and PHP are analyzed by symbol name, so thei
 
 A **clash** is a pair of lanes whose changes don't fit together. Each clash has:
 
-- a **rule** (R1–R10) that says what kind of problem it is;
+- a **rule** (R1–R11) that says what kind of problem it is;
 - a **severity**: `high` will break the build or lose work, `warn` needs a look;
 - a **confidence** between 0 and 1. Clashes below the report threshold (0.6) are not shown;
 - one instruction: what the agent should do about it.

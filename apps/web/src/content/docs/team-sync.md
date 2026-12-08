@@ -69,6 +69,23 @@ Settings → API tokens. Its verdicts then appear under the repository's "PR che
 An owner or admin connects Slack in Settings and picks a channel. Lanekeeper posts when a new high-severity clash
 opens, and when a pull request's check turns to "breaks". Each message carries names and links, never code.
 
+## Across repositories
+
+When your organization's repositories depend on each other (a shared library, an SDK, a service's client), the
+team service also checks changes across them. Each repository's base branch tells it two things: the packages it
+builds with their public names, and the packages it imports from elsewhere with how it uses them. Names only,
+never code; with hashed sync, keyed hashes.
+
+A lane or pull request that removes or renames a public name another repository uses, changes a function so that
+its existing calls no longer fit, or changes a type's shape other than by adding optional members, gets an **R11**
+clash. It names the other repository, how many places use the name, a few of their paths, and when that
+repository's imports were last read. A repository that asks for another major version of the package gets a warning
+instead, since the change may not reach it yet. Adding a parameter with a default, or a new optional member, raises
+nothing.
+
+Developers' machines send their repository's surface when the base branch moves; the GitHub Action, given a
+`cloud-token`, sends it on every push to the default branch, and reports R11 on pull requests.
+
 ## Plans
 
 A new organization gets 14 days of the Team plan. After that, Team sync, Slack, the landing queue, pull request
