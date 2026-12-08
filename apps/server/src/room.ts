@@ -238,7 +238,7 @@ export class NodeRooms {
         },
         surfaceChanged: async () => {
           // An idle room (not open) loads fresh consumers when it opens.
-          this.rooms.get(repoId)?.core.surfaceChanged();
+          await this.rooms.get(repoId)?.core.surfaceChanged();
         },
         purge: async () => {
           if (!REPO_ID.test(repoId)) throw new Error(`not a repository id: ${repoId}`);

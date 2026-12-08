@@ -64,7 +64,7 @@ export class RepoRoom extends DurableObject<AppEnv> {
 
   /** Other repositories' surfaces changed: drop the cached consumers (RPC from the Worker). */
   async surfaceChanged(): Promise<void> {
-    this.core.surfaceChanged();
+    await this.core.surfaceChanged();
   }
 
   /** The repository was deleted: close its sockets and delete the object's storage and alarm (RPC). */
