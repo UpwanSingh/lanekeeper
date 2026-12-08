@@ -535,13 +535,14 @@ describe("clash history and audit writes (AV-4)", () => {
 });
 
 describe("consumers across repositories (ADR 0037)", () => {
-  it("loads the org's consumers of what this repository builds, keeps them, and reloads after surfaceChanged()", async () => {
+  it("loads this repository's surface and its consumers, keeps them, and opens R11 for a lane when they change", async () => {
     const db = d1(h.db);
     await db.run(
       "INSERT INTO repos (id, org_id, repo_key, display_name, created_at) VALUES ('web', ?, 'k2', 'acme/web', ?)",
       ORG,
       new Date().toISOString(),
     );
+    const LOGIN = "ts:src/auth.ts#login";
     const surface = (n: number, extra: object) => ({
       baseCommit: String(n).padStart(40, "0"),
       baseCommittedAt: `2026-12-0${n}T00:00:00.000Z`,
@@ -555,22 +556,50 @@ describe("consumers across repositories (ADR 0037)", () => {
       entry: ".",
       symbol: "login",
       usage: "call" as const,
-      count: 1,
-      paths: [],
+      argCounts: { min: 1, max: 1 },
+      count: 2,
+      paths: ["src/a.ts"],
     };
-    await storeSurface(
-      db,
-      { id: REPO, org_id: ORG },
-      surface(1, { produces: [{ name: "@acme/auth", language: "ts", symbols: [] }] }),
-    );
+    const auth = {
+      name: "@acme/auth",
+      language: "ts" as const,
+      symbols: [
+        { name: "login", id: LOGIN, kind: "function" as const, entry: ".", arity: { min: 1, max: 1 } },
+      ],
+    };
+    await storeSurface(db, { id: REPO, org_id: ORG }, surface(1, { produces: [auth] }));
+    // A lane in this repository changes login's arity before anyone imports it: nothing to say yet.
+    const ws = h.connect("ana", "t-ana");
+    await h.send(ws, hello("mac-ana", [lane("A", "mac-ana")]));
+    await h.send(ws, {
+      id: id(),
+      type: "lane_update",
+      lane: lane("A", "mac-ana"),
+      changeSet: {
+        ...changeSet("A", ["src/auth.ts"]),
+        symbolChanges: [
+          {
+            laneId: "A",
+            symbolId: LOGIN,
+            kind: "function",
+            changeType: "signature_changed",
+            exported: true,
+            arityBefore: { min: 1, max: 1 },
+            arityAfter: { min: 2, max: 2 },
+          },
+        ],
+      },
+    });
+    const r11 = () => h.core.summary().openHigh;
+    expect(r11()).toBe(0);
+    expect((await h.core.crossRepo())?.consumers).toEqual([]);
+    // acme/web starts calling login: the room keeps its copy until it's told (or the TTL passes)…
     await storeSurface(db, { id: "web", org_id: ORG }, surface(1, { consumes: [login] }));
-    const names = async () => (await h.core.consumers()).consumers.map((c) => c.displayName);
-    expect(await names()).toEqual(["acme/web"]);
-    // web stops importing it: the room keeps its copy until it's told (or the TTL passes)…
-    await storeSurface(db, { id: "web", org_id: ORG }, surface(2, { consumes: [] }));
-    expect(await names()).toEqual(["acme/web"]);
-    // …and reloads once it is.
-    h.core.surfaceChanged();
-    expect(await names()).toEqual([]);
+    expect((await h.core.crossRepo())?.consumers).toEqual([]);
+    // …and once told, it reloads and recomputes: R11 opens for lane A without a new lane update.
+    await h.core.surfaceChanged();
+    expect((await h.core.crossRepo())?.consumers.map((c) => c.displayName)).toEqual(["acme/web"]);
+    expect(r11()).toBe(1);
+    expect(ws.inbox.some((m) => m.type === "delta" && JSON.stringify(m).includes("repo:web"))).toBe(true);
   });
 });
