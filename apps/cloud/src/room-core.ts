@@ -8,6 +8,7 @@ import {
   ClientMessageSchema,
   DEFAULT_CONFIG,
   MAX_SYNC_MESSAGE_BYTES,
+  type RepoConsumers,
   type ServerMessage,
 } from "@lanekeeper/protocol";
 import { Room, type RoomOutput, type RoomSnapshot } from "@lanekeeper/room";
@@ -21,6 +22,7 @@ import { orgPlan } from "./plans.ts";
 import { tokenBucket } from "./ratelimit.ts";
 import { clashMessage, notify } from "./slack.ts";
 import { markActiveDev, recordClashes } from "./store.ts";
+import { repoConsumers } from "./surfaces.ts";
 
 /** Per-socket identity (on Cloudflare it survives hibernation, so it stays small: ≤ 16 KiB). */
 export interface Attachment {
@@ -78,6 +80,8 @@ export interface RoomSummary {
 const RULES = rulesConfigFrom(DEFAULT_CONFIG);
 /** How often a socket's token and membership are re-checked (revocation reaches live sockets within this). */
 const RECHECK_MS = 60_000;
+/** How long a room keeps other repositories' consumers before loading them again (ADR 0037). */
+const CONSUMERS_TTL_MS = 10 * 60_000;
 /**
  * Due sockets re-checked per message or alarm, oldest check first (one database query each, plus the org's plan
  * once per window): bounded, so a room with many sockets stays within a request's subrequest budget. The rest are
@@ -159,6 +163,8 @@ export class RoomCore {
   private readonly userBytes = byteBudget(USER_BYTES_BURST, USER_BYTES_PER_SEC);
   /** The org's plan as last checked (one org per room), reused for every socket within a re-check window. */
   private plan: { orgId: string; at: number; plan: Plan } | null = null;
+  /** Other repositories that consume what this one builds (ADR 0037), loaded on demand and kept for CONSUMERS_TTL_MS. */
+  private consumersCache: { at: number; value: RepoConsumers } | null = null;
   /** When clash records last went to the database (0: never in this instance). */
   private flushedAt = 0;
   /** Orders clash_log writes, so a flush deletes only rows no later change replaced. */
@@ -643,6 +649,24 @@ export class RoomCore {
 
   private clashIds(): Set<string> {
     return new Set(this.room.state().clashes.map((c) => c.id));
+  }
+
+  /** Another repository's surface changed: the next consumers() call reloads. */
+  surfaceChanged(): void {
+    this.consumersCache = null;
+  }
+
+  /**
+   * The org's other repositories that use packages this one builds, and how (ADR 0037), for R11. Cached; reloaded
+   * after a surfaceChanged() or CONSUMERS_TTL_MS. Empty for a room that hasn't learned its repository yet.
+   */
+  async consumers(): Promise<RepoConsumers> {
+    if (this.consumersCache && Date.now() - this.consumersCache.at < CONSUMERS_TTL_MS)
+      return this.consumersCache.value;
+    const repoId = this.meta("repo");
+    const value = repoId ? await repoConsumers(d1(this.host.env.DB), repoId) : { consumers: [] };
+    this.consumersCache = { at: Date.now(), value };
+    return value;
   }
 
   private meta(key: "repo" | "org" | "org_slug" | "repo_name"): string | null {

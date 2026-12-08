@@ -741,6 +741,9 @@ const ORG_TABLES = [
   "audit_events",
   "audit_state",
   "api_tokens",
+  "repo_surfaces",
+  "org_producers",
+  "org_consumers",
 ];
 
 /**
