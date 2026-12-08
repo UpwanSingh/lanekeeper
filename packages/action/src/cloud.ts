@@ -58,7 +58,8 @@ export function cloudReport(a: Analysis, pull: Pull): Record<string, unknown> {
 /** Resolves the linked repository (its id and org) from the token's orgs by matching the remote's key, once per run. */
 export function resolveRepo(o: CloudLink, f: typeof fetch): Promise<{ id: string; org: string } | null> {
   // One lookup per run: the policy, the report, the surface and the consumers all need it. Keyed by the fetch in use
-  // as well, so separate callers (and tests) with their own fetch never share an answer. A failed lookup isn't kept.
+  // as well, so separate callers (and tests) with their own fetch never share an answer. An answer of "not linked"
+  // (or a refusal) is kept for the run, so its notice appears once; a lookup that throws isn't kept.
   const byLink = resolved.get(f) ?? new Map<string, Promise<{ id: string; org: string } | null>>();
   resolved.set(f, byLink);
   const link = `${o.apiBase}\u0000${o.token}\u0000${o.remote}`;
