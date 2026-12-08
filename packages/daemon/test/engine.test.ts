@@ -44,6 +44,33 @@ function breakLogin(engine: Engine, moscow: FixtureRepo | ReturnType<FixtureRepo
   return engine.refresh();
 }
 
+describe("Engine base surface (ADR 0037)", () => {
+  it("describes the base commit's packages and imports, and says when the base moved", async () => {
+    const { engine, repo } = await setup(undefined, {
+      "package.json": JSON.stringify({
+        name: "@acme/app",
+        version: "1.0.0",
+        dependencies: { "@acme/auth": "^2.0.0" },
+      }),
+      "src/use.ts": 'import { login } from "@acme/auth";\n\nexport const go = () => login("a");\n',
+    });
+    const r = await engine.baseSurface();
+    expect(r?.surface.baseCommit).toMatch(/^[0-9a-f]{40}$/);
+    expect(Date.parse(r!.surface.baseCommittedAt)).not.toBeNaN();
+    expect(r?.surface.hashed).toBe(false);
+    expect(r?.surface.consumes).toContainEqual(
+      expect.objectContaining({ package: "@acme/auth", symbol: "login" }),
+    );
+    let moved = 0;
+    engine.onBaseMoved = () => moved++;
+    expect(await engine.syncBase()).toBe(false);
+    repo.write({ "src/more.ts": "export const x = 1;\n" });
+    repo.commit("more");
+    expect(await engine.syncBase()).toBe(true);
+    expect(moved).toBe(1);
+  });
+});
+
 describe("Engine repair (PLAN-V3 F3)", () => {
   const REPORT = 'import { login } from "./auth";\n\nexport const r = () => login("a");\n';
 
