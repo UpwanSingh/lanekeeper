@@ -602,9 +602,10 @@ The Action can sign in to the team server with its run's GitHub OIDC token inste
 
 - Latency budgets in CI (decided 2026-11-30, ADR 0028): the hook p95 (100 ms) and projection (50 ms) budgets are
   enforced on Linux CI and developer machines and reported as warnings on GitHub's shared macOS and Windows runners,
-  whose Node start-up alone varies by tens of ms between runs. Still open: the Windows daemon-restart checks (the
-  e2e "fails open when the daemon is killed, then recovers" and the CLI "stops and restarts the daemon") fail on
-  behaviour, no answer after the kill; their failure messages now print the daemon log, to find the cause. On
+  whose Node start-up alone varies by tens of ms between runs. The e2e "fails open when the daemon is killed, then
+  recovers" was a real bug, fixed in #151: a hook that gave up before the slow restarted daemon answered still used
+  up the clash warning, so the session never heard it. Still open: the CLI "stops and restarts the daemon" on
+  Windows (no answer after the kill); its failure message prints the daemon log, to find the cause. On
   Windows, the MCP claim test's daemon once exited during start-up (code 2) and passed on a re-run. The protocol test
   "collapses a file with more hunks than the cap…" (231 and 418 ms against a 200 ms bound there) now checks that
   collapsing grows linearly (24,000 vs 3,000 hunks, ratio under 24; 9.4–10.7 measured, quadratic would be ~64).
