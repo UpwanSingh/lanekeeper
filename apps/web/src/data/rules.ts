@@ -74,7 +74,10 @@ export const RULES: RuleDoc[] = [
     catches:
       "A change to a package's public API breaks code in another repository of your organization that uses it (Team plan).",
     severity: "high or warn",
-    example: { a: "acme/auth: login(user) becomes login(user, opts)", b: "acme/web calls login(user) in 7 places" },
+    example: {
+      a: "acme/auth: login(user) becomes login(user, opts)",
+      b: "acme/web calls login(user) in 7 places",
+    },
     where: "local and CI",
   }),
   rule("R10", {
