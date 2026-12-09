@@ -11,6 +11,8 @@ let issuer: MockServer;
 let owner: Session;
 let signer: CryptoKeyPair;
 let stranger: CryptoKeyPair;
+/** acme/app's Lanekeeper repo id, linked in the approval test. */
+let appId = "";
 
 const b64url = (bytes: Uint8Array | string) =>
   Buffer.from(typeof bytes === "string" ? bytes : bytes).toString("base64url");
@@ -109,6 +111,7 @@ describe("GitHub Actions sign-in (ADR 0038)", () => {
 
   it("asks an admin to approve the first run, then signs later runs in for one repository and the ci scope", async () => {
     const app = await link("acme/app");
+    appId = app;
     const other = await link("acme/other");
     const first = await exchange(await jwt(claims()));
     expect(first.status).toBe(403);
@@ -163,5 +166,61 @@ describe("GitHub Actions sign-in (ADR 0038)", () => {
     expect((await owner.call("DELETE", "/v1/orgs/acme/github-actions/456")).status).toBe(200);
     expect((await api(cloud, token, "GET", "/v1/orgs/acme/policy")).status).toBe(401);
     expect(await code(await exchange(await jwt(claims())))).toBe("oidc_not_approved");
+  });
+
+  it("names GitHub Actions in the audit log, shows no account, and a lapsed or re-granted approval ends old tokens", async () => {
+    await cloud.setPlan("acme", "enterprise");
+    const signIn = async () =>
+      ((await (await exchange(await jwt(claims()))).json()) as { token: string }).token;
+    expect(await code(await exchange(await jwt(claims())))).toBe("oidc_not_approved");
+    expect((await owner.call("POST", "/v1/orgs/acme/github-actions/456/approve")).status).toBe(200);
+    const first = await signIn();
+    // The run acts for the approver but is no one's account: no /me (the approver's email), and the audit says who.
+    expect((await api(cloud, first, "GET", "/v1/me")).status).toBe(403);
+    const report = { prNumber: 3, headSha: "c".repeat(40), verdict: "safe", report: { clashes: [] } };
+    expect((await api(cloud, first, "POST", `/v1/repos/${appId}/ci-report`, report)).status).toBe(201);
+    const verdicts = (await (await owner.call("GET", "/v1/orgs/acme/audit?type=ci.verdict")).json()) as {
+      events: { actor: string }[];
+    };
+    expect(verdicts.events.map((e) => e.actor)).toEqual(["github-actions:456"]);
+
+    // Removed, then granted again by the same admin: the token from before stays dead.
+    expect((await owner.call("DELETE", "/v1/orgs/acme/github-actions/456")).status).toBe(200);
+    await exchange(await jwt(claims()));
+    await new Promise((r) => setTimeout(r, 5));
+    expect((await owner.call("POST", "/v1/orgs/acme/github-actions/456/approve")).status).toBe(200);
+    expect((await api(cloud, first, "GET", "/v1/orgs/acme/policy")).status).toBe(401);
+    const second = await signIn();
+    expect((await api(cloud, second, "GET", "/v1/orgs/acme/policy")).status).toBe(200);
+
+    // The approver is no longer an owner or admin: tokens stop, and the next run asks to be approved again.
+    const role = (r: string) =>
+      cloud
+        .env()
+        .then((e) =>
+          e.DB.prepare(
+            "UPDATE memberships SET role = ? WHERE user_id = (SELECT id FROM users WHERE login = 'olga')",
+          )
+            .bind(r)
+            .run(),
+        );
+    await role("member");
+    expect((await api(cloud, second, "GET", "/v1/orgs/acme/policy")).status).toBe(401);
+    expect(await code(await exchange(await jwt(claims())))).toBe("oidc_not_approved");
+    await role("owner");
+    const state = (await (await owner.call("GET", "/v1/orgs/acme/github-actions")).json()) as {
+      approved: unknown[];
+      pending: { github_repository_id: string; github_owner_id: string }[];
+    };
+    expect(state.approved).toEqual([]);
+    expect(state.pending).toEqual([
+      expect.objectContaining({ github_repository_id: "456", github_owner_id: "65" }),
+    ]);
+    const lapsed = (await (await owner.call("GET", "/v1/orgs/acme/audit?type=oidc.remove")).json()) as {
+      events: { actor: string; data: { reason?: string } }[];
+    };
+    expect(lapsed.events.some((e) => e.actor === "system" && e.data.reason === "approver_not_admin")).toBe(
+      true,
+    );
   });
 });

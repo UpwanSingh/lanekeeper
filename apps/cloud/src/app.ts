@@ -32,6 +32,7 @@ import {
 import {
   type App,
   type AppEnv,
+  actorOf,
   apiError,
   identify,
   principal,
@@ -77,6 +78,7 @@ import {
 } from "./landing.ts";
 import {
   approveRequest,
+  dropTrust,
   type GithubClaims,
   mintOidcToken,
   OIDC_TOKEN_TTL_S,
@@ -507,13 +509,20 @@ app.post(
         `${claims.repository}'s GitHub Actions asked to sign in to ${slug}. An owner or admin approves it once under Settings → GitHub Actions; then re-run.`,
       );
     }
-    if (!(await roleIn(db, org.id, trust.approved_by))) {
+    const role = await roleIn(db, org.id, trust.approved_by);
+    if (role !== "owner" && role !== "admin") {
+      // Only an owner or admin grants trust; once the approver isn't one, the approval lapses and asks again.
+      await dropTrust(db, org.id, claims.repository_id);
       await recordRequest(db, org.id, repo.id, claims);
+      await appendAudit(db, org.id, "oidc.remove", "system", {
+        githubRepositoryId: claims.repository_id,
+        reason: "approver_not_admin",
+      });
       return apiError(
         c,
         403,
         "oidc_not_approved",
-        `The admin who approved ${claims.repository} is no longer in ${slug}. Another owner or admin approves it again under Settings → GitHub Actions.`,
+        `The admin who approved ${claims.repository} is no longer an owner or admin of ${slug}. Another owner or admin approves it again under Settings → GitHub Actions.`,
       );
     }
     const exp = Math.floor(Date.now() / 1000) + OIDC_TOKEN_TTL_S;
@@ -523,6 +532,7 @@ app.post(
         repoId: repo.id,
         githubRepositoryId: claims.repository_id,
         userId: trust.approved_by,
+        approvedAt: trust.created_at,
         exp,
       }),
       expiresAt: new Date(exp * 1000).toISOString(),
@@ -658,6 +668,9 @@ app.post(
 app.get("/me", requireAuth(), async (c) => {
   const db = d1(c.env.DB);
   const p = principal(c);
+  // A GitHub Actions sign-in acts for the admin who approved it, but is no one's account (ADR 0038).
+  if (p.kind === "token" && p.repoId !== undefined)
+    return apiError(c, 403, "forbidden", "A GitHub Actions sign-in has no account; use the org's routes.");
   const user = await getUser(db, p.userId);
   if (!user) return apiError(c, 401, "unauthorized", "This account no longer exists.");
   return c.json({
@@ -1642,7 +1655,7 @@ app.post(
       verdict: body.verdict,
       json,
     });
-    await appendAudit(db, repo.org_id, "ci.verdict", principal(c).userId, {
+    await appendAudit(db, repo.org_id, "ci.verdict", actorOf(principal(c)), {
       repoId: repo.id,
       prNumber: body.prNumber,
       headSha: body.headSha,
@@ -1774,7 +1787,7 @@ app.put("/repos/:repoId/queue", requireAuth("ci"), json(LandingQueueSchema), asy
     return queueConflict(c, "stale_version", "The queue changed since it was read; read it again.", stored);
   const refused = refuseWrite(stored, next);
   if (refused) return queueConflict(c, "bad_move", refused, stored);
-  const saved = await writeQueue(db, repo.org_id, principal(c).userId, stored, next);
+  const saved = await writeQueue(db, repo.org_id, actorOf(principal(c)), stored, next);
   if (!saved)
     return queueConflict(
       c,
@@ -1862,15 +1875,21 @@ app.post(
       });
       if ("status" in moved) return apiError(c, moved.status, moved.code, moved.message);
       const next = LandingQueueSchema.parse(moved);
-      const saved = await writeQueue(db, repo.org_id, p.userId, stored, next);
+      const saved = await writeQueue(db, repo.org_id, actorOf(p), stored, next);
       if (!saved) continue;
       inBackground(executionContext(c), announceLanding(c.env, repo, stored, saved));
       if (action !== "remove")
-        await appendAudit(db, repo.org_id, action === "land" ? "queue.joined" : "queue.approved", p.userId, {
-          repoId: repo.id,
-          baseRef: base,
-          prNumber: pr,
-        });
+        await appendAudit(
+          db,
+          repo.org_id,
+          action === "land" ? "queue.joined" : "queue.approved",
+          actorOf(p),
+          {
+            repoId: repo.id,
+            baseRef: base,
+            prNumber: pr,
+          },
+        );
       return c.json(saved);
     }
     return apiError(c, 409, "stale_version", "The queue kept changing; try again.");

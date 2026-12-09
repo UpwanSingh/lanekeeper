@@ -219,6 +219,16 @@ export function tokenAllowsOrg(p: Principal, orgId: string): boolean {
 }
 
 /** A GitHub Actions sign-in reaches only its own repository (ADR 0038); everything else reaches any in its org. */
+/**
+ * Who an audit event names: the person, or for a GitHub Actions sign-in the repository's workflow
+ * (`github-actions:<GitHub repository id>`), never the admin who approved it (ADR 0038).
+ */
+export function actorOf(p: Principal): string {
+  return p.kind === "token" && p.tokenId.startsWith("gha:")
+    ? `github-actions:${p.tokenId.slice(4)}`
+    : p.userId;
+}
+
 export function tokenAllowsRepo(p: Principal, repoId: string): boolean {
   return p.kind === "session" || p.repoId === undefined || p.repoId === repoId;
 }

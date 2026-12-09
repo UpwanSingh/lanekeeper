@@ -3,7 +3,7 @@
 // it. The exchange returns a short-lived token, signed with SECRETS_KEY and checked against the approval on every
 // use, so removing the approval takes effect at once and nothing is stored per run.
 import { z } from "zod";
-import { hmacHex, safeEqual } from "./crypto.ts";
+import { hmac, safeEqual } from "./crypto.ts";
 import type { Db } from "./db.ts";
 import { idpFetch, SsoError, verifySignedJwt } from "./sso.ts";
 
@@ -87,6 +87,8 @@ export interface OidcGrant {
   repoId: string;
   githubRepositoryId: string;
   userId: string;
+  /** The approval's `created_at`: a removed and re-granted approval doesn't revive tokens minted before. */
+  approvedAt: string;
   exp: number;
 }
 
@@ -96,9 +98,16 @@ const unb64url = (s: string) => atob(s.replaceAll("-", "+").replaceAll("_", "/")
 
 export async function mintOidcToken(key: string, g: OidcGrant): Promise<string> {
   const body = b64url(
-    JSON.stringify({ o: g.orgId, r: g.repoId, g: g.githubRepositoryId, u: g.userId, e: g.exp }),
+    JSON.stringify({
+      o: g.orgId,
+      r: g.repoId,
+      g: g.githubRepositoryId,
+      u: g.userId,
+      a: g.approvedAt,
+      e: g.exp,
+    }),
   );
-  return `${PREFIX}${body}.${await hmacHex(`oidc:${key}`, body)}`;
+  return `${PREFIX}${body}.${await hmac(key, "oidc-token", body)}`;
 }
 
 /** The grant inside an exchanged token when its signature holds and it hasn't expired; null otherwise. */
@@ -109,7 +118,7 @@ export async function readOidcToken(
 ): Promise<OidcGrant | null> {
   if (!token.startsWith(PREFIX) || token.length > 600) return null;
   const [body, mac] = token.slice(PREFIX.length).split(".");
-  if (!body || !mac || !safeEqual(mac, await hmacHex(`oidc:${key}`, body))) return null;
+  if (!body || !mac || !safeEqual(mac, await hmac(key, "oidc-token", body))) return null;
   let raw: unknown;
   try {
     raw = JSON.parse(unb64url(body));
@@ -117,26 +126,39 @@ export async function readOidcToken(
     return null;
   }
   const p = z
-    .object({ o: z.string(), r: z.string(), g: Numeric, u: z.string(), e: z.number() })
+    .object({ o: z.string(), r: z.string(), g: Numeric, u: z.string(), a: z.string(), e: z.number() })
     .safeParse(raw);
   if (!p.success || p.data.e <= now) return null;
-  return { orgId: p.data.o, repoId: p.data.r, githubRepositoryId: p.data.g, userId: p.data.u, exp: p.data.e };
+  return {
+    orgId: p.data.o,
+    repoId: p.data.r,
+    githubRepositoryId: p.data.g,
+    userId: p.data.u,
+    approvedAt: p.data.a,
+    exp: p.data.e,
+  };
 }
 
-/** Whether the grant's approval still stands: removing it ends every token minted from it. */
+/**
+ * Whether the grant's approval still stands: the same approval (removing it, or granting it again, ends every token
+ * minted from it), by someone who is still an owner or admin of the org.
+ */
 export async function grantStands(db: Db, g: OidcGrant): Promise<boolean> {
   return !!(await db.first(
-    "SELECT 1 FROM oidc_trust WHERE org_id = ? AND github_repository_id = ? AND repo_id = ? AND approved_by = ?",
+    `SELECT 1 FROM oidc_trust t JOIN memberships m ON m.org_id = t.org_id AND m.user_id = t.approved_by
+     WHERE t.org_id = ? AND t.github_repository_id = ? AND t.repo_id = ? AND t.approved_by = ? AND t.created_at = ?
+       AND m.role IN ('owner', 'admin')`,
     g.orgId,
     g.githubRepositoryId,
     g.repoId,
     g.userId,
+    g.approvedAt,
   ));
 }
 
 export async function trustFor(db: Db, orgId: string, githubRepositoryId: string) {
-  return db.first<{ repo_id: string; github_owner_id: string; approved_by: string }>(
-    "SELECT repo_id, github_owner_id, approved_by FROM oidc_trust WHERE org_id = ? AND github_repository_id = ?",
+  return db.first<{ repo_id: string; github_owner_id: string; approved_by: string; created_at: string }>(
+    "SELECT repo_id, github_owner_id, approved_by, created_at FROM oidc_trust WHERE org_id = ? AND github_repository_id = ?",
     orgId,
     githubRepositoryId,
   );
@@ -170,12 +192,13 @@ export async function oidcState(db: Db, orgId: string) {
     ),
     db.all<{
       github_repository_id: string;
+      github_owner_id: string;
       repository: string;
       repo_id: string;
       workflow: string | null;
       last_at: string;
     }>(
-      `SELECT r.github_repository_id, r.repository, r.repo_id, r.workflow, r.last_at FROM oidc_requests r
+      `SELECT r.github_repository_id, r.github_owner_id, r.repository, r.repo_id, r.workflow, r.last_at FROM oidc_requests r
        WHERE r.org_id = ? AND r.last_at >= ?
          AND NOT EXISTS (SELECT 1 FROM oidc_trust t WHERE t.org_id = r.org_id AND t.github_repository_id = r.github_repository_id)
        ORDER BY r.last_at DESC`,
@@ -204,7 +227,8 @@ export async function approveRequest(
       sql: `INSERT INTO oidc_trust (org_id, repo_id, github_repository_id, github_owner_id, repository, approved_by, created_at)
             VALUES (?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (org_id, github_repository_id) DO UPDATE SET repo_id = excluded.repo_id,
-              github_owner_id = excluded.github_owner_id, approved_by = excluded.approved_by`,
+              github_owner_id = excluded.github_owner_id, approved_by = excluded.approved_by,
+              created_at = excluded.created_at`,
       params: [
         orgId,
         r.repo_id,
@@ -224,6 +248,15 @@ export async function approveRequest(
 }
 
 /** Removes an approval or dismisses a request; true when there was either. */
+/** Ends an approval that no longer holds, keeping the repository's request so it shows to approve again. */
+export async function dropTrust(db: Db, orgId: string, githubRepositoryId: string): Promise<void> {
+  await db.run(
+    "DELETE FROM oidc_trust WHERE org_id = ? AND github_repository_id = ?",
+    orgId,
+    githubRepositoryId,
+  );
+}
+
 export async function removeOidc(db: Db, orgId: string, githubRepositoryId: string): Promise<boolean> {
   const a = await db.run(
     "DELETE FROM oidc_trust WHERE org_id = ? AND github_repository_id = ?",
