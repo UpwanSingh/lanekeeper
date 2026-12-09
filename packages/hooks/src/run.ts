@@ -273,7 +273,15 @@ interface ToolFiles {
   files: string[];
 }
 
-async function handle(event: string, p: Payload, tool: ToolFiles, call: Call, agent: Agent): Promise<Reply> {
+/** `deadline`: when this hook stops waiting; the daemon counts clashes as told only if it answers before then. */
+async function handle(
+  event: string,
+  p: Payload,
+  tool: ToolFiles,
+  call: Call,
+  agent: Agent,
+  deadline: number,
+): Promise<Reply> {
   const session = p.session_id ? { sessionId: p.session_id } : {};
   const { edits, files } = tool;
   switch (event) {
@@ -296,6 +304,7 @@ async function handle(event: string, p: Payload, tool: ToolFiles, call: Call, ag
         intent: p.prompt.slice(0, 200),
         kind: agent.kind,
         ...(agent.promptContext ? {} : { quiet: true }),
+        deadline,
       });
       return clashContext("New since your last message:", r.clashes, r.labels, r.laneId);
     }
@@ -310,6 +319,7 @@ async function handle(event: string, p: Payload, tool: ToolFiles, call: Call, ag
           ...session,
           edit,
           ...(agent.preEditContext ? {} : { quiet: true }),
+          deadline,
         });
         const reply = checkEditReply(r);
         if (reply && "deny" in reply) return reply;
@@ -322,7 +332,7 @@ async function handle(event: string, p: Payload, tool: ToolFiles, call: Call, ag
       let labels: LaneLabels = {};
       let self: string | undefined;
       for (const file of files) {
-        const r = await call("recordEdit", { cwd: dirname(file), ...session, file });
+        const r = await call("recordEdit", { cwd: dirname(file), ...session, file, deadline });
         for (const c of r.clashes) clashes.set(c.id, c);
         labels = { ...labels, ...r.labels };
         self ??= r.laneId;
@@ -410,7 +420,10 @@ export async function runHook(args: string[], io: HookIO = processIO): Promise<n
         timeoutMs: Math.max(1, deadline - Date.now()),
         ...(io.spawn === false ? {} : { spawn: spawnDaemonProcess }),
       });
-    const reply = await beforeDeadline(handle(event, payload, { edits, files }, call, agent), deadline + 50);
+    const reply = await beforeDeadline(
+      handle(event, payload, { edits, files }, call, agent, deadline),
+      deadline + 50,
+    );
     const out = agent.output(event, reply);
     if (out) io.write(`${JSON.stringify(out)}\n`);
   } catch (err) {

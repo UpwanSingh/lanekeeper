@@ -45,8 +45,15 @@ export const IpcParams = {
     edit: PendingEditSchema,
     /** Don't count the introduced clashes as told to the session (its agent can't be shown them yet). */
     quiet: z.boolean().optional(),
+    /** When the caller (a hook) stops waiting, epoch ms: clashes found after it aren't counted as told. */
+    deadline: z.number().int().positive().optional(),
   }),
-  recordEdit: Where.extend({ sessionId: z.string().optional(), file: z.string().optional() }),
+  recordEdit: Where.extend({
+    sessionId: z.string().optional(),
+    file: z.string().optional(),
+    /** When the caller (a hook) stops waiting, epoch ms: clashes found after it aren't counted as told. */
+    deadline: z.number().int().positive().optional(),
+  }),
   sessionStart: Where.extend({
     sessionId: z.string().min(1),
     kind: AgentKindSchema,
@@ -62,6 +69,8 @@ export const IpcParams = {
     kind: AgentKindSchema.optional(),
     /** Only record the intent; for agents that can't be shown text when a prompt is submitted. */
     quiet: z.boolean().optional(),
+    /** When the caller (a hook) stops waiting, epoch ms: clashes found after it aren't counted as told. */
+    deadline: z.number().int().positive().optional(),
   }),
   claim: Where.extend({
     sessionId: z.string().optional(),

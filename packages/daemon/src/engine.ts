@@ -233,6 +233,11 @@ export type LaneLabels = Record<string, string>;
 
 /** The parse cache is never trimmed below this many entries (the in-memory cache's limit). */
 const PARSE_CACHE_MIN_ROWS = 20_000;
+/**
+ * An answer this close to the hook's deadline may still miss it (the reply has to be written, read and parsed), so
+ * its clashes aren't counted as told.
+ */
+const DELIVERY_MARGIN_MS = 25;
 
 export interface CheckEditResult {
   laneId: string;
@@ -789,8 +794,12 @@ export class Engine {
   /** Clash ids each agent session has already been told about, so every clash reaches it once. */
   private readonly notified = new Map<string, Set<string>>();
 
-  /** The clashes in `clashes` this session hasn't heard about yet; marks them as heard. */
-  private unheard(sessionId: string | undefined, clashes: Clash[]): Clash[] {
+  /**
+   * The clashes in `clashes` this session hasn't heard about yet; marks them as heard, unless the answer comes too
+   * close to or after `deadline` (when the hook stops waiting): a hook that gave up showed its agent nothing, so a
+   * slow first index mustn't use up the warning. The next call tells them instead.
+   */
+  private unheard(sessionId: string | undefined, clashes: Clash[], deadline?: number): Clash[] {
     if (!sessionId) return clashes;
     let seen = this.notified.get(sessionId);
     if (!seen) {
@@ -800,7 +809,9 @@ export class Engine {
       this.notified.set(sessionId, seen);
     }
     const fresh = clashes.filter((c) => !seen.has(c.id));
-    for (const c of fresh) seen.add(c.id);
+    // The hook's own clock: same machine, so wall time, not the engine's injectable one.
+    if (deadline === undefined || Date.now() < deadline - DELIVERY_MARGIN_MS)
+      for (const c of fresh) seen.add(c.id);
     return fresh;
   }
 
@@ -1372,6 +1383,7 @@ export class Engine {
     sessionId?: string;
     edit: PendingEdit;
     quiet?: boolean;
+    deadline?: number;
   }): Promise<CheckEditResult> {
     const lane = this.requireLane(p.cwd);
     const ctx = this.context();
@@ -1432,7 +1444,7 @@ export class Engine {
         ...(policy.length ? { policy: policy.map((d) => ({ rule: d.ruleId, effect: d.effect })) } : {}),
       },
     });
-    if (!p.quiet) this.unheard(p.sessionId, introduced);
+    if (!p.quiet) this.unheard(p.sessionId, introduced, p.deadline);
     return { laneId: lane.id, labels: this.labels(), decision, clashes: after, introduced, policy };
   }
 
@@ -1674,6 +1686,7 @@ export class Engine {
   async recordEdit(p: {
     cwd: string;
     sessionId?: string;
+    deadline?: number;
   }): Promise<{ laneId: string; clashes: Clash[]; labels: LaneLabels }> {
     const lane = this.requireLane(p.cwd);
     this.touch(lane);
@@ -1681,7 +1694,7 @@ export class Engine {
     await this.refresh([lane.id]);
     // Per session: everything open on this lane it hasn't heard about (the watcher may have refreshed first).
     const clashes = p.sessionId
-      ? this.unheard(p.sessionId, this.selectClashes(lane, {}))
+      ? this.unheard(p.sessionId, this.selectClashes(lane, {}), p.deadline)
       : this.lastOpened.filter((c) => c.lanes.includes(lane.id) && c.state === "open");
     return { laneId: lane.id, clashes, labels: this.labels() };
   }
@@ -1734,7 +1747,14 @@ export class Engine {
    * previous prompt, so the agent hears about each one once.
    */
   /** Records what the session is doing; unless `quiet`, also hands over high clashes it hasn't heard of. */
-  sessionIntent(p: { cwd: string; sessionId: string; intent: string; kind?: AgentKind; quiet?: boolean }): {
+  sessionIntent(p: {
+    cwd: string;
+    sessionId: string;
+    intent: string;
+    kind?: AgentKind;
+    quiet?: boolean;
+    deadline?: number;
+  }): {
     laneId: string;
     clashes: Clash[];
     labels: LaneLabels;
@@ -1743,7 +1763,9 @@ export class Engine {
     this.store.setSessionIntent(p.sessionId, lane.id, p.intent, this.iso(), p.kind);
     return {
       laneId: lane.id,
-      clashes: p.quiet ? [] : this.unheard(p.sessionId, this.selectClashes(lane, { severity: "high" })),
+      clashes: p.quiet
+        ? []
+        : this.unheard(p.sessionId, this.selectClashes(lane, { severity: "high" }), p.deadline),
       labels: this.labels(),
     };
   }
