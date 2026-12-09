@@ -554,9 +554,13 @@ The Action can sign in to the team server with its run's GitHub OIDC token inste
 - The docs are in flip-day draft #115 (team sync, "skip the token"), since the Action input ships with 0.5.0.
 - Staging is deployed at 188882b (migration 0015 applied, smoke passes; a garbage token gets 401, a forged
   `lk_gha_` token 401, the settings route 401 without auth).
-- **Not verified here:** a real GitHub Actions run against staging. That needs a workflow in a repository linked to
-  a staging org. The mock issuer in `apps/cloud/test/oidc.test.ts` signs tokens the way GitHub does, but it isn't
-  GitHub.
+- **Verified against real GitHub tokens** with a one-off probe workflow on a temporary branch of this repository
+  (since deleted). The run's OIDC token (`iss` token.actions.githubusercontent.com, `aud` lanekeeper, event `push`)
+  passed staging's verification of discovery, keys, signature and claims, then stopped at `403 not_linked`, since
+  this repository isn't linked to acme-test. A real token for GitHub's default audience got `401 invalid_token`.
+  `normalizeRemote` lowercases, so GitHub's canonical `UpwanSingh/lanekeeper` matches a lowercase local remote.
+- **Not verified here:** approve, then sign in, with a real token. That needs an owner signed in to staging to link
+  the repository and approve it.
 - **Known flake:** the Windows "daemon killed, then recovers" hook e2e missed its deadline twice on #145, with the
   daemon answering `lk status` in about 250 ms. It needs a less timing-sensitive check.
 
