@@ -507,6 +507,26 @@ hosted service and two linked repositories. The R11 docs and the Team
 pricing line are in the flip-day drafts #115 and #34, because R11 ships with 0.5.0. Also fixed: a Windows-only flake
 in the Codex post-patch hook test (#136).
 
+## Follow-ups: Python required parameters, dashboard design review (2026-12-09)
+
+- **Python required parameters (#141):** arity records which parameters a call must fill (`requiredPositional`,
+  with `""` for positional-only ones, and `requiredKeywords`), and consumer uses record how many arguments came by
+  position. R2 and R11 now flag `login("sam", remember=True)` against a `login` that gained a required `code`,
+  though two arguments fit its count. R11 claims it only when the fewest-positional call can't fill the parameter
+  and no call names it. Hashed sync hashes the new names. The R11 bench case documented as a miss is now a hit.
+- **Dashboard design review (#142):** the browser flow now audits the trial banner and a Free org's Enterprise
+  plan notice, and CI's Linux check uploads the flow's screenshots (`dashboard-screenshots`, 14 days) for
+  review against DESIGN.md §11. The review found and fixed:
+  - the Account page had no way in on phones (the band hides the login), so it's in the navigation now;
+  - the band overflowed at 375 px;
+  - the stacked navigation stretched on phones;
+  - gated Usage and Audit pages showed controls that did nothing, and the audit log showed two notices.
+- **Action (#140, release session):** looks the linked repository up once per run.
+- Staging deployed at 000fad0. The two remaining realistic bench misses are known and accepted:
+  real-typer-error-kwarg-rename-001 (one class change reported as R2, not also as R6) and
+  real-fst-env-redis-url-001. That project commits its `.env`, and only env templates are read, by design:
+  values in a real `.env` are often secrets, and even their short hashes shouldn't leave the machine with sync.
+
 ## Environment (build machine)
 
 - macOS 26.7 arm64, Node 26.12.1, pnpm 12.23 (installed globally via npm; no corepack in Node 26), git 2.56.
