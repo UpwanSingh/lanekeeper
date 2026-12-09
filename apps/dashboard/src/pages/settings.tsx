@@ -1084,6 +1084,7 @@ const GithubActions = z.object({
   pending: z.array(
     z.object({
       github_repository_id: z.string(),
+      github_owner_id: z.string(),
       repository: z.string(),
       repo_id: z.string(),
       workflow: z.string().nullable(),
@@ -1127,7 +1128,10 @@ function GithubActionsSettings({ org }: { org: Org }) {
                       <tr key={r.github_repository_id}>
                         <td>
                           {r.repository}
-                          <span className="muted small"> (GitHub id {r.github_repository_id})</span>
+                          <span className="muted small">
+                            {" "}
+                            (GitHub ids: repository {r.github_repository_id}, owner {r.github_owner_id})
+                          </span>
                         </td>
                         <td className="small">{r.workflow ?? "—"}</td>
                         <td className="small">
