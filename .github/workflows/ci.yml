@@ -1,7 +1,9 @@
 name: CI
 
 on:
+  # Branches are checked through their pull request; a push run too would run every PR's matrix twice.
   push:
+    branches: [master]
   pull_request:
 
 concurrency:
