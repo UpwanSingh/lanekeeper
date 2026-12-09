@@ -1211,6 +1211,17 @@ dialog h2 {
   .band .hint {
     display: none;
   }
+
+  /* The org picker gives way so Sign out stays on screen. */
+  .band label {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .band select {
+    width: 100%;
+    min-width: 0;
+  }
 }
 
 /* Usage and cost: budgets as a plain list, each with a meter (yellow while under 80%, then signal red). */

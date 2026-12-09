@@ -486,6 +486,16 @@ describe("dashboard", () => {
     await page.getByText("Team cost needs the Enterprise plan.").waitFor();
     await page.getByRole("link", { name: "Talk to us about Enterprise" }).waitFor();
     await audit("plan-notice");
+    // Controls that would change nothing below the plan aren't offered.
+    expect(await page.getByRole("button", { name: "Model" }).count()).toBe(0);
+    // The audit log says it once, with no exports to refuse.
+    await page.getByRole("link", { name: "Audit log" }).click();
+    await page.getByText("The audit log needs the Enterprise plan.").waitFor();
+    expect(await page.getByText("The audit log needs the Enterprise plan.").count()).toBe(1);
+    expect(await page.getByRole("button", { name: /^Export / }).count()).toBe(0);
+    // The account page is in the navigation too (narrow screens hide the login in the band).
+    await page.getByRole("link", { name: "Your account" }).click();
+    await page.getByRole("heading", { name: "Your account", exact: true }).waitFor();
 
     a.ws.close();
     b.ws.close();

@@ -2,7 +2,7 @@
 // agent, day or (for owners and admins) developer, and the monthly budgets that alert Slack at 80% and 100%.
 import { useState } from "react";
 import { z } from "zod";
-import { api, type Budget, errorText, type Org, ReposList, UsageReport } from "../api.ts";
+import { ApiError, api, type Budget, errorText, type Org, ReposList, UsageReport } from "../api.ts";
 import { useResource } from "../data.ts";
 import { Empty, Load, SkeletonRows } from "../ui/states.tsx";
 
@@ -43,6 +43,9 @@ export function UsagePage({ org }: { org: Org }) {
     () => api(UsageReport, `/orgs/${org.slug}/usage?month=${month}&by=${by}`),
     [org.slug, month, by],
   );
+  // Below the plan, the month and grouping would change nothing: show only what the page needs (the plan notice).
+  const gated =
+    report.state === "error" && report.error instanceof ApiError && report.error.code === "plan_required";
   return (
     <>
       <div className="page-head">
@@ -53,31 +56,35 @@ export function UsagePage({ org }: { org: Org }) {
             is the bill.
           </p>
         </div>
-        <label className="small">
-          Month{" "}
-          <select value={month} onChange={(e) => setMonth(e.target.value)}>
-            {months.map((m) => (
-              <option key={m} value={m}>
-                {monthName(m)}
-              </option>
-            ))}
-          </select>
-        </label>
+        {gated ? null : (
+          <label className="small">
+            Month{" "}
+            <select value={month} onChange={(e) => setMonth(e.target.value)}>
+              {months.map((m) => (
+                <option key={m} value={m}>
+                  {monthName(m)}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
       </div>
-      <fieldset className="form-row" style={{ border: 0, padding: 0, margin: "0 0 24px" }}>
-        <legend className="visually-hidden">Group by</legend>
-        {GROUPS.filter(([g]) => g !== "user" || manage).map(([g, label]) => (
-          <button
-            key={g}
-            type="button"
-            className={`btn btn-small${g === by ? " btn-primary" : ""}`}
-            aria-pressed={g === by}
-            onClick={() => setBy(g)}
-          >
-            {label}
-          </button>
-        ))}
-      </fieldset>
+      {gated ? null : (
+        <fieldset className="form-row" style={{ border: 0, padding: 0, margin: "0 0 24px" }}>
+          <legend className="visually-hidden">Group by</legend>
+          {GROUPS.filter(([g]) => g !== "user" || manage).map(([g, label]) => (
+            <button
+              key={g}
+              type="button"
+              className={`btn btn-small${g === by ? " btn-primary" : ""}`}
+              aria-pressed={g === by}
+              onClick={() => setBy(g)}
+            >
+              {label}
+            </button>
+          ))}
+        </fieldset>
+      )}
       <Load resource={report} skeleton={<SkeletonRows rows={4} cols={5} />}>
         {(r) => (
           <>
