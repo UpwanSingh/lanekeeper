@@ -1,7 +1,7 @@
 // The SSO guards that don't need the Worker: which hosts an org admin may point the server at, who may sign in,
 // and how IdP requests fail (apps/cloud/src/sso.ts). The workerd tests always run in local development, so the
 // production rule for internal hosts is proven here.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { checkUrl, discover, emailAllowed, SsoError, verifyIdToken } from "../src/sso.ts";
 
 describe("checkUrl", () => {
@@ -137,7 +137,7 @@ describe("issuer signing keys", () => {
     nonce: "n",
   };
 
-  it("reuses an issuer's keys, and fetches them again when a token names a key it hasn't seen", async () => {
+  it("reuses an issuer's keys, and fetches them again for a key it hasn't seen, at most once a minute", async () => {
     const [k1, k2] = [await key("k1"), await key("k2")];
     let published = [k1.jwk];
     let fetches = 0;
@@ -147,14 +147,25 @@ describe("issuer signing keys", () => {
         headers: { "Content-Type": "application/json" },
       });
     }) as typeof fetch;
-    await verifyIdToken(await sign(k1), expected, f);
-    await verifyIdToken(await sign(k1), expected, f);
-    expect(fetches).toBe(1);
-    // The issuer rotates to k2: the first token signed with it triggers one fresh fetch.
-    published = [k1.jwk, k2.jwk];
-    expect((await verifyIdToken(await sign(k2), expected, f)).sub).toBe("u-1");
-    expect(fetches).toBe(2);
-    // A key id the issuer doesn't publish is still refused after the refetch.
-    await expect(verifyIdToken(await sign(await key("k3")), expected, f)).rejects.toThrow(/No signing key/);
+    const start = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+    try {
+      await verifyIdToken(await sign(k1), expected, f);
+      await verifyIdToken(await sign(k1), expected, f);
+      expect(fetches).toBe(1);
+      // The issuer rotates to k2. Within a minute of the last fetch, an unknown key id fetches nothing (made-up
+      // ids can't make us flood the issuer); after it, the first token signed with k2 triggers one fresh fetch.
+      published = [k1.jwk, k2.jwk];
+      await expect(verifyIdToken(await sign(k2), expected, f)).rejects.toThrow(/No signing key/);
+      expect(fetches).toBe(1);
+      clock.mockReturnValue(start + 61_000);
+      expect((await verifyIdToken(await sign(k2), expected, f)).sub).toBe("u-1");
+      expect(fetches).toBe(2);
+      // A key id the issuer doesn't publish is refused, and doesn't fetch again within the minute.
+      await expect(verifyIdToken(await sign(await key("k3")), expected, f)).rejects.toThrow(/No signing key/);
+      expect(fetches).toBe(2);
+    } finally {
+      clock.mockRestore();
+    }
   });
 });
