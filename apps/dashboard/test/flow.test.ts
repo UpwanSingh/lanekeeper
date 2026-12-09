@@ -394,10 +394,20 @@ describe("dashboard", () => {
     await page.getByRole("cell", { name: "acme/app", exact: true }).waitFor();
     await expect.poll(() => page.locator("td.num.alarm").count()).toBe(0);
     await audit("overview");
+    // A workflow's first OIDC sign-in left a request (ADR 0038): it shows under GitHub Actions to allow once.
+    await (await cloud.env()).DB.prepare(
+      "INSERT INTO oidc_requests (org_id, repo_id, github_repository_id, github_owner_id, repository, workflow, last_at) SELECT id, ?, '456', '65', 'acme/app', 'Lanekeeper', ? FROM orgs WHERE slug = 'acme'",
+    )
+      .bind(repoId, new Date().toISOString())
+      .run();
     await page.getByRole("link", { name: "Settings" }).click();
     await page.getByRole("heading", { name: "API tokens" }).waitFor();
     await page.getByRole("cell", { name: "daemon" }).waitFor();
+    await page.getByRole("table", { name: "Asking to sign in" }).getByText("acme/app").waitFor();
     await audit("settings");
+    await page.getByRole("button", { name: "Allow" }).click();
+    await page.getByRole("table", { name: "Allowed to sign in" }).getByText("acme/app").waitFor();
+    expect(await page.getByRole("table", { name: "Asking to sign in" }).count()).toBe(0);
     // Owners can delete the org (typed confirmation); the account page is one click from the header.
     await page.getByRole("heading", { name: "Delete this organization" }).waitFor();
     await page.locator("a.who").click();

@@ -31,6 +31,7 @@ export function SettingsPage({ org }: { org: Org }) {
       <SsoSettings org={org} manage={org.role === "owner"} />
       {org.role === "owner" ? <DomainSettings org={org} /> : null}
       {org.role === "owner" ? <ScimSettings org={org} /> : null}
+      {manage ? <GithubActionsSettings org={org} /> : null}
       <SlackSettings org={org} manage={manage} />
       <BillingSettings org={org} manage={manage} />
       {org.role === "owner" ? <DeleteOrg org={org} /> : null}
@@ -1067,6 +1068,158 @@ function DeleteOrg({ org }: { org: Org }) {
           navigate("/", { replace: true });
         }}
       />
+    </section>
+  );
+}
+
+const GithubActions = z.object({
+  approved: z.array(
+    z.object({
+      github_repository_id: z.string(),
+      repository: z.string(),
+      repo_id: z.string(),
+      created_at: z.string(),
+    }),
+  ),
+  pending: z.array(
+    z.object({
+      github_repository_id: z.string(),
+      github_owner_id: z.string(),
+      repository: z.string(),
+      repo_id: z.string(),
+      workflow: z.string().nullable(),
+      last_at: z.string(),
+    }),
+  ),
+});
+
+/**
+ * Repositories whose GitHub Actions may sign in with their run's OIDC token instead of a pasted API token (ADR
+ * 0038): requests to approve once, and the approved ones. Owners and admins.
+ */
+function GithubActionsSettings({ org }: { org: Org }) {
+  const state = useResource(() => api(GithubActions, `/orgs/${org.slug}/github-actions`), [org.slug]);
+  return (
+    <section className="section" id="github-actions" aria-labelledby="gha-h">
+      <h2 id="gha-h">GitHub Actions</h2>
+      <p>
+        Instead of pasting an API token into a repository's secrets, its workflow can sign in with GitHub's
+        own token: set <code>cloud-org: {org.slug}</code> and <code>permissions: id-token: write</code>. The
+        first run asks here; allow it once, and later runs sign in on their own.
+      </p>
+      <Load resource={state} skeleton={<SkeletonRows rows={1} cols={3} />}>
+        {({ approved, pending }) => (
+          <>
+            {pending.length ? (
+              <div className="table-wrap">
+                <table aria-label="Asking to sign in">
+                  <thead>
+                    <tr>
+                      <th scope="col">Asking to sign in</th>
+                      <th scope="col">Workflow</th>
+                      <th scope="col">Last asked</th>
+                      <th scope="col">
+                        <span className="visually-hidden">Actions</span>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {pending.map((r) => (
+                      <tr key={r.github_repository_id}>
+                        <td>
+                          {r.repository}
+                          <span className="muted small">
+                            {" "}
+                            (GitHub ids: repository {r.github_repository_id}, owner {r.github_owner_id})
+                          </span>
+                        </td>
+                        <td className="small">{r.workflow ?? "—"}</td>
+                        <td className="small">
+                          <Ago at={r.last_at} />
+                        </td>
+                        <td style={{ textAlign: "right" }}>
+                          <Action
+                            label="Allow"
+                            className="btn btn-small btn-primary"
+                            run={async () => {
+                              await api(
+                                GithubActions,
+                                `/orgs/${org.slug}/github-actions/${r.github_repository_id}/approve`,
+                                {
+                                  method: "POST",
+                                },
+                              );
+                              state.reload();
+                            }}
+                          />{" "}
+                          <Action
+                            label="Dismiss"
+                            run={async () => {
+                              await api(
+                                GithubActions,
+                                `/orgs/${org.slug}/github-actions/${r.github_repository_id}`,
+                                {
+                                  method: "DELETE",
+                                },
+                              );
+                              state.reload();
+                            }}
+                          />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : null}
+            {approved.length ? (
+              <div className="table-wrap">
+                <table aria-label="Allowed to sign in">
+                  <thead>
+                    <tr>
+                      <th scope="col">Allowed to sign in</th>
+                      <th scope="col">Since</th>
+                      <th scope="col">
+                        <span className="visually-hidden">Actions</span>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {approved.map((r) => (
+                      <tr key={r.github_repository_id}>
+                        <td>{r.repository}</td>
+                        <td className="small">
+                          <Ago at={r.created_at} />
+                        </td>
+                        <td style={{ textAlign: "right" }}>
+                          <Action
+                            label="Remove"
+                            className="btn btn-small btn-danger"
+                            confirm={`Stop ${r.repository}'s GitHub Actions from signing in? Runs signed in now stop at once.`}
+                            run={async () => {
+                              await api(
+                                GithubActions,
+                                `/orgs/${org.slug}/github-actions/${r.github_repository_id}`,
+                                {
+                                  method: "DELETE",
+                                },
+                              );
+                              state.reload();
+                            }}
+                          />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : null}
+            {!pending.length && !approved.length ? (
+              <p className="muted">No repository has asked yet.</p>
+            ) : null}
+          </>
+        )}
+      </Load>
     </section>
   );
 }
