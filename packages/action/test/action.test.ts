@@ -411,7 +411,7 @@ describe("Lanekeeper GitHub Action", () => {
     const { gh, root } = await setup();
     const r = await action(gh, root, prEvent(gh, 5), { "cloud-api-url": "http://127.0.0.1:9" });
     expect(gh.comments.get(5)![0]!.body).toContain(
-      "This pull request comes from a fork, which gets no secrets: without `cloud-token` the organization policy was not checked",
+      "This pull request comes from a fork, which gets no secrets and no OIDC token: the organization policy was not checked",
     );
     expect(r.log).toContainEqual(
       expect.stringMatching(/^::notice::Lanekeeper: This pull request comes from a fork/),
