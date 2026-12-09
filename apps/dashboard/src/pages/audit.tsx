@@ -52,9 +52,9 @@ export function AuditPage({ org }: { org: Org }) {
   const manage = org.role === "owner" || org.role === "admin";
   const list = useResource(() => api(AuditList, `/orgs/${org.slug}/audit?limit=500`), [org.slug]);
   const verdict = useResource(() => verifyAll(org.slug), [org.slug]);
-  // Below Enterprise one plan notice says it all: no exports to refuse, no second notice from the chain check.
-  const gated =
-    list.state === "error" && list.error instanceof ApiError && list.error.code === "plan_required";
+  // Below Enterprise one plan notice says it all: no exports to refuse, no second notice from the chain check. Both
+  // wait for the list, so they don't flash up while it loads and then vanish when it says the plan is required.
+  const open = list.state === "ready";
   if (!manage)
     return (
       <>
@@ -74,14 +74,14 @@ export function AuditPage({ org }: { org: Org }) {
             below.
           </p>
         </div>
-        {gated ? null : (
+        {open ? (
           <p className="form-row" style={{ margin: 0 }}>
             <Download org={org} format="jsonl" />
             <Download org={org} format="csv" />
           </p>
-        )}
+        ) : null}
       </div>
-      {gated ? null : (
+      {open ? (
         <Load resource={verdict} skeleton={<SkeletonRows rows={1} cols={1} />}>
           {(v) =>
             v.ok ? (
@@ -100,7 +100,7 @@ export function AuditPage({ org }: { org: Org }) {
             )
           }
         </Load>
-      )}
+      ) : null}
       <Load resource={list} skeleton={<SkeletonRows rows={6} cols={4} />}>
         {({ events, retentionDays }) => (
           <>
