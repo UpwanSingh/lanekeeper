@@ -527,6 +527,39 @@ in the Codex post-patch hook test (#136).
   real-fst-env-redis-url-001. That project commits its `.env`, and only env templates are read, by design:
   values in a real `.env` are often secrets, and even their short hashes shouldn't leave the machine with sync.
 
+## GitHub Actions sign-in with OIDC (2026-12-09)
+
+The Action can sign in to the team server with its run's GitHub OIDC token instead of a pasted `cloud-token` (ADR
+0038, #144–#148). The workflow sets `cloud-org` next to `cloud-api-url` and gives the job `id-token: write`.
+
+- **Server (#145):** `POST /v1/auth/github-oidc {org, token}`.
+  - Verifies the token: RS256 or ES256 against GitHub's keys, its issuer, the `lanekeeper` audience, expiry, and
+    an event allowlist (Dependabot's `dynamic` is refused).
+  - Matches the linked repository, then trust by GitHub's numeric repository and owner ids, never names.
+  - The first run leaves a pending request that an owner or admin approves once (migration 0015: `oidc_trust`,
+    `oidc_requests`).
+  - Returns an `lk_gha_` token. It's HMAC-signed with its own HKDF purpose, lasts 1 h, is limited to one repository
+    and the `ci` scope, and is re-checked on every use. Removing or re-granting the approval, or the approver no
+    longer being an owner or admin, ends it.
+  - Audit events from it name `github-actions:<id>`, not the approver, and it gets no `/me`.
+  - `sso.ts` now shares one JWT verifier (`verifySignedJwt`). An unknown key id refetches the issuer's keys at most
+    once a minute, for SSO too.
+  - An independent security review found nothing critical or high. All six low findings are fixed and tested.
+- **Dashboard (#147):** Settings → GitHub Actions lists the requests asking to sign in, with Allow and Dismiss, and
+  the allowed repositories, with Remove. The audit page labels the two new events.
+- **Action (#146):** the `cloud-org` input. Without an OIDC token (no `id-token: write`, or a fork) it adds a notice
+  and goes on without the cloud. `cloud-token` still works and wins when both are set.
+- **CLI (#148):** `lk init --ci` in a linked repository writes the secret-free workflow. `lk init --team` upgrades
+  the workflow init just wrote; one that was edited is left alone, with the lines to add printed.
+- The docs are in flip-day draft #115 (team sync, "skip the token"), since the Action input ships with 0.5.0.
+- Staging is deployed at 188882b (migration 0015 applied, smoke passes; a garbage token gets 401, a forged
+  `lk_gha_` token 401, the settings route 401 without auth).
+- **Not verified here:** a real GitHub Actions run against staging. That needs a workflow in a repository linked to
+  a staging org. The mock issuer in `apps/cloud/test/oidc.test.ts` signs tokens the way GitHub does, but it isn't
+  GitHub.
+- **Known flake:** the Windows "daemon killed, then recovers" hook e2e missed its deadline twice on #145, with the
+  daemon answering `lk status` in about 250 ms. It needs a less timing-sensitive check.
+
 ## Environment (build machine)
 
 - macOS 26.7 arm64, Node 26.12.1, pnpm 12.23 (installed globally via npm; no corepack in Node 26), git 2.56.
