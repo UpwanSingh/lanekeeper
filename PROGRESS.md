@@ -554,9 +554,13 @@ The Action can sign in to the team server with its run's GitHub OIDC token inste
 - The docs are in flip-day draft #115 (team sync, "skip the token"), since the Action input ships with 0.5.0.
 - Staging is deployed at 188882b (migration 0015 applied, smoke passes; a garbage token gets 401, a forged
   `lk_gha_` token 401, the settings route 401 without auth).
-- **Not verified here:** a real GitHub Actions run against staging. That needs a workflow in a repository linked to
-  a staging org. The mock issuer in `apps/cloud/test/oidc.test.ts` signs tokens the way GitHub does, but it isn't
-  GitHub.
+- **Verified against real GitHub tokens** with a one-off probe workflow on a temporary branch of this repository
+  (since deleted). The run's OIDC token (`iss` token.actions.githubusercontent.com, `aud` lanekeeper, event `push`)
+  passed staging's verification of discovery, keys, signature and claims, then stopped at `403 not_linked`, since
+  this repository isn't linked to acme-test. A real token for GitHub's default audience got `401 invalid_token`.
+  `normalizeRemote` lowercases, so GitHub's canonical `UpwanSingh/lanekeeper` matches a lowercase local remote.
+- **Not verified here:** approve, then sign in, with a real token. That needs an owner signed in to staging to link
+  the repository and approve it.
 - **Known flake:** the Windows "daemon killed, then recovers" hook e2e missed its deadline twice on #145, with the
   daemon answering `lk status` in about 250 ms. It needs a less timing-sensitive check.
 
@@ -598,9 +602,10 @@ The Action can sign in to the team server with its run's GitHub OIDC token inste
 
 - Latency budgets in CI (decided 2026-11-30, ADR 0028): the hook p95 (100 ms) and projection (50 ms) budgets are
   enforced on Linux CI and developer machines and reported as warnings on GitHub's shared macOS and Windows runners,
-  whose Node start-up alone varies by tens of ms between runs. Still open: the Windows daemon-restart checks (the
-  e2e "fails open when the daemon is killed, then recovers" and the CLI "stops and restarts the daemon") fail on
-  behaviour, no answer after the kill; their failure messages now print the daemon log, to find the cause. On
+  whose Node start-up alone varies by tens of ms between runs. The e2e "fails open when the daemon is killed, then
+  recovers" was a real bug, fixed in #151: a hook that gave up before the slow restarted daemon answered still used
+  up the clash warning, so the session never heard it. Still open: the CLI "stops and restarts the daemon" on
+  Windows (no answer after the kill); its failure message prints the daemon log, to find the cause. On
   Windows, the MCP claim test's daemon once exited during start-up (code 2) and passed on a re-run. The protocol test
   "collapses a file with more hunks than the cap…" (231 and 418 ms against a 200 ms bound there) now checks that
   collapsing grows linearly (24,000 vs 3,000 hunks, ratio under 24; 9.4–10.7 measured, quadratic would be ~64).
