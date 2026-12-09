@@ -27,11 +27,16 @@ afterEach(() => {
 const HOME = mkdtempSync(join(tmpdir(), "lk-cli-home-"));
 
 function lk(cwd: string, ...args: string[]) {
+  return lkWithin(60_000, cwd, ...args);
+}
+
+/** `lk` with its own time limit; `code` is null when the limit killed it. */
+function lkWithin(timeout: number, cwd: string, ...args: string[]) {
   const r = spawnSync(process.execPath, [BIN, ...args], {
     cwd,
     encoding: "utf8",
     env: { ...process.env, NO_COLOR: "1", LANEKEEPER_HOME: HOME },
-    timeout: 60_000,
+    timeout,
   });
   return { code: r.status, out: r.stdout, err: r.stderr };
 }
@@ -197,9 +202,13 @@ describe("lk on a three-worktree repository", () => {
     const pid = pidOf(repo);
     expect(lk(berlin.dir, "daemon", "status").out).toMatch(new RegExp(`running.*pid ${pid}`));
     process.kill(pid, "SIGKILL");
-    // the next command starts a fresh daemon and still answers
-    const status = lk(berlin.dir, "status");
-    expect(status.code).toBe(0);
+    // The next command starts a fresh daemon and still answers. It may wait as long as the CLI waits for any daemon
+    // call (120 s): a fresh daemon's first index takes ~20 s on an idle Windows runner, longer under the full suite.
+    const t = performance.now();
+    const status = lkWithin(125_000, berlin.dir, "status");
+    const why = () =>
+      `lk status after the kill: exit ${status.code} after ${Math.round(performance.now() - t)} ms\n${status.err}\ndaemon log:\n${lk(berlin.dir, "daemon", "logs").out}`;
+    expect(status.code, status.code === 0 ? undefined : why()).toBe(0);
     expect(status.out).toMatch(/R2 SIGNATURE_BREAK/);
     expect(pidOf(repo)).not.toBe(pid);
     expect(lk(berlin.dir, "daemon", "stop").code).toBe(0);
