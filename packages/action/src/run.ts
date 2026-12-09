@@ -11,7 +11,7 @@ import { crossRepoClashes, rulesConfigFrom } from "@lanekeeper/rules";
 import { evaluateCi, mergePolicies, type Policy, parsePolicy } from "@lanekeeper/rules/policy";
 import { parse as parseYaml } from "yaml";
 import { type Analysis, analyze, laneOf } from "./analyze.ts";
-import { fetchConsumers, orgPolicyYaml, reportToCloud, uploadSurface } from "./cloud.ts";
+import { fetchConsumers, oidcToken, orgPolicyYaml, reportToCloud, uploadSurface } from "./cloud.ts";
 
 /** The organization's policy YAML as a Policy; an invalid one enforces nothing and says so (as on machines). */
 function parseOrgPolicy(yaml: string, write: (l: string) => void): Policy | null {
@@ -182,26 +182,34 @@ async function changedSettings(
 }
 
 /** The team server to report to, or null (with a notice when only half of it is configured). */
-function cloudLink(
+async function cloudLink(
   ctx: Context,
   pull: Pull | null,
   inputs: Inputs,
   write: (l: string) => void,
   notes: string[],
-): { apiBase: string; token: string; remote: string } | null {
+  fetchImpl?: typeof fetch,
+): Promise<{ apiBase: string; token: string; remote: string } | null> {
+  const remote = `${ctx.serverUrl}/${ctx.repository}`;
   if (inputs.cloudToken && inputs.cloudApiUrl)
-    return {
+    return { apiBase: inputs.cloudApiUrl, token: inputs.cloudToken, remote };
+  // No stored token: sign in with the run's GitHub OIDC token when the workflow names its org (ADR 0038).
+  if (!inputs.cloudToken && inputs.cloudOrg && inputs.cloudApiUrl && (!pull || pull.sameRepo)) {
+    const token = await oidcToken({
       apiBase: inputs.cloudApiUrl,
-      token: inputs.cloudToken,
-      remote: `${ctx.serverUrl}/${ctx.repository}`,
-    };
+      org: inputs.cloudOrg,
+      write,
+      ...(fetchImpl ? { fetch: fetchImpl } : {}),
+    });
+    return token ? { apiBase: inputs.cloudApiUrl, token, remote } : null;
+  }
   if (inputs.cloudToken)
     write(
       "::notice::Lanekeeper: cloud-token is set but cloud-api-url is empty, so nothing is sent to a team server (there is no hosted Lanekeeper service yet; set cloud-api-url to your own server).",
     );
   else if (inputs.cloudApiUrl && pull && !pull.sameRepo) {
     const text =
-      "This pull request comes from a fork, which gets no secrets: without `cloud-token` the organization policy was not checked and nothing was reported to the team server.";
+      "This pull request comes from a fork, which gets no secrets and no OIDC token: the organization policy was not checked and nothing was reported to the team server.";
     write(`::notice::Lanekeeper: ${text}`);
     notes.push(text);
   }
@@ -225,7 +233,7 @@ async function repair(
   const { baseCommit, present } = await prepareGit(ctx.workspace, pull.baseRef, [pull, ...open], write);
   if (!present.some((p) => p.number === pull.number)) throw new Error(`head of #${pull.number} is missing`);
   const { config, policy } = await baseSettings(ctx, inputs, baseCommit, write);
-  const cloud = cloudLink(ctx, pull, inputs, write, []);
+  const cloud = await cloudLink(ctx, pull, inputs, write, [], deps.fetch);
   const orgYaml = cloud
     ? await orgPolicyYaml({ ...cloud, write, ...(deps.fetch ? { fetch: deps.fetch } : {}) })
     : null;
@@ -250,7 +258,7 @@ async function repair(
 }
 
 /** `mode: land`: the landing queue on whatever event started the run (label, review, schedule, push, dispatch). */
-function land(
+async function land(
   ctx: Context,
   inputs: Inputs,
   gh: GitHub,
@@ -258,7 +266,7 @@ function land(
   env: NodeJS.ProcessEnv,
   deps: RunDeps,
 ): Promise<number> {
-  const cloud = cloudLink(ctx, null, inputs, write, []);
+  const cloud = await cloudLink(ctx, null, inputs, write, [], deps.fetch);
   return onLand({
     ctx,
     inputs,
@@ -316,7 +324,7 @@ async function onPullRequest(
     write(`::notice::Lanekeeper: ${text}`);
     notes.push(text);
   }
-  const cloud = cloudLink(ctx, pull, inputs, write, notes);
+  const cloud = await cloudLink(ctx, pull, inputs, write, notes, fetchImpl);
   // A `ci.requireCombinedCheck` policy fails the job if no combined check can run (PLAN.md §23).
   // With a cloud token, the organization's rules come first (as on developers' machines).
   const orgYaml = cloud
@@ -463,7 +471,8 @@ async function onPush(
 ): Promise<number> {
   // A push to the default branch moves the base other repositories compare with (ADR 0037): with a cloud token, its
   // surface goes to the team service, in every mode.
-  const cloud = branch === ctx.defaultBranch ? cloudLink(ctx, null, inputs, write, []) : null;
+  const cloud =
+    branch === ctx.defaultBranch ? await cloudLink(ctx, null, inputs, write, [], fetchImpl) : null;
   if (cloud) {
     const commit = ctx.pushedCommit ?? (await gitLine(["rev-parse", "HEAD"], { cwd: ctx.workspace }));
     const { config } = await baseSettings(ctx, inputs, commit, write);

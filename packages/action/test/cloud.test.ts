@@ -4,7 +4,14 @@ import { repoIdFromRemote } from "@lanekeeper/protocol/ids";
 import { afterAll, describe, expect, it } from "vitest";
 import { makeRepo } from "../../../e2e/fixtures/make-repo.ts";
 import type { Analysis } from "../src/analyze.ts";
-import { cloudReport, orgPolicyYaml, reportToCloud, resolveRepo, uploadSurface } from "../src/cloud.ts";
+import {
+  cloudReport,
+  oidcToken,
+  orgPolicyYaml,
+  reportToCloud,
+  resolveRepo,
+  uploadSurface,
+} from "../src/cloud.ts";
 import type { Pull } from "../src/inputs.ts";
 
 const pull: Pull = {
@@ -298,5 +305,86 @@ describe("resolveRepo", () => {
     const other = mockFetch(routes);
     await resolveRepo(link, other.fetch);
     expect(other.calls.filter((c) => c.url.endsWith("/v1/orgs"))).toHaveLength(1);
+  });
+});
+
+describe("oidcToken (ADR 0038)", () => {
+  const ENV = {
+    ACTIONS_ID_TOKEN_REQUEST_URL: "https://gh.test/token?api-version=2.0",
+    ACTIONS_ID_TOKEN_REQUEST_TOKEN: "rt",
+  };
+  const GH_JWT = "eyJhbGciOiJSUzI1NiJ9.e30.c2lnbmF0dXJlc2lnbmF0dXJl";
+
+  it("says what to add when GitHub gave the run no OIDC token, and asks nothing", async () => {
+    const lines: string[] = [];
+    let called = false;
+    const f = (async () => {
+      called = true;
+      return new Response("{}");
+    }) as unknown as typeof fetch;
+    expect(
+      await oidcToken({
+        apiBase: "https://lk.test",
+        org: "acme",
+        write: (l) => lines.push(l),
+        env: {},
+        fetch: f,
+      }),
+    ).toBeNull();
+    expect(called).toBe(false);
+    expect(lines[0]).toMatch(/permissions: id-token: write/);
+  });
+
+  it("asks GitHub for a token meant for lanekeeper and exchanges it for one for the named org", async () => {
+    const seen: { url: string; body?: string; auth?: string | null }[] = [];
+    const f = (async (input: string | URL, init?: RequestInit) => {
+      const url = String(input);
+      seen.push({
+        url,
+        ...(init?.body ? { body: String(init.body) } : {}),
+        auth: new Headers(init?.headers).get("authorization"),
+      });
+      if (url.startsWith("https://gh.test/")) return new Response(JSON.stringify({ value: GH_JWT }));
+      return new Response(JSON.stringify({ token: "lk_gha_abc.def", expiresAt: "t", repoId: "r1" }));
+    }) as unknown as typeof fetch;
+    const token = await oidcToken({
+      apiBase: "https://lk.test",
+      org: "acme",
+      write: () => {},
+      env: ENV,
+      fetch: f,
+    });
+    expect(token).toBe("lk_gha_abc.def");
+    expect(seen[0]).toMatchObject({
+      url: "https://gh.test/token?api-version=2.0&audience=lanekeeper",
+      auth: "Bearer rt",
+    });
+    expect(seen[1]!.url).toBe("https://lk.test/v1/auth/github-oidc");
+    expect(JSON.parse(seen[1]!.body!)).toEqual({ org: "acme", token: GH_JWT });
+  });
+
+  it("passes on why the server refused (not approved yet), and goes on without the cloud", async () => {
+    const lines: string[] = [];
+    const f = (async (input: string | URL) =>
+      String(input).startsWith("https://gh.test/")
+        ? new Response(JSON.stringify({ value: GH_JWT }))
+        : new Response(
+            JSON.stringify({
+              error: { code: "oidc_not_approved", message: "acme/app's GitHub Actions asked to sign in." },
+            }),
+            { status: 403 },
+          )) as unknown as typeof fetch;
+    expect(
+      await oidcToken({
+        apiBase: "https://lk.test",
+        org: "acme",
+        write: (l) => lines.push(l),
+        env: ENV,
+        fetch: f,
+      }),
+    ).toBeNull();
+    expect(lines).toContain(
+      "::notice::Lanekeeper cloud: signing in with GitHub Actions returned 403: acme/app's GitHub Actions asked to sign in.",
+    );
   });
 });

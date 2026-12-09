@@ -48,6 +48,9 @@ inputs:
   cloud-api-url:
     description: Base URL of your Lanekeeper team server (for example a self-hosted one). No default - there is no hosted service yet - and without it nothing is sent anywhere, even when cloud-token is set.
     required: false
+  cloud-org:
+    description: "Your Lanekeeper organization's short name, to sign in with the run's GitHub OIDC token instead of a cloud-token: give the job `permissions: id-token: write`, and an owner or admin approves the repository once under Settings, GitHub Actions. Used with cloud-api-url; cloud-token wins when both are set."
+    required: false
 
   land-label:
     description: "mode land: the label that puts a pull request in the landing queue."
