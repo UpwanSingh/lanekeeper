@@ -64,6 +64,25 @@ you can open and acknowledge. Alongside are the merge plan, pull-request checks,
 checks, give the [GitHub Action](/docs/github-action) a `cloud-api-url` (your team server) and a `cloud-token`: an API token with the `ci` scope, made in
 Settings → API tokens. Its verdicts then appear under the repository's "PR checks".
 
+You can skip the token: give the job `permissions: id-token: write` and the Action `cloud-org` (your
+organization's short name) next to `cloud-api-url`. The first run asks to sign in with GitHub's own token for the
+run. An owner or admin allows it once under Settings → GitHub Actions, and later runs sign in on their own, with
+nothing stored in the repository. Lanekeeper trusts the repository by GitHub's numeric ids, so a rename or a
+recycled name can't get in, and pull requests from forks never get a token.
+
+```yaml
+permissions:
+  contents: read
+  pull-requests: write
+  checks: write
+  id-token: write
+# …
+      - uses: UpwanSingh/lanekeeper@v1
+        with:
+          cloud-api-url: https://api.lanekeeper.dev
+          cloud-org: acme
+```
+
 ## Slack
 
 An owner or admin connects Slack in Settings and picks a channel. Lanekeeper posts when a new high-severity clash
