@@ -20,6 +20,8 @@ export type AuditType =
   | "token.create"
   | "token.revoke"
   | "repo.link"
+  | "oidc.approve"
+  | "oidc.remove"
   | "slack.connect"
   | "slack.update"
   | "slack.disconnect"

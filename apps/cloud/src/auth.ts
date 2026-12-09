@@ -2,8 +2,9 @@
 // session cookie (dashboard). Session requests that change state must echo the session's CSRF token.
 import type { Context, MiddlewareHandler } from "hono";
 import { getCookie } from "hono/cookie";
-import { safeEqual } from "./crypto.ts";
+import { safeEqual, secretsKey } from "./crypto.ts";
 import { d1 } from "./db.ts";
+import { grantStands, readOidcToken } from "./oidc.ts";
 import { type Scope, tokenPrincipal, webSession } from "./store.ts";
 
 /** The subset of D1's shape we actually use (prepared statements + `batch`). */
@@ -81,6 +82,8 @@ export interface AppEnv {
    * state, each with its own key derived from it: 32+ random characters, or Slack and SSO stay off.
    */
   SECRETS_KEY?: string;
+  /** The issuer the Action's OIDC tokens must come from (ADR 0038); GitHub's by default. Tests point it at a mock. */
+  GITHUB_OIDC_ISSUER?: string;
   /** "1" on the self-hosted server: every org is Enterprise there (the license limits seats, not features). */
   SELF_HOSTED?: string;
   /** Paddle's API: https://api.paddle.com, or https://sandbox-api.paddle.com for testing. No default. */
@@ -106,6 +109,8 @@ export type Principal =
       scopes: Scope[];
       /** The org whose SSO the session that minted this token had signed in through, if any. */
       ssoOrgId: string | null;
+      /** The one repository a GitHub Actions sign-in may act on (ADR 0038); absent for API tokens. */
+      repoId?: string;
     }
   | { kind: "session"; userId: string; csrf: string; ssoOrgId: string | null };
 
@@ -137,7 +142,21 @@ export const identify: MiddlewareHandler<App> = async (c, next) => {
   const db = d1(c.env.DB);
   let principal: Principal | null = null;
   const bearer = /^Bearer (\S+)$/.exec(c.req.header("Authorization") ?? "")?.[1];
-  if (bearer) {
+  if (bearer?.startsWith("lk_gha_")) {
+    // A GitHub Actions sign-in (ADR 0038): signed by us, short-lived, and only while its approval stands.
+    const key = secretsKey(c.env.SECRETS_KEY);
+    const grant = key ? await readOidcToken(key, bearer) : null;
+    if (grant && (await grantStands(db, grant)))
+      principal = {
+        kind: "token",
+        tokenId: `gha:${grant.githubRepositoryId}`,
+        userId: grant.userId,
+        orgId: grant.orgId,
+        scopes: ["ci"],
+        ssoOrgId: null,
+        repoId: grant.repoId,
+      };
+  } else if (bearer) {
     const t = await tokenPrincipal(db, bearer);
     if (t)
       principal = {
@@ -197,4 +216,9 @@ export const requireUnscoped: MiddlewareHandler<App> = async (c, next) => {
 /** Tokens scoped to one org may only act on that org. */
 export function tokenAllowsOrg(p: Principal, orgId: string): boolean {
   return p.kind === "session" || p.orgId === null || p.orgId === orgId;
+}
+
+/** A GitHub Actions sign-in reaches only its own repository (ADR 0038); everything else reaches any in its org. */
+export function tokenAllowsRepo(p: Principal, repoId: string): boolean {
+  return p.kind === "session" || p.repoId === undefined || p.repoId === repoId;
 }
