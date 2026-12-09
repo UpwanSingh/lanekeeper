@@ -178,6 +178,8 @@ const SKEW_S = 60;
 
 /** How long an issuer's signing keys are reused before fetching them again. */
 const JWKS_TTL_MS = 10 * 60_000;
+/** A key the cached set doesn't have fetches the set again at most this often, so made-up `kid`s can't flood the issuer. */
+const JWKS_REFRESH_MS = 60_000;
 type JwkSet = z.infer<typeof Jwks>;
 /** Signing keys per fetch implementation and JWKS URI (so stubbed fetches in tests never share a cache). */
 const jwksCache = new WeakMap<typeof fetch, Map<string, { keys: JwkSet; at: number }>>();
@@ -189,7 +191,8 @@ async function signingKeys(f: typeof fetch, uri: string, fresh: boolean): Promis
     jwksCache.set(f, byUri);
   }
   const hit = byUri.get(uri);
-  if (!fresh && hit && Date.now() - hit.at < JWKS_TTL_MS) return hit.keys;
+  const age = hit ? Date.now() - hit.at : Number.POSITIVE_INFINITY;
+  if (hit && age < (fresh ? JWKS_REFRESH_MS : JWKS_TTL_MS)) return hit.keys;
   const parsed = Jwks.safeParse(
     await idpFetch(f, uri, { headers: { Accept: "application/json" } }, "The issuer's signing keys"),
   );
@@ -200,7 +203,7 @@ async function signingKeys(f: typeof fetch, uri: string, fresh: boolean): Promis
 
 /**
  * A JWT's payload once its signature verifies against the issuer's keys at `jwksUri` (RS256 or ES256; a key it
- * doesn't know triggers one fresh fetch, for rotation). Claims are the caller's to check.
+ * doesn't know triggers a fresh fetch for rotation, at most once a minute). Claims are the caller's to check.
  */
 export async function verifySignedJwt(
   token: string,
