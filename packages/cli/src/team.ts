@@ -23,6 +23,7 @@ import {
 import { z } from "zod";
 import { type CommandDef, type Ctx, EXIT, JSON_OPTION } from "./commands.ts";
 import { c, print, printJson } from "./output.ts";
+import { linkWorkflow } from "./setup.ts";
 import { enableInConfig, hashedInConfig } from "./sync-config.ts";
 
 const SERVER_OPTION: CommandDef["options"] extends (infer O)[] | undefined ? O : never = {
@@ -413,6 +414,16 @@ export async function teamSetup(ctx: Ctx, VERSION: string): Promise<number> {
   }
   const linked = await linkRepo(ctx.cwd, server, token, org);
   print(`Linked ${linked.displayName} to ${org}. ${linked.configNote}`);
+  const { root, commonDir } = await repoLocation(ctx.cwd);
+  const workflow = linkWorkflow(root, commonDir, { apiUrl: server, org });
+  if (workflow === "updated")
+    print(
+      `.github/workflows/lanekeeper.yml now signs in to ${org} with GitHub's own token; no secret needed.`,
+    );
+  else if (workflow === "custom")
+    print(
+      `To show pull-request checks on the dashboard without a secret, give the Lanekeeper job \`permissions: id-token: write\` and the Action \`cloud-api-url: ${server}\` and \`cloud-org: ${org}\`.`,
+    );
   const billing = await call(
     server,
     `/v1/orgs/${encodeURIComponent(org)}/billing`,

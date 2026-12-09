@@ -17,6 +17,13 @@ export interface SetupOptions {
   plugin?: boolean;
   /** Also add the GitHub Action workflow. */
   ci?: boolean;
+  /** The team server this repository is linked to: the workflow then signs in with GitHub OIDC (ADR 0038). */
+  cloud?: CloudLink;
+}
+
+export interface CloudLink {
+  apiUrl: string;
+  org: string;
 }
 
 const FileRecordSchema = z.object({
@@ -78,7 +85,8 @@ claims:
   defaultTtl: 30m
 `;
 
-const WORKFLOW = `name: Lanekeeper
+/** The workflow `lk init --ci` writes; linked to a team, it signs in with the run's GitHub OIDC token, no secret. */
+const workflow = (cloud?: CloudLink) => `name: Lanekeeper
 
 on:
   pull_request:
@@ -95,7 +103,7 @@ permissions:
   pull-requests: write
   issues: write
   checks: write
-
+${cloud ? "  id-token: write\n" : ""}
 jobs:
   lanekeeper:
     runs-on: ubuntu-latest
@@ -104,7 +112,9 @@ jobs:
         with:
           fetch-depth: 0
       - uses: ${ACTION_REPO}@v1
-`;
+${cloud ? `        with:\n          cloud-api-url: ${cloud.apiUrl}\n          cloud-org: ${cloud.org}\n` : ""}`;
+
+const WORKFLOW_PATH = ".github/workflows/lanekeeper.yml";
 
 const hook = (event: string) => ({
   type: "command",
@@ -246,8 +256,29 @@ const WHOLE_FILES = (opts: SetupOptions) => [
     path: ".cursor/rules/lanekeeper.mdc",
     text: `---\ndescription: Coordinate with other AI agents working on this repository in parallel (Lanekeeper)\nalwaysApply: true\n---\n\n${AGENT_TEXT}\n`,
   },
-  ...(opts.ci ? [{ path: ".github/workflows/lanekeeper.yml", text: WORKFLOW }] : []),
+  ...(opts.ci ? [{ path: WORKFLOW_PATH, text: workflow(opts.cloud) }] : []),
 ];
+
+/**
+ * After `lk init --team` links the repository: the workflow init wrote, still as written, now signs in to `cloud`.
+ * A workflow someone changed, or didn't come from init, is left alone; the caller says what to add instead.
+ */
+export function linkWorkflow(
+  root: string,
+  commonDir: string,
+  cloud: CloudLink,
+): "updated" | "unchanged" | "absent" | "custom" {
+  const abs = join(root, WORKFLOW_PATH);
+  const current = read(abs);
+  if (current === null) return "absent";
+  if (current === workflow(cloud)) return "unchanged";
+  const ours = loadManifest(manifestPath(root, commonDir)).files.find(
+    (f) => f.path === WORKFLOW_PATH,
+  )?.created;
+  if (!ours || current !== workflow()) return "custom";
+  writeFileSync(abs, workflow(cloud));
+  return "updated";
+}
 
 function block(text: string): string {
   return `${START}\n${text}\n${END}\n`;
