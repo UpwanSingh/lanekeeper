@@ -65,13 +65,13 @@ const update = (l: SyncedLane, cs: SyncedChangeSet = changeSet(l.id)): ClientMes
   lane: l,
   changeSet: cs,
 });
-const claim = (laneId: string, glob: string): ClientMessage => ({
+const claim = (laneId: string, glob: string, mode: "soft" | "exclusive" = "soft"): ClientMessage => ({
   id: id(),
   type: "claim_create",
   laneId,
   target: { type: "path", glob },
   intent: "work",
-  mode: "soft",
+  mode,
   ttlMinutes: 60,
 });
 
@@ -261,6 +261,84 @@ describe("fair shares", () => {
     expect(room.state().clashes).toEqual([]);
     expect(Object.keys(room.snapshot().machines ?? {})).toEqual(["b1"]);
     expect(room.removeMachines(["nobody"], at(2), config).broadcast).toEqual([]);
+  });
+});
+
+describe("byte caps on hello and claims", () => {
+  /**
+   * The most files lane `laneId` can carry before the room refuses the update (a binary search; each file is about
+   * 45 bytes, so afterwards the binding cap, the room's or the member's, has less than that left).
+   */
+  function fill(room: Room, machine: string, user: string, laneId: string): number {
+    const files = (n: number) => added(Array.from({ length: n }, (_, i) => `src/${laneId}/${i}.ts`));
+    const fits = (n: number) =>
+      !error(
+        apply(room, machine, update(lane(laneId, machine), changeSet(laneId, { files: files(n) })), T0, user),
+      );
+    let [lo, hi] = [0, 18_000];
+    if (fits(hi)) return hi;
+    fits(lo);
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (fits(mid)) lo = mid;
+      else hi = mid;
+    }
+    fits(lo);
+    return lo;
+  }
+
+  it("refuses a hello's lanes and a claim that would overfill the room", () => {
+    const room = new Room();
+    apply(room, "e1", hello("e1", [lane("E", "e1")]), T0, "eve");
+    for (let u = 0; u < 4; u++) {
+      apply(room, `m${u}`, hello(`m${u}`), T0, `user${u}`);
+      for (const part of ["a", "b", "c"]) fill(room, `m${u}`, `user${u}`, `L${u}${part}`);
+    }
+    // Four members' shares make up the room, and eve's lane is in it too: the room's cap binds first.
+    const left = MAX_ROOM_BYTES - room.bytes();
+    expect(left).toBeGreaterThanOrEqual(0);
+    expect(left).toBeLessThan(100);
+    expect(error(apply(room, "e1", claim("E", "src/**"), T0, "eve"))?.message).toMatch(/this room is full/);
+    expect(error(apply(room, "f1", hello("f1", [lane("F", "f1")]), T0, "fay"))?.message).toMatch(
+      /this room is full/,
+    );
+    expect(room.state().claims).toEqual([]);
+    expect(room.bytes()).toBeLessThanOrEqual(MAX_ROOM_BYTES);
+  });
+
+  it("refuses a hello's lanes and a claim that would put a member over their share", () => {
+    const room = new Room();
+    apply(room, "a1", hello("a1"), T0, "ana");
+    for (const part of ["a", "b", "c"]) fill(room, "a1", "ana", `A${part}`);
+    expect(room.bytes()).toBeGreaterThan(MAX_USER_BYTES - 100);
+    expect(error(apply(room, "a1", claim("Aa", "src/**"), T0, "ana"))?.message).toMatch(
+      `${MAX_USER_BYTES} bytes`,
+    );
+    // Their second machine can't bring a lane in either; another member still can.
+    expect(error(apply(room, "a2", hello("a2", [lane("A2", "a2")]), T0, "ana"))?.message).toMatch(
+      `${MAX_USER_BYTES} bytes`,
+    );
+    expect(error(apply(room, "b1", hello("b1", [lane("B", "b1")]), T0, "bea"))).toBeUndefined();
+    expect(error(apply(room, "b1", claim("B", "src/**"), T0, "bea"))).toBeUndefined();
+  });
+
+  it("remembers the last 1000 claim answers for replays, forgetting the oldest", () => {
+    const room = new Room();
+    apply(room, "a1", hello("a1", [lane("A", "a1")]), T0, "ana");
+    apply(room, "a1", claim("A", "src/**", "exclusive"), T0, "ana");
+    apply(room, "b1", hello("b1", [lane("B", "b1")]), T0, "bea");
+    // Each attempt on the held path is answered with the conflict, and the answer is kept for a resend.
+    const tries = Array.from({ length: 1001 }, () => claim("B", "src/**", "exclusive"));
+    for (const t of tries)
+      expect(apply(room, "b1", t, T0, "bea").reply[0]).toMatchObject({ type: "claim_result", ok: false });
+    expect(room.claimResult(tries[0]!.id)).toBeUndefined();
+    expect(room.claimResult(tries[1]!.id)).toMatchObject({
+      type: "claim_result",
+      id: tries[1]!.id,
+      ok: false,
+    });
+    const last = tries[1000]!;
+    expect(apply(room, "b1", last, T0, "bea").reply).toEqual([room.claimResult(last.id)]);
   });
 });
 
