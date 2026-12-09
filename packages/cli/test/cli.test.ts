@@ -468,9 +468,14 @@ describe("team commands after lk login --server", () => {
         join(home, "credentials.json"),
         JSON.stringify({ servers: { [server.url]: { token: "lk_live_x", login: "dee" } } }),
       );
-      const r = await lkAsync(repo.dir, env, "init", "--yes", "--team");
+      const r = await lkAsync(repo.dir, env, "init", "--yes", "--ci", "--team");
       expect(r.code, r.err).toBe(0);
       expect(r.out).toContain("Created the team acme-corp.");
+      // The workflow init just wrote signs in to the team with GitHub OIDC (ADR 0038).
+      expect(r.out).toContain("now signs in to acme-corp with GitHub's own token");
+      expect(readFileSync(join(repo.dir, ".github/workflows/lanekeeper.yml"), "utf8")).toContain(
+        `          cloud-api-url: ${server.url}\n          cloud-org: acme-corp\n`,
+      );
       expect(r.out).toMatch(/Linked acme_corp\/app to acme-corp/);
       expect(r.out).toContain("Team trial until 2026-12-16.");
       expect(r.out).toContain("Dashboard: https://app.example.test/acme-corp/repos/repo_9");

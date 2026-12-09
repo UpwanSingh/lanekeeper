@@ -16,6 +16,7 @@ import {
   daemonPaths,
   daemonSocket,
   type IpcResultOf,
+  readLink,
   rotatingLog,
   type StatusResult,
   spawnDaemonProcess,
@@ -885,9 +886,11 @@ const init: CommandDef = {
       return EXIT.error;
     }
     const { root, commonDir } = await repoLocation(ctx.cwd);
+    const link = readLink(commonDir);
     const report = initRepo(root, commonDir, {
       plugin: ctx.values.plugin === true,
       ci: ctx.values.ci === true,
+      ...(link ? { cloud: { apiUrl: link.apiUrl, org: link.org } } : {}),
     });
     if (ctx.json) {
       printJson(report);

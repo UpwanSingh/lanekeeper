@@ -1,9 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { writeLink } from "@lanekeeper/daemon";
 import { afterEach, describe, expect, it } from "vitest";
 import { type Files, type FixtureRepo, makeRepo } from "../../../e2e/fixtures/make-repo.ts";
+import { linkWorkflow } from "../src/setup.ts";
 
 const BIN = fileURLToPath(new URL("../src/bin.ts", import.meta.url));
 let repos: FixtureRepo[] = [];
@@ -99,6 +101,45 @@ describe("lk init / lk uninstall", () => {
     expect(readFileSync(join(repo.dir, ".lanekeeper/config.yml"), "utf8")).toMatch(
       /^# Lanekeeper configuration: https:\/\/lanekeeper\.dev\/docs\/config\n/,
     );
+  });
+
+  it("writes a workflow that signs in with GitHub OIDC once the repository is linked to a team (ADR 0038)", () => {
+    const repo = makeRepo({ "src/a.ts": "export const a = 1;\n" });
+    repos.push(repo);
+    const commonDir = join(repo.dir, ".git");
+    const path = join(repo.dir, ".github/workflows/lanekeeper.yml");
+    lk(repo.dir, "init", "--yes", "--ci");
+    const plain = readFileSync(path, "utf8");
+    expect(plain).not.toMatch(/id-token|cloud-org/);
+    const cloud = { apiUrl: "https://api.lanekeeper.test", org: "acme" };
+    // `lk init --team` links after writing the files: the untouched workflow gains the sign-in.
+    expect(linkWorkflow(repo.dir, commonDir, cloud)).toBe("updated");
+    const linked = readFileSync(path, "utf8");
+    expect(linked).toContain("  checks: write\n  id-token: write\n");
+    expect(linked).toContain(
+      "      - uses: UpwanSingh/lanekeeper-action@v1\n        with:\n          cloud-api-url: https://api.lanekeeper.test\n          cloud-org: acme\n",
+    );
+    expect(linkWorkflow(repo.dir, commonDir, cloud)).toBe("unchanged");
+    // A later init in the linked repository writes the same file, so it stays "unchanged" and uninstall removes it.
+    writeLink(commonDir, { apiUrl: cloud.apiUrl, org: "acme", repoId: "r1" });
+    expect(lk(repo.dir, "init", "--yes", "--ci").out).toMatch(
+      /unchanged\s+\.github\/workflows\/lanekeeper\.yml/,
+    );
+    expect(lk(repo.dir, "uninstall").code).toBe(0);
+    expect(existsSync(path)).toBe(false);
+  });
+
+  it("leaves a workflow someone changed alone when linking", () => {
+    const repo = makeRepo({ "src/a.ts": "export const a = 1;\n" });
+    repos.push(repo);
+    lk(repo.dir, "init", "--yes", "--ci");
+    const path = join(repo.dir, ".github/workflows/lanekeeper.yml");
+    const edited = readFileSync(path, "utf8").replace("ubuntu-latest", "ubuntu-24.04");
+    writeFileSync(path, edited);
+    expect(linkWorkflow(repo.dir, join(repo.dir, ".git"), { apiUrl: "https://lk.test", org: "acme" })).toBe(
+      "custom",
+    );
+    expect(readFileSync(path, "utf8")).toBe(edited);
   });
 
   it("writes the same Claude Code hooks as the plugin", () => {
