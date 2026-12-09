@@ -1171,6 +1171,8 @@ dialog h2 {
 @media (max-width: 760px) {
   .frame {
     grid-template-columns: minmax(0, 1fr);
+    /* The nav stacks above the page and keeps its own height; the page takes the rest of the frame. */
+    grid-template-rows: auto 1fr;
   }
 
   .nav {
