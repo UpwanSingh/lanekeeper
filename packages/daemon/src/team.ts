@@ -173,11 +173,14 @@ export function startTeamSync(
 ): TeamSync {
   const mode = teamSyncMode(engine.repoRoot);
   const sync = loadConfig(engine.repoRoot).config.sync;
-  const off = (message: string): TeamSync => ({
-    status: () => ({ enabled: false, state: "off", message, queued: 0 }),
-    stop: () => {},
-    mode,
-  });
+  const off = (message: string): TeamSync => {
+    // Without team sync there's no current view of other repositories: drop the cached one, so no R11 is raised
+    // from what another repository used weeks ago (offline with sync on keeps it; that path never gets here).
+    void engine
+      .setConsumers([], false)
+      .catch((err: unknown) => opts.log(`sync: clearing consumers in other repositories: ${String(err)}`));
+    return { status: () => ({ enabled: false, state: "off", message, queued: 0 }), stop: () => {}, mode };
+  };
   let link: SyncLink | null;
   let token: string | undefined;
   try {

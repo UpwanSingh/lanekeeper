@@ -98,8 +98,18 @@ describe("Python symbols", () => {
     expect(sym(p, "login").signatureText).toBe(
       "async def login(user: U, opts: dict | None = None, *args, **kwargs) -> Session",
     );
-    expect(sym(p, "login").arity).toEqual({ min: 1, max: null, keywords: null });
-    expect(sym(p, "AuthService.logout").arity).toEqual({ min: 1, max: 2, keywords: ["force"] });
+    expect(sym(p, "login").arity).toEqual({
+      min: 1,
+      max: null,
+      keywords: null,
+      requiredPositional: ["user"],
+    });
+    expect(sym(p, "AuthService.logout").arity).toEqual({
+      min: 1,
+      max: 2,
+      keywords: ["force"],
+      requiredPositional: [""],
+    });
     expect(sym(p, "AuthService.make").arity).toEqual({ min: 0, max: 0, keywords: [] });
     expect(sym(p, "AuthService.ready").arity).toEqual({ min: 0, max: 0, keywords: [] });
   });
@@ -248,8 +258,26 @@ describe("Python precision regressions", () => {
 
   it("counts keyword-only parameters correctly in arity", async () => {
     const p = await parseFile("f.py", "def f(a=1, *, b):\n    pass\ndef g(a, *, b=2, c):\n    pass\n");
-    expect(sym(p, "f").arity).toEqual({ min: 1, max: 2, keywords: ["a", "b"] });
-    expect(sym(p, "g").arity).toEqual({ min: 2, max: 3, keywords: ["a", "b", "c"] });
+    expect(sym(p, "f").arity).toEqual({ min: 1, max: 2, keywords: ["a", "b"], requiredKeywords: ["b"] });
+    expect(sym(p, "g").arity).toEqual({
+      min: 2,
+      max: 3,
+      keywords: ["a", "b", "c"],
+      requiredPositional: ["a"],
+      requiredKeywords: ["c"],
+    });
+  });
+
+  it("records which parameters a call must fill: positional ones in order, then keyword-only ones", async () => {
+    const p = await parseFile(
+      "r.py",
+      "def login(user, remember=False):\n    pass\ndef f(a, /, b, *, c, d=1):\n    pass\ndef g(*args, **kw):\n    pass\n",
+    );
+    expect(sym(p, "login").arity).toMatchObject({ requiredPositional: ["user"] });
+    expect(sym(p, "login").arity).not.toHaveProperty("requiredKeywords");
+    // `a` is positional-only (before `/`): it can't be filled by keyword, shown as "".
+    expect(sym(p, "f").arity).toMatchObject({ requiredPositional: ["", "b"], requiredKeywords: ["c"] });
+    expect(sym(p, "g").arity).not.toHaveProperty("requiredPositional");
   });
 
   it("keeps trailing commas that make tuples", async () => {
@@ -277,8 +305,13 @@ describe("Python keyword arguments", () => {
       "k.py",
       "def f(a, /, b, *, c=1):\n    pass\n\ndef g(x, **kw):\n    pass\n\nf(1, b=2, c=3)\n",
     );
-    expect(sym(p, "f").arity).toEqual({ min: 2, max: 3, keywords: ["b", "c"] });
-    expect(sym(p, "g").arity).toEqual({ min: 1, max: null, keywords: null });
+    expect(sym(p, "f").arity).toEqual({
+      min: 2,
+      max: 3,
+      keywords: ["b", "c"],
+      requiredPositional: ["", "b"],
+    });
+    expect(sym(p, "g").arity).toEqual({ min: 1, max: null, keywords: null, requiredPositional: ["x"] });
     expect(p.refs.find((r) => r.name === "f")).toMatchObject({ argCount: 3, keywords: ["b", "c"] });
   });
 });

@@ -118,9 +118,19 @@ export function createHasher(keyHex: string): Hasher {
       return segments(value, (s) => (s === "*" || s === "**" ? s : h.token(s)));
     },
     changeSet(cs) {
-      // Parameter names: R2 matches a call's keywords against them.
-      const arity = <A extends { keywords?: string[] | null }>(a: A): A =>
-        a.keywords ? { ...a, keywords: a.keywords.map(h.token) } : a;
+      // Parameter names: R2 matches a call's keywords against them (an empty positional-only name stays empty).
+      const arity = <
+        A extends { keywords?: string[] | null; requiredPositional?: string[]; requiredKeywords?: string[] },
+      >(
+        a: A,
+      ): A => ({
+        ...a,
+        ...(a.keywords ? { keywords: a.keywords.map(h.token) } : {}),
+        ...(a.requiredPositional
+          ? { requiredPositional: a.requiredPositional.map((n) => (n ? h.token(n) : n)) }
+          : {}),
+        ...(a.requiredKeywords ? { requiredKeywords: a.requiredKeywords.map(h.token) } : {}),
+      });
       const special = (s: SpecialChange): SpecialChange => {
         const file = h.path(s.file);
         switch (s.kind) {

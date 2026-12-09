@@ -1,6 +1,7 @@
 import { appendFileSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createHasher } from "@lanekeeper/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { type FixtureRepo, makeRepo } from "../../../e2e/fixtures/make-repo.ts";
 import { Engine } from "../src/engine.ts";
@@ -724,5 +725,116 @@ describe("teammates' pushed branches (ADR 0036)", () => {
     expect(await engine.syncPushed()).toBe(false);
     await engine.refresh();
     expect(engine.status().pushedBranches).toEqual([]);
+  });
+});
+
+describe("clashes across repositories, on this machine (R11, ADR 0037)", () => {
+  const SESSION = `export function login(user: string): boolean {
+  return user.length > 0;
+}
+`;
+  const files = {
+    "package.json": JSON.stringify({
+      name: "@acme/auth",
+      version: "2.0.0",
+      exports: { ".": "./src/index.ts" },
+    }),
+    "src/index.ts": 'export { login } from "./session";\n',
+    "src/session.ts": SESSION,
+  };
+  const web = (uses: Partial<import("@lanekeeper/protocol").ConsumerUse> = {}) => [
+    {
+      repoId: "r-web",
+      displayName: "acme/web",
+      baseCommittedAt: "2026-12-03T09:00:00.000Z",
+      uses: [
+        {
+          package: "@acme/auth",
+          entry: ".",
+          symbol: "login",
+          usage: "call" as const,
+          argCounts: { min: 1, max: 1 },
+          count: 3,
+          paths: ["src/app.ts"],
+          ...uses,
+        },
+      ],
+    },
+  ];
+
+  async function producer() {
+    const repo = makeRepo(files);
+    repos.push(repo);
+    const lane = repo.addWorktree("lane");
+    const engine = await Engine.open({ repoRoot: repo.dir, machineId: "test-machine" });
+    engines.push(engine);
+    await engine.baseSurface();
+    return { repo, lane, engine };
+  }
+
+  it("raises R11 for a lane that breaks another repository's calls, naming that repository", async () => {
+    const { lane, engine } = await producer();
+    await engine.setConsumers(web(), false);
+    lane.write({
+      "src/session.ts": SESSION.replace("login(user: string)", "login(user: string, code: string)"),
+    });
+    await engine.refresh();
+    const r11 = engine.status().clashes.find((c) => c.rule === "R11");
+    expect(r11).toMatchObject({
+      severity: "high",
+      lanes: [engine.laneFor(lane.dir)?.id, "repo:r-web"],
+      symbols: ["ts:src/session.ts#login"],
+    });
+    expect(engine.labels()["repo:r-web"]).toBe("acme/web");
+    // Without consumers (sync off, or no Team plan) it goes away.
+    await engine.setConsumers([], false);
+    expect(engine.status().clashes.some((c) => c.rule === "R11")).toBe(false);
+  });
+
+  it("warns before the breaking edit is written, as for any other high clash", async () => {
+    const { lane, engine } = await producer();
+    await engine.setConsumers(web(), false);
+    await engine.refresh();
+    const result = await engine.checkEdit({
+      cwd: lane.dir,
+      edit: {
+        file: `${lane.dir}/src/session.ts`,
+        edits: [{ oldString: "login(user: string)", newString: "login(user: string, code: string)" }],
+      },
+    });
+    expect(result.introduced.map((c) => c.rule)).toContain("R11");
+    expect(result.decision.kind).toBe("warn");
+  });
+
+  it("reads hashed consumers by hashing its own public names, and never shows a teammate's hashed path", async () => {
+    const { lane, engine } = await producer();
+    const h = createHasher("cd".repeat(32));
+    engine.setHashing(h);
+    const hashed = web({
+      package: h.path("@acme/auth"),
+      symbol: h.name("login"),
+      paths: [h.path("src/app.ts")],
+    });
+    await engine.setConsumers(hashed, true);
+    lane.write({
+      "src/session.ts": SESSION.replace("login(user: string)", "login(user: string, code: string)"),
+    });
+    await engine.refresh();
+    const r11 = engine.status().clashes.find((c) => c.rule === "R11");
+    expect(r11?.symbols).toEqual(["ts:src/session.ts#login"]);
+    expect(r11?.locations).toEqual([{ laneId: "repo:r-web", file: "a file in acme/web" }]);
+    // Names that aren't this repository's own can't be read and never match.
+    await engine.setConsumers(web({ package: h.path("@acme/other"), symbol: h.name("login") }), true);
+    expect(engine.status().clashes.some((c) => c.rule === "R11")).toBe(false);
+  });
+
+  it("keeps the consumers across a restart", async () => {
+    const { repo, engine } = await producer();
+    await engine.setConsumers(web(), false);
+    engine.close();
+    engines.splice(engines.indexOf(engine), 1);
+    const again = await Engine.open({ repoRoot: repo.dir, machineId: "test-machine" });
+    engines.push(again);
+    expect(again.labels()["repo:r-web"]).toBe("acme/web");
   });
 });

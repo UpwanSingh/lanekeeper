@@ -309,6 +309,10 @@ function Shell({ orgSlug, title, children }: { orgSlug: string; title: string; c
             <li>
               <A to={`/${orgSlug}/settings`}>Settings</A>
             </li>
+            <li>
+              {/* Also reached by the login in the band, which narrow screens hide. */}
+              <A to="/account">Your account</A>
+            </li>
           </ul>
         </nav>
         <main id="main" tabIndex={-1}>

@@ -225,4 +225,39 @@ describe("unhashDeep", () => {
     expect(JSON.stringify(back.special)).not.toContain("SECRET_ONLY_THERE");
     expect(back.files[0]!.hunks).toEqual([]);
   });
+
+  it("hashes the names of required parameters, keeping a positional-only one's empty name", () => {
+    const h = createHasher("ab".repeat(32));
+    const cs = h.changeSet({
+      laneId: "l",
+      baseCommit: "b".repeat(40),
+      computedAt: "t",
+      files: [],
+      symbolChanges: [
+        {
+          laneId: "l",
+          symbolId: "py:a.py#login",
+          kind: "function",
+          changeType: "signature_changed",
+          exported: true,
+          arityAfter: {
+            min: 2,
+            max: 2,
+            keywords: ["user", "code"],
+            requiredPositional: ["", "code"],
+            requiredKeywords: ["otp"],
+          },
+        },
+      ],
+      referencesAdded: [],
+      special: [],
+    });
+    expect(cs.symbolChanges[0]!.arityAfter).toEqual({
+      min: 2,
+      max: 2,
+      keywords: [h.token("user"), h.token("code")],
+      requiredPositional: ["", h.token("code")],
+      requiredKeywords: [h.token("otp")],
+    });
+  });
 });

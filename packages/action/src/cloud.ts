@@ -8,6 +8,8 @@ import {
   type LandingQueue,
   LandingQueueSchema,
   type LanekeeperConfig,
+  type RepoConsumers,
+  RepoConsumersSchema,
 } from "@lanekeeper/protocol";
 import { repoIdFromRemote } from "@lanekeeper/protocol/ids";
 import { z } from "zod";
@@ -53,11 +55,26 @@ export function cloudReport(a: Analysis, pull: Pull): Record<string, unknown> {
   return { summary, clashes };
 }
 
-/** Resolves the linked repository (its id and org) from the token's orgs by matching the remote's key. */
-export async function resolveRepo(
-  o: CloudLink,
-  f: typeof fetch,
-): Promise<{ id: string; org: string } | null> {
+/** Resolves the linked repository (its id and org) from the token's orgs by matching the remote's key, once per run. */
+export function resolveRepo(o: CloudLink, f: typeof fetch): Promise<{ id: string; org: string } | null> {
+  // One lookup per run: the policy, the report, the surface and the consumers all need it. Keyed by the fetch in use
+  // as well, so separate callers (and tests) with their own fetch never share an answer. An answer of "not linked"
+  // (or a refusal) is kept for the run, so its notice appears once; a lookup that throws isn't kept.
+  const byLink = resolved.get(f) ?? new Map<string, Promise<{ id: string; org: string } | null>>();
+  resolved.set(f, byLink);
+  const link = `${o.apiBase}\u0000${o.token}\u0000${o.remote}`;
+  let found = byLink.get(link);
+  if (!found) {
+    found = lookUpRepo(o, f);
+    byLink.set(link, found);
+    found.catch(() => byLink.delete(link));
+  }
+  return found;
+}
+
+const resolved = new WeakMap<typeof fetch, Map<string, Promise<{ id: string; org: string } | null>>>();
+
+async function lookUpRepo(o: CloudLink, f: typeof fetch): Promise<{ id: string; org: string } | null> {
   const key = repoIdFromRemote(o.remote);
   const call = async <T>(path: string, schema: z.ZodType<T>): Promise<T | null> => {
     const res = await f(`${o.apiBase}/v1${path}`, { headers: { Authorization: `Bearer ${o.token}` } });
@@ -141,6 +158,33 @@ async function reason(res: Response, write: (l: string) => void): Promise<string
     }),
   );
   return why.success ? `: ${why.data.error.message.slice(0, 300)}` : ".";
+}
+
+/**
+ * The org's other repositories that use packages this one builds (`GET /v1/repos/:id/consumers`, ADR 0037), for R11 on
+ * a pull request; null on any problem (a notice says what), so the check goes on without it.
+ */
+export async function fetchConsumers(o: CloudLink): Promise<RepoConsumers["consumers"] | null> {
+  const f = o.fetch ?? fetch;
+  try {
+    const repoId = (await resolveRepo(o, f))?.id;
+    if (!repoId) return null;
+    const res = await f(`${o.apiBase}/v1/repos/${repoId}/consumers`, {
+      headers: { Authorization: `Bearer ${o.token}` },
+    });
+    if (!res.ok) {
+      o.write(
+        `::notice::Lanekeeper cloud: other repositories' imports returned ${res.status}${await reason(res, o.write)}`,
+      );
+      return null;
+    }
+    return RepoConsumersSchema.parse(await res.json()).consumers;
+  } catch (err) {
+    o.write(
+      `::warning::Lanekeeper cloud: could not read other repositories' imports: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return null;
+  }
 }
 
 /** Reports the verdict to the dashboard; never throws. */

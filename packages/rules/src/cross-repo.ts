@@ -68,7 +68,14 @@ function breaks(change: SymbolChange, use: ConsumerUse): { severity: Severity; w
       const countBreaks = min < after.min || (after.max !== null && max > after.max);
       const accepted = after.keywords;
       const keywordBreaks = !!(use.keywords && accepted && use.keywords.some((k) => !accepted.includes(k)));
-      if (countBreaks || keywordBreaks)
+      // Python: a required parameter the fewest-positional call can't fill by position must be named by some call;
+      // `keywords` is every call's names together, so a name missing from it is missing from that call too.
+      const named = use.keywords ?? [];
+      const unfilled = use.positional ? (after.requiredPositional ?? []).slice(use.positional.min) : [];
+      const requiredBreaks = [...unfilled, ...(after.requiredKeywords ?? [])].some(
+        (p) => p === "" || !named.includes(p),
+      );
+      if (countBreaks || keywordBreaks || requiredBreaks)
         return { severity: "high", why: "no longer accepts the arguments it's called with" };
       return null;
     }

@@ -8,10 +8,10 @@ import {
   ClientMessageSchema,
   DEFAULT_CONFIG,
   MAX_SYNC_MESSAGE_BYTES,
-  type RepoConsumers,
+  RepoSurfaceSchema,
   type ServerMessage,
 } from "@lanekeeper/protocol";
-import { Room, type RoomOutput, type RoomSnapshot } from "@lanekeeper/room";
+import { Room, type RoomCrossRepo, type RoomOutput, type RoomSnapshot } from "@lanekeeper/room";
 import { rulesConfigFrom } from "@lanekeeper/rules";
 import { appendAuditMany, auditFromEnv } from "./audit.ts";
 import type { AppEnv } from "./auth.ts";
@@ -82,6 +82,8 @@ const RULES = rulesConfigFrom(DEFAULT_CONFIG);
 const RECHECK_MS = 60_000;
 /** How long a room keeps other repositories' consumers before loading them again (ADR 0037). */
 const CONSUMERS_TTL_MS = 10 * 60_000;
+/** After a failed load, how long until the room tries again (it keeps the last value meanwhile). */
+const RETRY_AFTER_MS = 60_000;
 /**
  * Due sockets re-checked per message or alarm, oldest check first (one database query each, plus the org's plan
  * once per window): bounded, so a room with many sockets stays within a request's subrequest budget. The rest are
@@ -163,8 +165,11 @@ export class RoomCore {
   private readonly userBytes = byteBudget(USER_BYTES_BURST, USER_BYTES_PER_SEC);
   /** The org's plan as last checked (one org per room), reused for every socket within a re-check window. */
   private plan: { orgId: string; at: number; plan: Plan } | null = null;
-  /** Other repositories that consume what this one builds (ADR 0037), loaded on demand and kept for CONSUMERS_TTL_MS. */
-  private consumersCache: { at: number; value: RepoConsumers } | null = null;
+  /**
+   * This repository's surface and the org's consumers of it (ADR 0037), loaded on demand and kept for
+   * CONSUMERS_TTL_MS; `value` is null when the repository hasn't uploaded a surface.
+   */
+  private crossRepoCache: { at: number; value: RoomCrossRepo | null } | null = null;
   /** When clash records last went to the database (0: never in this instance). */
   private flushedAt = 0;
   /** Orders clash_log writes, so a flush deletes only rows no later change replaced. */
@@ -581,7 +586,15 @@ export class RoomCore {
         const id = other.isOpen() ? other.attachment().machineId : null;
         if (id) connected.add(id);
       }
-    const out = this.room.apply(msg, { machineId, userId: att.userId, now, config: RULES, connected });
+    const crossRepo = await this.crossRepo();
+    const out = this.room.apply(msg, {
+      machineId,
+      userId: att.userId,
+      now,
+      config: RULES,
+      connected,
+      ...(crossRepo ? { crossRepo } : {}),
+    });
     try {
       this.persist(out, known, { machineId, messageId: msg.id });
     } catch (err) {
@@ -651,22 +664,54 @@ export class RoomCore {
     return new Set(this.room.state().clashes.map((c) => c.id));
   }
 
-  /** Another repository's surface changed: the next consumers() call reloads. */
-  surfaceChanged(): void {
-    this.consumersCache = null;
+  /**
+   * This repository's surface or another's changed: reload, and recompute every lane's R11 against it, so a clash
+   * opens or closes without waiting for a lane update.
+   */
+  async surfaceChanged(): Promise<void> {
+    this.crossRepoCache = null;
+    const crossRepo = await this.crossRepo();
+    if (!crossRepo) return;
+    const known = this.clashIds();
+    const out = this.room.recompute(new Date().toISOString(), RULES, crossRepo);
+    this.persist(out, known);
+    await this.deliver(out, null);
   }
 
   /**
-   * The org's other repositories that use packages this one builds, and how (ADR 0037), for R11. Cached; reloaded
-   * after a surfaceChanged() or CONSUMERS_TTL_MS. Empty for a room that hasn't learned its repository yet.
+   * What R11 compares lanes with (ADR 0037): the packages this repository builds (its last surface upload) and the
+   * org's other repositories that use them. Cached; reloaded after surfaceChanged() or CONSUMERS_TTL_MS. Null when
+   * the repository has no surface yet. A failed read is logged; the last value is kept and retried after a minute.
    */
-  async consumers(): Promise<RepoConsumers> {
-    if (this.consumersCache && Date.now() - this.consumersCache.at < CONSUMERS_TTL_MS)
-      return this.consumersCache.value;
+  async crossRepo(): Promise<RoomCrossRepo | null> {
+    if (this.crossRepoCache && Date.now() - this.crossRepoCache.at < CONSUMERS_TTL_MS)
+      return this.crossRepoCache.value;
     const repoId = this.meta("repo");
-    const value = repoId ? await repoConsumers(d1(this.host.env.DB), repoId) : { consumers: [] };
-    this.consumersCache = { at: Date.now(), value };
-    return value;
+    if (!repoId) return null;
+    try {
+      const db = d1(this.host.env.DB);
+      const own = await db.first<{ hashed: number; json: string }>(
+        "SELECT hashed, json FROM repo_surfaces WHERE repo_id = ?",
+        repoId,
+      );
+      const value: RoomCrossRepo | null = own
+        ? {
+            hashed: own.hashed === 1,
+            produces: RepoSurfaceSchema.parse(JSON.parse(own.json)).produces,
+            consumers: (await repoConsumers(db, repoId)).consumers,
+          }
+        : null;
+      this.crossRepoCache = { at: Date.now(), value };
+      return value;
+    } catch (err) {
+      console.error(
+        `room: cross-repository surface for ${repoId}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      // Keep what it had (or nothing) and try again in a minute, not on every message while the database is out.
+      const value = this.crossRepoCache?.value ?? null;
+      this.crossRepoCache = { at: Date.now() - CONSUMERS_TTL_MS + RETRY_AFTER_MS, value };
+      return value;
+    }
   }
 
   private meta(key: "repo" | "org" | "org_slug" | "repo_name"): string | null {

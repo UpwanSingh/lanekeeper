@@ -50,6 +50,9 @@ export function AuditPage({ org }: { org: Org }) {
   const manage = org.role === "owner" || org.role === "admin";
   const list = useResource(() => api(AuditList, `/orgs/${org.slug}/audit?limit=500`), [org.slug]);
   const verdict = useResource(() => verifyAll(org.slug), [org.slug]);
+  // Below Enterprise one plan notice says it all: no exports to refuse, no second notice from the chain check.
+  const gated =
+    list.state === "error" && list.error instanceof ApiError && list.error.code === "plan_required";
   if (!manage)
     return (
       <>
@@ -69,26 +72,33 @@ export function AuditPage({ org }: { org: Org }) {
             below.
           </p>
         </div>
-        <p className="form-row" style={{ margin: 0 }}>
-          <Download org={org} format="jsonl" />
-          <Download org={org} format="csv" />
-        </p>
+        {gated ? null : (
+          <p className="form-row" style={{ margin: 0 }}>
+            <Download org={org} format="jsonl" />
+            <Download org={org} format="csv" />
+          </p>
+        )}
       </div>
-      <Load resource={verdict} skeleton={<SkeletonRows rows={1} cols={1} />}>
-        {(v) =>
-          v.ok ? (
-            <p className="verdict-line verdict-ok" role="status">
-              The log is intact: {v.count} event{v.count === 1 ? "" : "s"} verified
-              {v.anchorSeq ? `, from event ${v.anchorSeq + 1} (older ones passed the retention period)` : ""}.
-            </p>
-          ) : (
-            <p className="verdict-line verdict-broken" role="alert">
-              The log doesn't verify at event {v.brokenAt}: {v.reason}. Export it and compare with your
-              archive.
-            </p>
-          )
-        }
-      </Load>
+      {gated ? null : (
+        <Load resource={verdict} skeleton={<SkeletonRows rows={1} cols={1} />}>
+          {(v) =>
+            v.ok ? (
+              <p className="verdict-line verdict-ok" role="status">
+                The log is intact: {v.count} event{v.count === 1 ? "" : "s"} verified
+                {v.anchorSeq
+                  ? `, from event ${v.anchorSeq + 1} (older ones passed the retention period)`
+                  : ""}
+                .
+              </p>
+            ) : (
+              <p className="verdict-line verdict-broken" role="alert">
+                The log doesn't verify at event {v.brokenAt}: {v.reason}. Export it and compare with your
+                archive.
+              </p>
+            )
+          }
+        </Load>
+      )}
       <Load resource={list} skeleton={<SkeletonRows rows={6} cols={4} />}>
         {({ events, retentionDays }) => (
           <>
