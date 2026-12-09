@@ -440,6 +440,34 @@ describe("Engine", () => {
     expect(recorded.laneId).toBe(berlinId);
   });
 
+  it("keeps a clash for later when the answer comes after the hook stopped waiting", async () => {
+    const { engine, moscow, berlin } = await setup();
+    berlin.write({
+      "src/report.ts": 'import { login } from "./auth";\n\nexport const r = () => login("a");\n',
+    });
+    await breakLogin(engine, moscow);
+    engine.sessionStart({ cwd: berlin.dir, sessionId: "s", kind: "claude-code" });
+    // A slow machine: the hook gave up before the daemon answered, so its agent never saw these clashes.
+    const late = engine.sessionIntent({
+      cwd: berlin.dir,
+      sessionId: "s",
+      intent: "x",
+      deadline: Date.now() - 1,
+    });
+    expect(late.clashes.map((c) => c.rule)).toContain("R2");
+    const lateEdit = await engine.recordEdit({ cwd: berlin.dir, sessionId: "s", deadline: Date.now() - 1 });
+    expect(lateEdit.clashes.map((c) => c.rule)).toContain("R2");
+    // In time: told now, and only once.
+    const told = engine.sessionIntent({
+      cwd: berlin.dir,
+      sessionId: "s",
+      intent: "x",
+      deadline: Date.now() + 5000,
+    });
+    expect(told.clashes.map((c) => c.rule)).toContain("R2");
+    expect(engine.sessionIntent({ cwd: berlin.dir, sessionId: "s", intent: "x" }).clashes).toEqual([]);
+  });
+
   it("records agent token usage from a transcript incrementally and rolls it up", async () => {
     const { engine, berlin } = await setup();
     engine.sessionStart({ cwd: berlin.dir, sessionId: "s1", kind: "claude-code" });
