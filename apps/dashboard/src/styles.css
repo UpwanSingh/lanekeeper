@@ -1171,6 +1171,8 @@ dialog h2 {
 @media (max-width: 760px) {
   .frame {
     grid-template-columns: minmax(0, 1fr);
+    /* The nav stacks above the page and keeps its own height; the page takes the rest of the frame. */
+    grid-template-rows: auto 1fr;
   }
 
   .nav {
@@ -1210,6 +1212,17 @@ dialog h2 {
   .band .who,
   .band .hint {
     display: none;
+  }
+
+  /* The org picker gives way so Sign out stays on screen. */
+  .band label {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .band select {
+    width: 100%;
+    min-width: 0;
   }
 }
 
