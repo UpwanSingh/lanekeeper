@@ -32,6 +32,11 @@ export const InputsSchema = z.object({
    * to a server nobody configured. Without it, cloud reporting is skipped even when `cloud-token` is set.
    */
   cloudApiUrl: z.string().url().transform(trimSlashes).optional(),
+  /** The Lanekeeper org to sign in to with the run's GitHub OIDC token instead of a cloud-token (ADR 0038). */
+  cloudOrg: z
+    .string()
+    .regex(/^[a-z0-9]([a-z0-9-]{0,37}[a-z0-9])?$/)
+    .optional(),
   config: optional,
   includeDrafts: z
     .enum(["true", "false"])
@@ -77,6 +82,7 @@ const NAMES: Record<keyof Inputs, string> = {
   failOnTriage: "fail-on-triage",
   cloudToken: "cloud-token",
   cloudApiUrl: "cloud-api-url",
+  cloudOrg: "cloud-org",
   config: "config",
   includeDrafts: "include-drafts",
   commandTimeoutMinutes: "command-timeout-minutes",

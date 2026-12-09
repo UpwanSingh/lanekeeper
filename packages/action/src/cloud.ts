@@ -147,6 +147,57 @@ export async function uploadSurface(
   }
 }
 
+/**
+ * A Lanekeeper token for this run from its GitHub OIDC token (ADR 0038): asks GitHub for one meant for `lanekeeper`,
+ * then exchanges it for a short-lived token for `org`. Null on any problem, said in a notice: no `id-token: write`
+ * (or a fork, which never gets one), a repository not linked yet, or one an admin hasn't approved.
+ */
+export async function oidcToken(o: {
+  apiBase: string;
+  org: string;
+  write: (line: string) => void;
+  env?: NodeJS.ProcessEnv;
+  fetch?: typeof fetch;
+}): Promise<string | null> {
+  const env = o.env ?? process.env;
+  const f = o.fetch ?? fetch;
+  const url = env.ACTIONS_ID_TOKEN_REQUEST_URL;
+  const bearer = env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+  if (!url || !bearer) {
+    o.write(
+      "::notice::Lanekeeper cloud: GitHub gave this run no OIDC token, so nothing is sent to the team server. Add `permissions: id-token: write` to the job (pull requests from forks never get one), or set cloud-token.",
+    );
+    return null;
+  }
+  try {
+    const issued = await f(`${url}${url.includes("?") ? "&" : "?"}audience=lanekeeper`, {
+      headers: { Authorization: `Bearer ${bearer}`, Accept: "application/json" },
+    });
+    if (!issued.ok) {
+      o.write(`::notice::Lanekeeper cloud: GitHub didn't issue an OIDC token (${issued.status}).`);
+      return null;
+    }
+    const value = z.object({ value: z.string().min(20) }).parse(await issued.json()).value;
+    const res = await f(`${o.apiBase}/v1/auth/github-oidc`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ org: o.org, token: value }),
+    });
+    if (!res.ok) {
+      o.write(
+        `::notice::Lanekeeper cloud: signing in with GitHub Actions returned ${res.status}${await reason(res, o.write)}`,
+      );
+      return null;
+    }
+    return z.object({ token: z.string().startsWith("lk_gha_") }).parse(await res.json()).token;
+  } catch (err) {
+    o.write(
+      `::warning::Lanekeeper cloud: could not sign in with GitHub Actions: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return null;
+  }
+}
+
 /** ": <the server's message>" from an error answer, or "." when it has none. */
 async function reason(res: Response, write: (l: string) => void): Promise<string> {
   const why = z.object({ error: z.object({ message: z.string() }) }).safeParse(
