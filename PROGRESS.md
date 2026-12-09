@@ -604,8 +604,12 @@ The Action can sign in to the team server with its run's GitHub OIDC token inste
   enforced on Linux CI and developer machines and reported as warnings on GitHub's shared macOS and Windows runners,
   whose Node start-up alone varies by tens of ms between runs. The e2e "fails open when the daemon is killed, then
   recovers" was a real bug, fixed in #151: a hook that gave up before the slow restarted daemon answered still used
-  up the clash warning, so the session never heard it. Still open: the CLI "stops and restarts the daemon" on
-  Windows (no answer after the kill); its failure message prints the daemon log, to find the cause. On
+  up the clash warning, so the session never heard it. The CLI "stops and restarts the daemon" failed
+  once in the last 80 failed runs (Windows): the harness's 60 s limit killed `lk status` while the fresh daemon
+  indexed, before the CLI's own 120 s budget for daemon calls. #154 gives that call the CLI's budget and, should it
+  fail again, prints how long it took and the daemon log. macOS jobs cancelled at exactly 15 minutes with no log are
+  GitHub runner capacity ("not acquired by Runner … after multiple attempts"), not a test: re-run them. Since #155,
+  CI runs on pushes to master only, so each PR runs the matrix once. On
   Windows, the MCP claim test's daemon once exited during start-up (code 2) and passed on a re-run. The protocol test
   "collapses a file with more hunks than the cap…" (231 and 418 ms against a 200 ms bound there) now checks that
   collapsing grows linearly (24,000 vs 3,000 hunks, ratio under 24; 9.4–10.7 measured, quadratic would be ~64).
