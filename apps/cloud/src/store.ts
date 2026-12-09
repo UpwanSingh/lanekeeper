@@ -744,6 +744,8 @@ const ORG_TABLES = [
   "repo_surfaces",
   "org_producers",
   "org_consumers",
+  "oidc_trust",
+  "oidc_requests",
 ];
 
 /**
@@ -803,6 +805,8 @@ export async function deleteUserData(db: Db, userId: string): Promise<void> {
   ];
   await db.batch([
     ...tables.map((table) => ({ sql: `DELETE FROM ${table} WHERE user_id = ?`, params: [userId] })),
+    // GitHub Actions approvals they granted end with them (ADR 0038): another admin approves again.
+    { sql: "DELETE FROM oidc_trust WHERE approved_by = ?", params: [userId] },
     { sql: "DELETE FROM users WHERE id = ?", params: [userId] },
   ]);
 }

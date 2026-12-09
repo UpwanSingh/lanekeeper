@@ -83,7 +83,7 @@ export function secretsKey(raw: string | undefined): string | null {
 }
 
 /** What a key derived from SECRETS_KEY is for: one derived key never serves two purposes. */
-export type KeyPurpose = "secrets" | "slack-state" | "sso-state";
+export type KeyPurpose = "secrets" | "slack-state" | "sso-state" | "oidc-token";
 
 /** The purpose's own key, derived from SECRETS_KEY with HKDF-SHA256 (the purpose is in the HKDF info). */
 async function subkey(secret: string, purpose: KeyPurpose, usage: "aes" | "hmac"): Promise<CryptoKey> {
@@ -129,7 +129,8 @@ export async function decryptSecret(secret: string, stored: string): Promise<str
   return new TextDecoder().decode(pt);
 }
 
-async function hmac(secret: string, purpose: KeyPurpose, message: string): Promise<string> {
+/** An HMAC of `message` under the purpose's own key, base64url. */
+export async function hmac(secret: string, purpose: KeyPurpose, message: string): Promise<string> {
   const sig = await crypto.subtle.sign(
     "HMAC",
     await subkey(secret, purpose, "hmac"),

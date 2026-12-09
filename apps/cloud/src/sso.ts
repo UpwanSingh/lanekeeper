@@ -61,7 +61,12 @@ export function checkUrl(value: string, what: string, localDev: boolean, allowQu
 }
 
 /** Every request to an IdP: never follows redirects (they could lead anywhere), and failures are reported plainly. */
-async function idpFetch(f: typeof fetch, url: string, init: RequestInit, what: string): Promise<unknown> {
+export async function idpFetch(
+  f: typeof fetch,
+  url: string,
+  init: RequestInit,
+  what: string,
+): Promise<unknown> {
   let res: Response;
   try {
     res = await f(url, { ...init, redirect: "manual" });
@@ -173,6 +178,8 @@ const SKEW_S = 60;
 
 /** How long an issuer's signing keys are reused before fetching them again. */
 const JWKS_TTL_MS = 10 * 60_000;
+/** A key the cached set doesn't have fetches the set again at most this often, so made-up `kid`s can't flood the issuer. */
+const JWKS_REFRESH_MS = 60_000;
 type JwkSet = z.infer<typeof Jwks>;
 /** Signing keys per fetch implementation and JWKS URI (so stubbed fetches in tests never share a cache). */
 const jwksCache = new WeakMap<typeof fetch, Map<string, { keys: JwkSet; at: number }>>();
@@ -184,7 +191,8 @@ async function signingKeys(f: typeof fetch, uri: string, fresh: boolean): Promis
     jwksCache.set(f, byUri);
   }
   const hit = byUri.get(uri);
-  if (!fresh && hit && Date.now() - hit.at < JWKS_TTL_MS) return hit.keys;
+  const age = hit ? Date.now() - hit.at : Number.POSITIVE_INFINITY;
+  if (hit && age < (fresh ? JWKS_REFRESH_MS : JWKS_TTL_MS)) return hit.keys;
   const parsed = Jwks.safeParse(
     await idpFetch(f, uri, { headers: { Accept: "application/json" } }, "The issuer's signing keys"),
   );
@@ -193,11 +201,15 @@ async function signingKeys(f: typeof fetch, uri: string, fresh: boolean): Promis
   return parsed.data;
 }
 
-export async function verifyIdToken(
+/**
+ * A JWT's payload once its signature verifies against the issuer's keys at `jwksUri` (RS256 or ES256; a key it
+ * doesn't know triggers a fresh fetch for rotation, at most once a minute). Claims are the caller's to check.
+ */
+export async function verifySignedJwt(
   token: string,
-  expect: { issuer: string; clientId: string; jwksUri: string; nonce: string; now?: number },
+  jwksUri: string,
   f: typeof fetch = fetch,
-): Promise<IdClaims> {
+): Promise<unknown> {
   const parts = token.split(".");
   if (parts.length !== 3) throw new SsoError("The ID token isn't a signed JWT.");
   const [h, p, s] = parts as [string, string, string];
@@ -226,8 +238,7 @@ export async function verifyIdToken(
         : undefined;
   };
   // Cached keys first; an unknown key id means the issuer rotated, so fetch once more.
-  const jwk =
-    pick(await signingKeys(f, expect.jwksUri, false)) ?? pick(await signingKeys(f, expect.jwksUri, true));
+  const jwk = pick(await signingKeys(f, jwksUri, false)) ?? pick(await signingKeys(f, jwksUri, true));
   if (!jwk) throw new SsoError("No signing key of the issuer matches the ID token.");
   let key: CryptoKey;
   try {
@@ -248,8 +259,15 @@ export async function verifyIdToken(
     new TextEncoder().encode(`${h}.${p}`),
   );
   if (!ok) throw new SsoError("The ID token's signature doesn't verify.");
+  return decode(p);
+}
 
-  const claims = Claims.safeParse(decode(p));
+export async function verifyIdToken(
+  token: string,
+  expect: { issuer: string; clientId: string; jwksUri: string; nonce: string; now?: number },
+  f: typeof fetch = fetch,
+): Promise<IdClaims> {
+  const claims = Claims.safeParse(await verifySignedJwt(token, expect.jwksUri, f));
   if (!claims.success) throw new SsoError("The ID token is missing required claims.");
   const c = claims.data;
   const now = expect.now ?? Math.floor(Date.now() / 1000);

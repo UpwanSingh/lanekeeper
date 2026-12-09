@@ -5,6 +5,7 @@ import {
   type LandingQueue,
   LandingQueueSchema,
   RepoSurfaceSchema,
+  repoIdFromRemote,
   SURFACE_MAX_BYTES,
   TelemetryEventSchema,
   TriageReportSchema,
@@ -31,6 +32,7 @@ import {
 import {
   type App,
   type AppEnv,
+  actorOf,
   apiError,
   identify,
   principal,
@@ -38,6 +40,7 @@ import {
   requireUnscoped,
   sessionCookieName,
   tokenAllowsOrg,
+  tokenAllowsRepo,
 } from "./auth.ts";
 import {
   type BillingProvider,
@@ -73,6 +76,18 @@ import {
   refuseWrite,
   writeQueue,
 } from "./landing.ts";
+import {
+  approveRequest,
+  dropTrust,
+  type GithubClaims,
+  mintOidcToken,
+  OIDC_TOKEN_TTL_S,
+  oidcState,
+  recordRequest,
+  removeOidc,
+  trustFor,
+  verifyGithubToken,
+} from "./oidc.ts";
 import { orgPlan, orgPlanAllows as planAllowsFor, planRefusal, planRequired } from "./plans.ts";
 import { clientKey, edgeRateLimit, isLoopback, rateLimit, tokenBucket } from "./ratelimit.ts";
 import { isoWeek, weeklyReport } from "./report.ts";
@@ -171,6 +186,7 @@ const deviceStartLimit = tokenBucket(5, 0.5); // 5 at once, then one every 2 s p
 const devicePollLimit = tokenBucket(120, 2); // 120 at once, then 2 a second per IP
 const tokenMintLimit = tokenBucket(10, 10 / 60); // 10 a minute per user
 const oauthCallbackLimit = tokenBucket(60, 1); // 60 at once, then 1 a second per IP
+const oidcLimit = tokenBucket(30, 0.5); // GitHub Actions sign-ins: 30 at once, then one every 2 s per IP
 const ssoLimit = tokenBucket(30, 0.5); // SSO starts and callbacks: 30 at once, then one every 2 s per IP
 const telemetryLimit = tokenBucket(60, 1); // CLI usage events: 60 at once, then 1 a second per IP
 
@@ -433,6 +449,143 @@ app.post(
   },
 );
 
+/**
+ * The GitHub Action's sign-in with its run's OIDC token (ADR 0038). The run names the org; the token names the
+ * repository by ids GitHub signs. A linked repository the org's admin approved gets a token for one hour, limited to
+ * that repository and the `ci` scope; one not approved yet is recorded for the admin to approve, and refused.
+ */
+app.post(
+  "/auth/github-oidc",
+  rateLimit(oidcLimit, (c) => `oidc:${clientKey(c)}`),
+  json(z.strictObject({ org: z.string().min(1).max(100), token: z.string().min(20).max(8000) })),
+  async (c) => {
+    const key = secretsKey(c.env.SECRETS_KEY);
+    if (!key)
+      return apiError(
+        c,
+        404,
+        "not_configured",
+        "GitHub Actions sign-in isn't set up on this server (SECRETS_KEY).",
+      );
+    const { org: slug, token } = c.req.valid("json");
+    let claims: GithubClaims;
+    try {
+      claims = await verifyGithubToken(token, {
+        ...(c.env.GITHUB_OIDC_ISSUER ? { issuer: c.env.GITHUB_OIDC_ISSUER } : {}),
+      });
+    } catch (err) {
+      if (!(err instanceof SsoError)) console.error(`oidc: verifying a token failed: ${String(err)}`);
+      return apiError(
+        c,
+        401,
+        "invalid_token",
+        err instanceof SsoError ? err.message : "The token couldn't be verified.",
+      );
+    }
+    // Only a verified GitHub run gets this far, so naming the repository in the answer gives nothing away.
+    const db = d1(c.env.DB);
+    const org = await orgBySlug(db, slug);
+    const repo = org
+      ? await db.first<{ id: string }>(
+          "SELECT id FROM repos WHERE org_id = ? AND repo_key = ?",
+          org.id,
+          repoIdFromRemote(`https://github.com/${claims.repository}`),
+        )
+      : null;
+    if (!org || !repo)
+      return apiError(
+        c,
+        403,
+        "not_linked",
+        `${claims.repository} isn't linked to the Lanekeeper organization "${slug}". Link it first (lk sync on, or the dashboard's Repositories page).`,
+      );
+    const trust = await trustFor(db, org.id, claims.repository_id);
+    if (!trust || trust.repo_id !== repo.id || trust.github_owner_id !== claims.repository_owner_id) {
+      await recordRequest(db, org.id, repo.id, claims);
+      return apiError(
+        c,
+        403,
+        "oidc_not_approved",
+        `${claims.repository}'s GitHub Actions asked to sign in to ${slug}. An owner or admin approves it once under Settings → GitHub Actions; then re-run.`,
+      );
+    }
+    const role = await roleIn(db, org.id, trust.approved_by);
+    if (role !== "owner" && role !== "admin") {
+      // Only an owner or admin grants trust; once the approver isn't one, the approval lapses and asks again.
+      await dropTrust(db, org.id, claims.repository_id);
+      await recordRequest(db, org.id, repo.id, claims);
+      await appendAudit(db, org.id, "oidc.remove", "system", {
+        githubRepositoryId: claims.repository_id,
+        reason: "approver_not_admin",
+      });
+      return apiError(
+        c,
+        403,
+        "oidc_not_approved",
+        `The admin who approved ${claims.repository} is no longer an owner or admin of ${slug}. Another owner or admin approves it again under Settings → GitHub Actions.`,
+      );
+    }
+    const exp = Math.floor(Date.now() / 1000) + OIDC_TOKEN_TTL_S;
+    return c.json({
+      token: await mintOidcToken(key, {
+        orgId: org.id,
+        repoId: repo.id,
+        githubRepositoryId: claims.repository_id,
+        userId: trust.approved_by,
+        approvedAt: trust.created_at,
+        exp,
+      }),
+      expiresAt: new Date(exp * 1000).toISOString(),
+      repoId: repo.id,
+    });
+  },
+);
+
+/** GitHub repositories whose Actions may sign in to the org, and pending requests (ADR 0038). Owners and admins. */
+app.get("/orgs/:org/github-actions", requireAuth("admin"), requireUnscoped, async (c) => {
+  const m = await memberOrg(c);
+  if (!m) return apiError(c, 404, "not_found", "No such org.");
+  if (!canManage(m.role))
+    return apiError(c, 403, "forbidden", "Only owners and admins see GitHub Actions sign-ins.");
+  return c.json(await oidcState(d1(c.env.DB), m.org.id));
+});
+
+app.post(
+  "/orgs/:org/github-actions/:githubRepositoryId/approve",
+  requireAuth("admin"),
+  requireUnscoped,
+  async (c) => {
+    const m = await memberOrg(c);
+    if (!m) return apiError(c, 404, "not_found", "No such org.");
+    if (!canManage(m.role))
+      return apiError(c, 403, "forbidden", "Only owners and admins approve GitHub Actions.");
+    const id = c.req.param("githubRepositoryId");
+    const db = d1(c.env.DB);
+    if (!(await approveRequest(db, m.org.id, id, principal(c).userId)))
+      return apiError(c, 404, "not_found", "No pending request from that repository.");
+    await appendAudit(db, m.org.id, "oidc.approve", principal(c).userId, { githubRepositoryId: id });
+    return c.json(await oidcState(db, m.org.id));
+  },
+);
+
+app.delete(
+  "/orgs/:org/github-actions/:githubRepositoryId",
+  requireAuth("admin"),
+  requireUnscoped,
+  async (c) => {
+    const m = await memberOrg(c);
+    if (!m) return apiError(c, 404, "not_found", "No such org.");
+    if (!canManage(m.role))
+      return apiError(c, 403, "forbidden", "Only owners and admins remove GitHub Actions.");
+    const id = c.req.param("githubRepositoryId");
+    const db = d1(c.env.DB);
+    if (!(await removeOidc(db, m.org.id, id)))
+      return apiError(c, 404, "not_found", "Nothing to remove for that repository.");
+    await appendAudit(db, m.org.id, "oidc.remove", principal(c).userId, { githubRepositoryId: id });
+    return c.json(await oidcState(db, m.org.id));
+  },
+);
+
 app.post("/auth/logout", requireAuth(), async (c) => {
   const sid = getCookie(c, sessionCookieName(c.env));
   if (sid) await deleteWebSession(d1(c.env.DB), sid);
@@ -515,6 +668,9 @@ app.post(
 app.get("/me", requireAuth(), async (c) => {
   const db = d1(c.env.DB);
   const p = principal(c);
+  // A GitHub Actions sign-in acts for the admin who approved it, but is no one's account (ADR 0038).
+  if (p.kind === "token" && p.repoId !== undefined)
+    return apiError(c, 403, "forbidden", "A GitHub Actions sign-in has no account; use the org's routes.");
   const user = await getUser(db, p.userId);
   if (!user) return apiError(c, 401, "unauthorized", "This account no longer exists.");
   return c.json({
@@ -725,8 +881,9 @@ app.get("/orgs/:org/members", requireAuth("read"), async (c) => {
 
 app.get("/orgs/:org/repos", requireAuth("read", "sync", "ci"), async (c) => {
   const m = await memberOrg(c);
+  const p = principal(c);
   return m
-    ? c.json({ repos: await orgRepos(d1(c.env.DB), m.org.id) })
+    ? c.json({ repos: (await orgRepos(d1(c.env.DB), m.org.id)).filter((r) => tokenAllowsRepo(p, r.id)) })
     : apiError(c, 404, "not_found", "No such org.");
 });
 
@@ -756,7 +913,10 @@ async function memberRepo(c: Context<App>) {
   const db = d1(c.env.DB);
   const p = principal(c);
   const repo = await repoById(db, c.req.param("repoId") ?? "");
-  const role = repo && tokenAllowsOrg(p, repo.org_id) ? await roleIn(db, repo.org_id, p.userId) : null;
+  const role =
+    repo && tokenAllowsOrg(p, repo.org_id) && tokenAllowsRepo(p, repo.id)
+      ? await roleIn(db, repo.org_id, p.userId)
+      : null;
   if (!repo || !role) return null;
   c.set("orgId", repo.org_id);
   await requireSsoIfEnforced(c, repo.org_id, role);
@@ -1495,7 +1655,7 @@ app.post(
       verdict: body.verdict,
       json,
     });
-    await appendAudit(db, repo.org_id, "ci.verdict", principal(c).userId, {
+    await appendAudit(db, repo.org_id, "ci.verdict", actorOf(principal(c)), {
       repoId: repo.id,
       prNumber: body.prNumber,
       headSha: body.headSha,
@@ -1627,7 +1787,7 @@ app.put("/repos/:repoId/queue", requireAuth("ci"), json(LandingQueueSchema), asy
     return queueConflict(c, "stale_version", "The queue changed since it was read; read it again.", stored);
   const refused = refuseWrite(stored, next);
   if (refused) return queueConflict(c, "bad_move", refused, stored);
-  const saved = await writeQueue(db, repo.org_id, principal(c).userId, stored, next);
+  const saved = await writeQueue(db, repo.org_id, actorOf(principal(c)), stored, next);
   if (!saved)
     return queueConflict(
       c,
@@ -1715,15 +1875,21 @@ app.post(
       });
       if ("status" in moved) return apiError(c, moved.status, moved.code, moved.message);
       const next = LandingQueueSchema.parse(moved);
-      const saved = await writeQueue(db, repo.org_id, p.userId, stored, next);
+      const saved = await writeQueue(db, repo.org_id, actorOf(p), stored, next);
       if (!saved) continue;
       inBackground(executionContext(c), announceLanding(c.env, repo, stored, saved));
       if (action !== "remove")
-        await appendAudit(db, repo.org_id, action === "land" ? "queue.joined" : "queue.approved", p.userId, {
-          repoId: repo.id,
-          baseRef: base,
-          prNumber: pr,
-        });
+        await appendAudit(
+          db,
+          repo.org_id,
+          action === "land" ? "queue.joined" : "queue.approved",
+          actorOf(p),
+          {
+            repoId: repo.id,
+            baseRef: base,
+            prNumber: pr,
+          },
+        );
       return c.json(saved);
     }
     return apiError(c, 409, "stale_version", "The queue kept changing; try again.");

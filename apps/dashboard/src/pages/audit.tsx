@@ -16,6 +16,8 @@ const WHAT: Record<string, string> = {
   "token.create": "Created a token",
   "token.revoke": "Revoked a token",
   "repo.link": "Linked a repository",
+  "oidc.approve": "Let a repository's GitHub Actions sign in",
+  "oidc.remove": "Removed a repository's GitHub Actions sign-in",
   "slack.connect": "Connected Slack",
   "slack.update": "Changed Slack settings",
   "slack.disconnect": "Disconnected Slack",
