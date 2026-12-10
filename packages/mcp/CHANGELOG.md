@@ -1,5 +1,15 @@
 # @lanekeeper/mcp
 
+## 0.5.0
+
+### Patch Changes
+
+- @lanekeeper/analysis@0.5.0
+  - @lanekeeper/daemon@0.5.0
+  - @lanekeeper/hooks@0.5.0
+  - @lanekeeper/planner@0.5.0
+  - @lanekeeper/protocol@0.5.0
+
 ## 0.4.0
 
 ### Patch Changes

@@ -1,5 +1,12 @@
 # @lanekeeper/hooks
 
+## 0.5.0
+
+### Patch Changes
+
+- @lanekeeper/daemon@0.5.0
+  - @lanekeeper/protocol@0.5.0
+
 ## 0.4.0
 
 ### Patch Changes
