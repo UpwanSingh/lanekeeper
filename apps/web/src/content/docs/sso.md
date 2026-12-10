@@ -96,7 +96,8 @@ Setting it up in your provider:
 - **WorkOS:** groups come from the SSO profile once the connection sends them.
 - **Google Workspace** sends no groups through OpenID Connect.
 
-If your provider uses another claim name, set it next to the mapping.
+Groups are compared exactly, including case: "Eng" doesn't match "eng". If your provider uses another claim name, set
+it next to the mapping.
 
 ## Plans
 
