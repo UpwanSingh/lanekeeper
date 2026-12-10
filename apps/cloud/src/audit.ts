@@ -22,6 +22,8 @@ export type AuditType =
   | "repo.link"
   | "oidc.approve"
   | "oidc.remove"
+  | "sso.roles_update"
+  | "sso.roles_remove"
   | "slack.connect"
   | "slack.update"
   | "slack.disconnect"

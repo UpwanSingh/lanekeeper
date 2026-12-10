@@ -22,6 +22,8 @@ const WHAT: Record<string, string> = {
   "slack.update": "Changed Slack settings",
   "slack.disconnect": "Disconnected Slack",
   "sso.update": "Changed single sign-on",
+  "sso.roles_update": "Changed the roles set from SSO groups",
+  "sso.roles_remove": "Stopped setting roles from SSO groups",
   "sso.remove": "Removed single sign-on",
   "budget.update": "Changed a budget",
   "billing.update": "Billing changed",

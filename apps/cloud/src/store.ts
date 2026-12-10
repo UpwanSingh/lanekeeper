@@ -746,6 +746,7 @@ const ORG_TABLES = [
   "org_consumers",
   "oidc_trust",
   "oidc_requests",
+  "sso_role_config",
 ];
 
 /**

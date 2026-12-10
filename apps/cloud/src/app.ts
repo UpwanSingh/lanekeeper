@@ -61,7 +61,7 @@ import {
   signState,
   verifyState,
 } from "./crypto.ts";
-import { d1 } from "./db.ts";
+import { type Db, d1 } from "./db.ts";
 import { deleteAccount, deleteOrg, liveSubscription, trialClaimed } from "./deletion.ts";
 import { addDomain, type DomainRow, orgForEmail, recordFor, verifyDomain } from "./domains.ts";
 import { inBackground, reportError } from "./errors.ts";
@@ -114,6 +114,15 @@ import {
   workosAuthorizeUrl,
   workosProfile,
 } from "./sso.ts";
+import {
+  groupsFrom,
+  type RoleConfig,
+  RoleConfigSchema,
+  removeRoleConfig,
+  roleConfig,
+  roleFromGroups,
+  saveRoleConfig,
+} from "./sso-roles.ts";
 import {
   acceptInvite,
   activeDevCount,
@@ -2393,6 +2402,76 @@ app.delete("/orgs/:org/sso", requireAuth("admin"), requireUnscoped, async (c) =>
 });
 
 /**
+ * Sets the role the sign-in's groups decide (ADR 0039), before the session starts: Enterprise only (below it roles
+ * stay as they last were), never an owner, and nothing when the groups are unknown. Audited by `system`.
+ */
+async function applyGroupRole(
+  env: AppEnv,
+  db: Db,
+  orgId: string,
+  userId: string,
+  current: "owner" | "admin" | "member",
+  mapping: RoleConfig,
+  groups: string[] | undefined,
+): Promise<void> {
+  if (!(await planAllowsFor(env, db, orgId, "enterprise"))) return;
+  if (groups === undefined) {
+    console.warn(
+      `sso: org ${orgId}'s sign-in carried no readable "${mapping.claim}" claim; the role is unchanged`,
+    );
+    return;
+  }
+  const next = roleFromGroups(mapping, groups, current);
+  if (!next) return;
+  await db.run(
+    "UPDATE memberships SET role = ? WHERE org_id = ? AND user_id = ? AND role != 'owner'",
+    next.role,
+    orgId,
+    userId,
+  );
+  await appendAudit(db, orgId, "member.role", "system", {
+    userId,
+    from: current,
+    role: next.role,
+    via: "sso_groups",
+    ...(next.group ? { group: next.group } : {}),
+  });
+}
+
+/** Roles from the IdP's groups (ADR 0039). Owners only, like the connection; Enterprise to change. */
+app.get("/orgs/:org/sso/roles", requireAuth("admin"), requireUnscoped, async (c) => {
+  const m = await memberOrg(c);
+  if (!m || !canManageIdentity(m.role)) return apiError(c, 403, "forbidden", "Only owners configure SSO.");
+  return c.json({ config: await roleConfig(d1(c.env.DB), m.org.id) });
+});
+
+app.put("/orgs/:org/sso/roles", requireAuth("admin"), requireUnscoped, json(RoleConfigSchema), async (c) => {
+  const m = await memberOrg(c);
+  if (!m || !canManageIdentity(m.role)) return apiError(c, 403, "forbidden", "Only owners configure SSO.");
+  const refusal = await planRefusal(c, m.org.id, "enterprise", "Roles from SSO groups need");
+  if (refusal) return refusal;
+  const config = c.req.valid("json");
+  const db = d1(c.env.DB);
+  await saveRoleConfig(db, m.org.id, config, principal(c).userId);
+  // Group names stay in the audit log, never in Slack.
+  await appendAudit(db, m.org.id, "sso.roles_update", principal(c).userId, {
+    claim: config.claim,
+    authoritative: config.authoritative,
+    mappings: config.mappings,
+  });
+  return c.json({ ok: true });
+});
+
+app.delete("/orgs/:org/sso/roles", requireAuth("admin"), requireUnscoped, async (c) => {
+  const m = await memberOrg(c);
+  if (!m || !canManageIdentity(m.role)) return apiError(c, 403, "forbidden", "Only owners configure SSO.");
+  const db = d1(c.env.DB);
+  if (await removeRoleConfig(db, m.org.id))
+    await appendAudit(db, m.org.id, "sso.roles_remove", principal(c).userId);
+  return c.json({ ok: true });
+});
+
+/**
  * Starts an SSO sign-in for an org: discovery, then the IdP with state, nonce and a PKCE challenge. A form POST from
  * the dashboard only (`Origin` must be APP_URL): otherwise any site could start a sign-in in a visitor's browser to
  * an org and IdP it controls, and the callback would quietly sign them in to the attacker's account.
@@ -2426,9 +2505,13 @@ app.post(
     const conn = org ? await ssoConnection(db, org.id) : null;
     if (!org || !conn) return apiError(c, 404, "not_found", "That organization doesn't use SSO.");
     let authorize: URL | null = null;
+    let scope = "openid email profile";
     if (conn.kind === "oidc")
       try {
-        authorize = new URL((await discover(conn.issuer, localDev(c))).authorization_endpoint);
+        const d = await discover(conn.issuer, localDev(c));
+        authorize = new URL(d.authorization_endpoint);
+        // Okta sends groups only when asked; issuers that don't list the scope aren't sent it (ADR 0039).
+        if (d.scopes_supported?.includes("groups") && (await roleConfig(db, org.id))) scope += " groups";
       } catch (err) {
         if (err instanceof SsoError) return apiError(c, 400, "sso_failed", err.message);
         throw err;
@@ -2458,7 +2541,7 @@ app.post(
       response_type: "code",
       client_id: conn.client_id,
       redirect_uri: ssoRedirectUri(c),
-      scope: "openid email profile",
+      scope,
       state: stateId,
       nonce,
       code_challenge: challenge,
@@ -2514,6 +2597,9 @@ app.get(
     try {
       const secret = await decryptSecret(key, conn.client_secret_enc);
       let claims: { sub: string; email?: string; email_verified?: boolean; name?: string };
+      const mapping = await roleConfig(db, orgId);
+      // Only this sign-in, verified against the org's own connection, says which groups the person is in.
+      let groups: string[] | undefined;
       if (conn.kind === "workos") {
         claims = await workosProfile(fetch, e.WORKOS_API_URL ?? WORKOS_API, {
           clientId: conn.client_id,
@@ -2522,6 +2608,7 @@ app.get(
           verifier,
           organization: conn.provider_org ?? "",
         });
+        groups = (claims as { groups?: string[] }).groups;
       } else {
         const d = await discover(conn.issuer, localDev(c));
         const idToken = await exchangeCode(d, {
@@ -2531,12 +2618,14 @@ app.get(
           clientId: conn.client_id,
           clientSecret: secret,
         });
-        claims = await verifyIdToken(idToken, {
+        const verified = await verifyIdToken(idToken, {
           issuer: conn.issuer,
           clientId: conn.client_id,
           jwksUri: d.jwks_uri,
           nonce,
         });
+        claims = verified;
+        if (mapping) groups = groupsFrom(verified.payload, mapping.claim);
       }
       if (!emailAllowed(claims, conn.allowed_domains.split(",")))
         return apiError(
@@ -2560,8 +2649,10 @@ app.get(
         );
       const user = await ssoUser(db, orgId, conn.issuer, claims, provisioned?.userId);
       // A returning identity whose membership an admin removed stays out, even though the IdP still knows them.
-      if (!(await roleIn(db, orgId, user.id)))
+      const role = await roleIn(db, orgId, user.id);
+      if (!role)
         return apiError(c, 403, "forbidden", "Your access to this organization was removed. Ask an owner.");
+      if (mapping) await applyGroupRole(e, db, orgId, user.id, role, mapping, groups);
       await startSession(c, user.id, orgId);
       return c.redirect(`${e.APP_URL}/${org.slug}`);
     } catch (err) {

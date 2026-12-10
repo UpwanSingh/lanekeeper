@@ -83,6 +83,8 @@ const Discovery = z.object({
   authorization_endpoint: z.string(),
   token_endpoint: z.string(),
   jwks_uri: z.string(),
+  /** Okta lists `groups` here when it can put a groups claim in the ID token (ADR 0039). */
+  scopes_supported: z.array(z.string()).optional(),
 });
 export type Discovery = z.infer<typeof Discovery>;
 
@@ -262,12 +264,14 @@ export async function verifySignedJwt(
   return decode(p);
 }
 
+/** The verified claims, and the whole payload for claims an org configures (its groups claim, ADR 0039). */
 export async function verifyIdToken(
   token: string,
   expect: { issuer: string; clientId: string; jwksUri: string; nonce: string; now?: number },
   f: typeof fetch = fetch,
-): Promise<IdClaims> {
-  const claims = Claims.safeParse(await verifySignedJwt(token, expect.jwksUri, f));
+): Promise<IdClaims & { payload: unknown }> {
+  const payload = await verifySignedJwt(token, expect.jwksUri, f);
+  const claims = Claims.safeParse(payload);
   if (!claims.success) throw new SsoError("The ID token is missing required claims.");
   const c = claims.data;
   const now = expect.now ?? Math.floor(Date.now() / 1000);
@@ -282,7 +286,7 @@ export async function verifyIdToken(
   if (c.iat > now + SKEW_S) throw new SsoError("The ID token was issued in the future.");
   if (c.nonce !== expect.nonce)
     throw new SsoError("The sign-in response doesn't match this sign-in attempt.");
-  return c;
+  return { ...c, payload };
 }
 
 /** Exchanges the authorization code at the token endpoint (client_secret_basic, the OIDC default) for an ID token. */
@@ -369,6 +373,8 @@ const WorkosToken = z.object({
     organization_id: z.string().nullable().optional(),
     connection_id: z.string(),
     connection_type: z.string(),
+    /** The IdP groups WorkOS maps for SSO users, when the connection sends them (ADR 0039). */
+    groups: z.array(z.string()).optional(),
   }),
 });
 
@@ -381,7 +387,7 @@ export async function workosProfile(
   f: typeof fetch,
   base: string,
   p: { clientId: string; apiKey: string; code: string; verifier: string; organization: string },
-): Promise<{ sub: string; email?: string; name?: string; connectionType: string }> {
+): Promise<{ sub: string; email?: string; name?: string; connectionType: string; groups?: string[] }> {
   let res: Response;
   try {
     res = await f(`${base.replace(/\/$/, "")}/sso/token`, {
@@ -414,5 +420,6 @@ export async function workosProfile(
     ...(profile.email ? { email: profile.email } : {}),
     ...(name ? { name } : {}),
     connectionType: profile.connection_type,
+    ...(profile.groups ? { groups: profile.groups } : {}),
   };
 }

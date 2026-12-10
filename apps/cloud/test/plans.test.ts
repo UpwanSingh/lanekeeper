@@ -83,6 +83,11 @@ const ENTERPRISE: Call[] = [
     path: (o) => `/v1/orgs/${o}/sso`,
     body: { issuer: "https://10.0.0.1", clientId: "c", clientSecret: "s", allowedDomains: ["plans.example"] },
   },
+  {
+    method: "PUT",
+    path: (o) => `/v1/orgs/${o}/sso/roles`,
+    body: { mappings: [{ group: "eng-leads", role: "admin" }] },
+  },
 ];
 
 /** The plan a route refused with, or null when the plan let it through (whatever it answered then). */

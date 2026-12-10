@@ -39,6 +39,8 @@ const ec = generateKeyPairSync("ec", { namedCurve: "P-256" });
 const rogue = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const grants = new Map<string, Grant>();
 let ip = 0;
+/** Whether the IdP's discovery document lists the `groups` scope, as Okta's does (ADR 0039). */
+let groupsScope = false;
 
 const b64url = (b: Buffer | string) => Buffer.from(b).toString("base64url");
 const errorOf = async (r: Response) =>
@@ -83,6 +85,7 @@ beforeAll(async () => {
           response_types_supported: ["code"],
           subject_types_supported: ["public"],
           id_token_signing_alg_values_supported: ["RS256", "ES256"],
+          ...(groupsScope ? { scopes_supported: ["openid", "email", "profile", "groups"] } : {}),
         },
       };
     if (r.path === "/jwks")
@@ -559,5 +562,104 @@ describe("SSO (OpenID Connect)", () => {
     // A valid, CSRF-checked request: refused only because the SSO user's login (an email) isn't the GitHub login.
     const accepted = await lee.call("POST", "/v1/invites/accept", { token: invite.url.split("/invite/")[1] });
     expect(accepted.status).toBe(404);
+  });
+});
+
+describe("roles from the IdP's groups (ADR 0039)", () => {
+  const MAPPING = {
+    mappings: [
+      { group: "eng-leads", role: "admin" },
+      { group: "eng", role: "member" },
+    ],
+  };
+  type Events = { events: { actor: string; data: Record<string, unknown> }[] };
+  const roleOf = async (user: Omit<Grant, "nonce" | "challenge" | "redirectUri">) =>
+    (await ssoSession(user)).me.orgs.find((o) => o.slug === "acme")?.role;
+
+  it("lets only owners set the mapping, on Enterprise, refuses owner as a role, and audits changes", async () => {
+    expect((await owner.call("GET", "/v1/orgs/acme/sso/roles")).status).toBe(200);
+    expect(await (await owner.call("GET", "/v1/orgs/acme/sso/roles")).json()).toEqual({ config: null });
+    const bad = await owner.call("PUT", "/v1/orgs/acme/sso/roles", {
+      mappings: [{ group: "x", role: "owner" }],
+    });
+    expect(bad.status).toBe(400);
+    await cloud.setPlan("acme", "team");
+    const gated = await owner.call("PUT", "/v1/orgs/acme/sso/roles", MAPPING);
+    expect(gated.status).toBe(403);
+    expect((await errorOf(gated)).code).toBe("plan_required");
+    await cloud.setPlan("acme", "enterprise");
+    expect((await owner.call("PUT", "/v1/orgs/acme/sso/roles", MAPPING)).status).toBe(200);
+    expect(await (await owner.call("GET", "/v1/orgs/acme/sso/roles")).json()).toEqual({
+      config: { claim: "groups", authoritative: false, ...MAPPING },
+    });
+    // An admin who isn't an owner can't read or change it (they could demote the other admins).
+    const ada = await ssoSession({
+      sub: "u-roles-ada",
+      email: "ada@acme.example",
+      claims: { groups: ["eng-leads"] },
+    });
+    expect(ada.me.orgs.find((o) => o.slug === "acme")?.role).toBe("admin");
+    expect((await ada.call("GET", "/v1/orgs/acme/sso/roles")).status).toBe(403);
+    expect((await ada.call("DELETE", "/v1/orgs/acme/sso/roles")).status).toBe(403);
+    const updates = (await (
+      await owner.call("GET", "/v1/orgs/acme/audit?type=sso.roles_update")
+    ).json()) as Events;
+    expect(updates.events.at(-1)?.data).toMatchObject({ claim: "groups", authoritative: false });
+  });
+
+  it("asks Okta-style issuers for the groups scope once a mapping exists", async () => {
+    groupsScope = true;
+    try {
+      const r = await ssoSignIn({ sub: "u-roles-scope", email: "sky@acme.example" });
+      expect(r.authorize.searchParams.get("scope")).toBe("openid email profile groups");
+    } finally {
+      groupsScope = false;
+    }
+    const plain = await ssoSignIn({ sub: "u-roles-scope", email: "sky@acme.example" });
+    expect(plain.authorize.searchParams.get("scope")).toBe("openid email profile");
+  });
+
+  it("promotes from a mapped group at sign-in, demotes only when the groups are authoritative, and audits why", async () => {
+    const bo = { sub: "u-roles-bo", email: "bo@acme.example" };
+    expect(await roleOf({ ...bo, claims: { groups: ["eng"] } })).toBe("member");
+    expect(await roleOf({ ...bo, claims: { groups: ["eng", "eng-leads"] } })).toBe("admin");
+    const audit = (await (await owner.call("GET", "/v1/orgs/acme/audit?type=member.role")).json()) as Events;
+    expect(audit.events.at(-1)).toMatchObject({
+      actor: "system",
+      data: { from: "member", role: "admin", via: "sso_groups", group: "eng-leads" },
+    });
+    // Not authoritative: leaving the admin group doesn't demote (an admin made by hand stays one).
+    expect(await roleOf({ ...bo, claims: { groups: ["eng"] } })).toBe("admin");
+    await owner.call("PUT", "/v1/orgs/acme/sso/roles", { ...MAPPING, authoritative: true });
+    expect(await roleOf({ ...bo, claims: { groups: ["eng"] } })).toBe("member");
+    expect(await roleOf({ ...bo, claims: { groups: ["eng-leads"] } })).toBe("admin");
+    // Groups the sign-in doesn't carry change nothing: no claim, or Entra's overage marker.
+    expect(await roleOf(bo)).toBe("admin");
+    expect(
+      await roleOf({
+        ...bo,
+        claims: { _claim_names: { groups: "src1" }, _claim_sources: { src1: { endpoint: "x" } } },
+      }),
+    ).toBe("admin");
+    // Authoritative, and in no mapped group: member.
+    expect(await roleOf({ ...bo, claims: { groups: ["sales"] } })).toBe("member");
+  });
+
+  it("stops applying below Enterprise, keeping roles as they are, and can be removed on any plan", async () => {
+    const cy = { sub: "u-roles-cy", email: "cy@acme.example" };
+    expect(await roleOf({ ...cy, claims: { groups: ["eng"] } })).toBe("member");
+    await cloud.setPlan("acme", "team");
+    try {
+      expect(await roleOf({ ...cy, claims: { groups: ["eng-leads"] } })).toBe("member");
+      expect((await owner.call("DELETE", "/v1/orgs/acme/sso/roles")).status).toBe(200);
+    } finally {
+      await cloud.setPlan("acme", "enterprise");
+    }
+    expect(await (await owner.call("GET", "/v1/orgs/acme/sso/roles")).json()).toEqual({ config: null });
+    expect(await roleOf({ ...cy, claims: { groups: ["eng-leads"] } })).toBe("member");
+    const removed = (await (
+      await owner.call("GET", "/v1/orgs/acme/audit?type=sso.roles_remove")
+    ).json()) as Events;
+    expect(removed.events).toHaveLength(1);
   });
 });
