@@ -17,6 +17,7 @@ describe("website data", () => {
     expect(RULES.map((r) => r.id).sort()).toEqual([
       "R1",
       "R10",
+      "R11",
       "R2",
       "R3",
       "R4",

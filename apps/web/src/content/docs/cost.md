@@ -65,7 +65,8 @@ passes 80%, and again at 100%, in a month, Lanekeeper posts to the organization'
 Settings, Slack).
 
 The organization rollup and budgets are part of the Enterprise plan. On any other plan, the service doesn't keep
-what machines upload; the CLI's own `lk usage` keeps working everywhere, on every plan.
+what machines upload; the CLI's own `lk usage` and the `budget` rules in `policy.yml` keep working everywhere, on
+every plan.
 
 ## Not yet
 
