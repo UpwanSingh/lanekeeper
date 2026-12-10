@@ -28,7 +28,7 @@ How identity providers send groups (read 2026-12-10):
 An org on Enterprise can map identity-provider groups to roles. On each SSO sign-in through the org's own
 connection, the mapping sets the person's role.
 
-- **Configuration** (owners and admins, Enterprise to change it, anyone allowed to remove it): the claim that holds
+- **Configuration** (owners only, like the SSO connection itself; Enterprise to change it, removable on any plan): the claim that holds
   the groups (default `groups`), up to 100 mappings `group → admin | member` (the group as the IdP sends it: a name
   for Okta, an object ID for Entra), and whether the groups are **authoritative**. One row per org
   (`sso_role_config`), replaced as a whole and audited (`sso.roles_update`, `sso.roles_remove`).

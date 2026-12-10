@@ -618,6 +618,7 @@ function SsoSettings({ org, manage }: { org: Org; manage: boolean }) {
               ) : (
                 <p className="muted">Only owners change single sign-on.</p>
               )}
+              {manage && s.configured ? <SsoRoles org={org} /> : null}
             </div>
           )
         }
@@ -758,6 +759,148 @@ function SsoForm({ org, s, reload }: { org: Org; s: Sso; reload: () => void }) {
         ) : null}
       </div>
       {saved ? <p role="status">Saved SSO settings.</p> : null}
+      {error ? (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </form>
+  );
+}
+
+const RoleMapping = z.object({ group: z.string(), role: z.enum(["admin", "member"]) });
+const SsoRoleConfig = z.object({
+  config: z
+    .object({ claim: z.string(), authoritative: z.boolean(), mappings: z.array(RoleMapping) })
+    .nullable(),
+});
+
+/** Roles from the identity provider's groups (ADR 0039): applied at each SSO sign-in. Owners only. */
+function SsoRoles({ org }: { org: Org }) {
+  const roles = useResource(() => api(SsoRoleConfig, `/orgs/${org.slug}/sso/roles`), [org.slug]);
+  return (
+    <div style={{ display: "grid", gap: 8 }}>
+      <h3 id="sso-roles-h">Roles from your identity provider's groups</h3>
+      <p className="small">
+        At each sign-in, someone in a group you map to admin becomes an admin. Owners never change, and a
+        sign-in that carries no groups changes nothing. Okta sends groups once its app has a groups claim;
+        Entra ID sends group object IDs (up to 200 per person).
+      </p>
+      <Load resource={roles} skeleton={<SkeletonRows rows={2} cols={2} />}>
+        {({ config }) => <SsoRolesForm org={org} config={config} reload={roles.reload} />}
+      </Load>
+    </div>
+  );
+}
+
+function SsoRolesForm({
+  org,
+  config,
+  reload,
+}: {
+  org: Org;
+  config: z.infer<typeof SsoRoleConfig>["config"];
+  reload: () => void;
+}) {
+  const [claim, setClaim] = useState(config?.claim ?? "groups");
+  const [authoritative, setAuthoritative] = useState(config?.authoritative ?? false);
+  const [rows, setRows] = useState<z.infer<typeof RoleMapping>[]>(
+    config?.mappings ?? [{ group: "", role: "admin" }],
+  );
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const setRow = (i: number, row: z.infer<typeof RoleMapping>) =>
+    setRows(rows.map((r, j) => (j === i ? row : r)));
+  return (
+    <form
+      aria-labelledby="sso-roles-h"
+      style={{ display: "grid", gap: 12 }}
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setError(null);
+        setSaved(false);
+        try {
+          const mappings = rows.map((r) => ({ group: r.group.trim(), role: r.role })).filter((r) => r.group);
+          await api(Ok, `/orgs/${org.slug}/sso/roles`, {
+            method: "PUT",
+            body: { claim: claim.trim() || "groups", authoritative, mappings },
+          });
+          setSaved(true);
+          reload();
+        } catch (err) {
+          setError(errorText(err));
+        }
+      }}
+    >
+      {rows.map((r, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: rows have no identity until saved; the index is their order
+        <div className="form-row" key={i}>
+          <label>
+            Group
+            <input
+              value={r.group}
+              maxLength={256}
+              placeholder="eng-leads, or an Entra group ID"
+              onChange={(e) => setRow(i, { ...r, group: e.target.value })}
+            />
+          </label>
+          <label>
+            Role
+            <select
+              value={r.role}
+              onChange={(e) => setRow(i, { ...r, role: e.target.value === "member" ? "member" : "admin" })}
+            >
+              <option value="admin">Admin</option>
+              <option value="member">Member</option>
+            </select>
+          </label>
+          {rows.length > 1 ? (
+            <button
+              type="button"
+              className="btn btn-small"
+              aria-label={`Remove ${r.group || "this group"}`}
+              onClick={() => setRows(rows.filter((_, j) => j !== i))}
+            >
+              Remove
+            </button>
+          ) : null}
+        </div>
+      ))}
+      <div>
+        <button
+          type="button"
+          className="btn btn-small"
+          disabled={rows.length >= 100}
+          onClick={() => setRows([...rows, { group: "", role: "member" }])}
+        >
+          Add a group
+        </button>
+      </div>
+      <label>
+        Claim that lists the groups
+        <input value={claim} maxLength={100} onChange={(e) => setClaim(e.target.value)} />
+      </label>
+      <label className="check">
+        <input type="checkbox" checked={authoritative} onChange={(e) => setAuthoritative(e.target.checked)} />
+        The groups decide both ways: someone in no admin group becomes a member
+      </label>
+      <div className="form-row">
+        <button type="submit" className="btn btn-primary">
+          Save group roles
+        </button>
+        {config ? (
+          <Action
+            label="Stop using groups"
+            className="btn btn-danger"
+            confirm="Stop setting roles from groups? Everyone keeps the role they have now."
+            run={async () => {
+              await api(Ok, `/orgs/${org.slug}/sso/roles`, { method: "DELETE" });
+              reload();
+            }}
+          />
+        ) : null}
+      </div>
+      {saved ? <p role="status">Saved group roles.</p> : null}
       {error ? (
         <p className="form-error" role="alert">
           {error}
