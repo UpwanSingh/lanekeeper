@@ -564,6 +564,28 @@ The Action can sign in to the team server with its run's GitHub OIDC token inste
 - **Known flake:** the Windows "daemon killed, then recovers" hook e2e missed its deadline twice on #145, with the
   daemon answering `lk status` in about 250 ms. It needs a less timing-sensitive check.
 
+## SSO: roles from the identity provider's groups (2026-12-10)
+
+Enterprise orgs map their identity provider's groups to admin or member (ADR 0039, #157, reviewed by the release
+session). Each SSO sign-in through the org's own connection applies the mapping before the session starts.
+
+- **Rule:** admin over member. Without a match the role stays, unless the org marks the groups authoritative
+  (then member); not authoritative, a mapping only promotes. Owners never change, and owner can't be mapped.
+- **Unknown groups change nothing:** a missing claim, a non-list value, or Entra's overage marker
+  (`_claim_names.groups`) keeps the role, with a server log line.
+- **Sources:** the verified ID token's configured claim (default `groups`; exact, case-sensitive match) and the
+  WorkOS profile's `groups`. The sign-in asks for Okta's `groups` scope only when discovery lists it.
+- **Access:** owner-only, Enterprise to change, removable on any plan; below Enterprise nothing applies. Role
+  changes are audited as `member.role` by `system` with the group, and config changes as `sso.roles_update` and
+  `sso.roles_remove`. Org routes read the role on every request, so a demotion reaches sessions and admin tokens at
+  once.
+- **Pieces:** migration 0016 (`sso_role_config`); `GET/PUT/DELETE /v1/orgs/:org/sso/roles`; a Settings → Single
+  sign-on form for owners. The docs are in flip-day draft #115.
+- **Staging** is deployed at 5e7c2ab (migration 0016 applied, smoke passes; the roles routes answer 401 without
+  auth).
+- **Not verified here:** real Okta, Entra or WorkOS tenants (mock IdP only, as for all SSO), and the dashboard
+  form in the browser flow, which needs a configured IdP.
+
 ## Environment (build machine)
 
 - macOS 26.7 arm64, Node 26.12.1, pnpm 12.23 (installed globally via npm; no corepack in Node 26), git 2.56.
