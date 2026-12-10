@@ -69,13 +69,43 @@ yours.
 SSO and SCIM members join as members. Owners can give anyone any role in Settings → Members; admins can move people
 between member and admin.
 
+### Roles from your provider's groups
+
+An owner can let your identity provider's groups decide who is an admin: in Settings → Single sign-on, map each
+group to admin or member. At every sign-in through SSO, someone in a group mapped to admin becomes an admin.
+
+- **Owners never change**, and no group can make someone an owner.
+- **The most privileged group wins.** Someone in both an admin group and a member group is an admin.
+- **Promote only, unless you say otherwise.** By default a mapping only makes people admins: an admin you appointed
+  by hand stays one. Turn on "The groups decide both ways" and someone in no admin group becomes a member at their
+  next sign-in.
+- **No groups, no change.** If a sign-in carries no groups (the claim is missing, or Entra ID left it out because
+  the person is in more than 200 groups), their role stays as it is.
+- Roles follow the groups at the next sign-in. To remove someone at once, deactivate them in your directory
+  (SCIM) or in Settings → Members.
+
+Each change is in the audit log, with the group that caused it.
+
+Setting it up in your provider:
+
+- **Okta:** add a groups claim to the app's authorization server and include it in the ID token. Lanekeeper asks
+  for the `groups` scope when your provider lists it.
+- **Entra ID:** add a groups claim to the app registration. Entra sends each group's object ID, so map the ID (for
+  example `6f8a1c3e-…`), not its name. Limit the claim to the groups assigned to the app if people are in more than
+  200 groups.
+- **WorkOS:** groups come from the SSO profile once the connection sends them.
+- **Google Workspace** sends no groups through OpenID Connect.
+
+If your provider uses another claim name, set it next to the mapping.
+
 ## Plans
 
 Single sign-on, SCIM and verified domains are part of the Enterprise plan. If the organization moves to another
 plan, nobody is locked out: signing in through SSO keeps working, but SSO is no longer required, so members can
 also sign in with GitHub. Your identity provider can no longer add or remove people through SCIM, and changing the
-SSO, SCIM or domain settings needs Enterprise again.
+SSO, SCIM or domain settings needs Enterprise again. Roles from groups stop being applied, and everyone keeps the
+role they had.
 
 ## Not yet
 
-Mapping your provider's groups to roles.
+Updating roles from your directory between sign-ins (SCIM groups), and roles other than admin and member.
